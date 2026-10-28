@@ -11,13 +11,25 @@ kill -HUP $(pidof libresearchd)     # reload; keeps the old config if the new on
 ```
 The CLI needs no server; `--server`/`LIBRESEARCH_SERVER` makes it use one (shared cache and engine health).
 
-## systemd user unit (`data/libresearchd.service`)
+## systemd
+
+`libresearchd --generate-systemd-service` prints a unit that runs this binary (absolute path) with the options given next to it (`-c` made absolute, `-H`, `-p`, `-s`, `-v`); a header comment says where to put it. `--system` makes a system unit (DynamicUser, cache in `/var/cache/libresearch`, hardening, `multi-user.target`).
 
 ```bash
-install -Dm644 data/libresearchd.service ~/.config/systemd/user/libresearchd.service
+# user service
+mkdir -p ~/.config/systemd/user
+libresearchd --generate-systemd-service -p 8087 > ~/.config/systemd/user/libresearchd.service
 systemctl --user daemon-reload && systemctl --user enable --now libresearchd
-systemctl --user reload libresearchd        # SIGHUP
+loginctl enable-linger "$USER"                 # keep running when logged out
+
+# system service
+libresearchd --generate-systemd-service --system -c /etc/libresearch/config.yaml \
+    | sudo tee /etc/systemd/system/libresearchd.service
+sudo systemctl daemon-reload && sudo systemctl enable --now libresearchd
+
+systemctl [--user] reload libresearchd         # SIGHUP: reload configuration
 ```
+Regenerate after moving the binary or changing options. Check a unit with `systemd-analyze [--user] verify FILE`.
 
 ## Container and quadlet
 

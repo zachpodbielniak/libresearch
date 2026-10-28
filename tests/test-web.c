@@ -580,6 +580,85 @@ test_reload(
 	g_assert_nonnull(strstr(after, "<title>renamed</title>"));
 }
 
+static void
+test_systemd_unit(void)
+{
+	const gchar *args[] = { "--port", "9000", "--set", "ui.title=100% $HOME \"q\"", NULL };
+	g_autofree gchar *plain = web_systemd_quote("--port");
+	g_autofree gchar *spaced = web_systemd_quote("a b");
+	g_autofree gchar *special = web_systemd_quote("50%$x");
+	g_autofree gchar *empty = web_systemd_quote("");
+	g_autofree gchar *user = web_systemd_unit("/opt/lrs bin/libresearchd", args, FALSE);
+	g_autofree gchar *sys = web_systemd_unit("/usr/bin/libresearchd", NULL, TRUE);
+
+	g_assert_cmpstr(plain, ==, "--port");
+	g_assert_cmpstr(spaced, ==, "\"a b\"");
+	/* systemd expands % specifiers and $ variables: both are doubled */
+	g_assert_cmpstr(special, ==, "50%%$$x");
+	g_assert_cmpstr(empty, ==, "\"\"");
+
+	g_assert_nonnull(strstr(user, "~/.config/systemd/user/libresearchd.service"));
+	g_assert_nonnull(strstr(user, "systemctl --user enable --now libresearchd"));
+	g_assert_nonnull(strstr(user,
+		"ExecStart=\"/opt/lrs bin/libresearchd\" --port 9000 --set \"ui.title=100%% $$HOME \\\"q\\\"\"\n"));
+	g_assert_nonnull(strstr(user, "ExecReload=/bin/kill -HUP $MAINPID\n"));
+	g_assert_nonnull(strstr(user, "WantedBy=default.target\n"));
+	g_assert_null(strstr(user, "DynamicUser"));
+	g_assert_true(g_str_has_suffix(user, "\n"));
+
+	g_assert_nonnull(strstr(sys, "/etc/systemd/system/libresearchd.service"));
+	g_assert_nonnull(strstr(sys, "ExecStart=/usr/bin/libresearchd\n"));
+	g_assert_nonnull(strstr(sys, "DynamicUser=true\n"));
+	g_assert_nonnull(strstr(sys, "CacheDirectory=libresearch\n"));
+	g_assert_nonnull(strstr(sys, "WantedBy=multi-user.target\n"));
+	/* every line that is not a comment is section, key=value, or blank */
+	{
+		g_auto(GStrv) lines = g_strsplit(sys, "\n", -1);
+		guint i;
+
+		for (i = 0; lines[i] != NULL; i++) {
+			const gchar *l = lines[i];
+
+			g_assert_true(l[0] == '\0' || l[0] == '#' || l[0] == '[' || strchr(l, '=') != NULL);
+		}
+	}
+}
+
+/* The real binary: prints the unit for its own path and the given options. */
+static void
+test_systemd_binary(void)
+{
+	g_autofree gchar *exe = g_build_filename(LRS_TEST_BUILDDIR, "libresearchd", NULL);
+	g_autofree gchar *config = g_build_filename(g_get_user_config_dir(), "x.yaml", NULL);
+	g_autofree gchar *out = NULL;
+	g_autofree gchar *err = NULL;
+	g_autofree gchar *expected = NULL;
+	g_autofree gchar *real_exe = NULL;
+	g_autoptr(GError) error = NULL;
+	const gchar *argv[] = { exe, "--generate-systemd-service", "-p", "9123", "-c", config,
+	                        "-s", "ui.title=t", NULL };
+	const gchar *bad[] = { exe, "--system", NULL };
+	gint status = 0;
+
+	g_assert_true(g_file_test(exe, G_FILE_TEST_IS_EXECUTABLE));
+	g_assert_true(g_spawn_sync(NULL, (gchar **)argv, NULL, G_SPAWN_DEFAULT, NULL, NULL,
+	                           &out, &err, &status, &error));
+	g_assert_no_error(error);
+	g_assert_true(g_spawn_check_wait_status(status, NULL));
+	real_exe = g_canonicalize_filename(exe, NULL);
+	expected = g_strdup_printf("ExecStart=%s --config %s --port 9123 --set ui.title=t\n", real_exe, config);
+	g_assert_nonnull(strstr(out, expected));
+	g_assert_true(g_str_has_prefix(out, "# libresearchd user service"));
+	g_assert_cmpstr(err, ==, "");
+
+	g_clear_pointer(&out, g_free);
+	g_clear_pointer(&err, g_free);
+	g_assert_true(g_spawn_sync(NULL, (gchar **)bad, NULL, G_SPAWN_DEFAULT, NULL, NULL,
+	                           &out, &err, &status, NULL));
+	g_assert_false(g_spawn_check_wait_status(status, NULL));
+	g_assert_nonnull(strstr(err, "--system only applies"));
+}
+
 int
 main(
 	int     argc,
@@ -605,6 +684,8 @@ main(
 	           test_rate_limit, fixture_teardown);
 	g_test_add("/web/settings", Fixture, NULL, fixture_setup, test_settings_csrf_and_cookies, fixture_teardown);
 	g_test_add("/web/proxy-static", Fixture, NULL, fixture_setup, test_proxy_and_static, fixture_teardown);
+	g_test_add_func("/web/systemd-unit", test_systemd_unit);
+	g_test_add_func("/web/systemd-binary", test_systemd_binary);
 	g_test_add("/web/reload", Fixture, NULL, fixture_setup, test_reload, fixture_teardown);
 	return g_test_run();
 }

@@ -23,6 +23,7 @@ libresearchd                       # http://127.0.0.1:8087/
 libresearchd -p 9000               # another port
 libresearchd -s ui.theme=nord      # any configuration key
 libresearchd --check               # validate configuration and exit
+libresearchd --generate-systemd-service   # print a systemd unit (see below)
 #+end_src
 By default it binds =127.0.0.1= only. Signals:
 | Signal          | Effect                                                                  |
@@ -34,25 +35,27 @@ A reload rebuilds engines, bangs, lenses and themes, and keeps engine health and
 ** As a browser search engine
 Visit the instance and use the browser's "add search engine" option: libresearchd serves =/opensearch.xml= (including suggestions) and links it from every page. Use =https://your-host/search?q=%s= where a template is required.
 
-** systemd user service
-#+begin_src ini
-# ~/.config/systemd/user/libresearchd.service
-[Unit]
-Description=libresearch metasearch
-After=network-online.target
+** systemd service
+=libresearchd --generate-systemd-service= prints a unit file on stdout and exits. The unit runs the absolute path of the binary that generated it, with the options given alongside the flag (=--config= made absolute, =--host=, =--port=, every =--set=, =--verbose=), so the service starts exactly like that command line. A header comment says where to install the file and how to enable it. Nothing is loaded or started.
 
-[Service]
-ExecStart=%h/.local/bin/libresearchd
-ExecReload=/bin/kill -HUP $MAINPID
-Restart=on-failure
-
-[Install]
-WantedBy=default.target
-#+end_src
+User service (=~/.config/systemd/user/=, =WantedBy=default.target=):
 #+begin_src sh
+mkdir -p ~/.config/systemd/user
+libresearchd --generate-systemd-service > ~/.config/systemd/user/libresearchd.service
 systemctl --user daemon-reload && systemctl --user enable --now libresearchd
+loginctl enable-linger "$USER"        # keep it running while logged out
 #+end_src
-The same unit ships as =data/libresearchd.service=.
+
+System service (=--system=: =/etc/systemd/system/=, =WantedBy=multi-user.target=) running as a transient unprivileged user (=DynamicUser=) with its cache in =/var/cache/libresearch=, =/etc/libresearch= as its configuration directory, and filesystem/kernel hardening:
+#+begin_src sh
+libresearchd --generate-systemd-service --system -p 8087 \
+    | sudo tee /etc/systemd/system/libresearchd.service
+sudo systemctl daemon-reload && sudo systemctl enable --now libresearchd
+#+end_src
+
+Both units reload on =systemctl [--user] reload libresearchd= (=SIGHUP=) and restart on failure. Arguments are quoted for systemd, including doubling =%= and =$=, which =ExecStart= would otherwise expand. Regenerate the unit after moving the binary or changing its options. =--system= without =--generate-systemd-service= is a usage error (exit 2).
+
+=data/libresearchd.service= is a static user unit for packaging that expects the binary in =~/.local/bin=.
 
 * Containers
 ** Build

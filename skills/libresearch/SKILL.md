@@ -52,7 +52,7 @@ libresearch is a private metasearch engine written in C on GLib/GObject. It quer
    ```
    Add `-H "Authorization: Bearer $LIBRESEARCH_TOKEN"` when the instance requires a token (401/403 otherwise). Errors are `{"error":{"code","message"}}`.
 
-4. **Running and hosting** — read [references/running-hosting.md](references/running-hosting.md). Local: `libresearchd` (127.0.0.1:8087). Hosted: `server.public: true`, a TLS reverse proxy, `server.trusted_proxies`, `server.base_url`; decide on API tokens. `SIGHUP` reloads configuration and keeps the running config if the new one is invalid.
+4. **Running and hosting** — read [references/running-hosting.md](references/running-hosting.md). Local: `libresearchd` (127.0.0.1:8087). Hosted: `server.public: true`, a TLS reverse proxy, `server.trusted_proxies`, `server.base_url`; decide on API tokens. `SIGHUP` reloads configuration and keeps the running config if the new one is invalid. `libresearchd --generate-systemd-service [--system]` prints a ready systemd unit (with install instructions in its header).
 
 5. **Configuring** — read [references/configuration.md](references/configuration.md). Layers: defaults → `/etc/libresearch/config.yaml` → `~/.config/libresearch/config.yaml` (or only `-c FILE`) → `config.c` → `-s key=value`. Validate every change with `libresearch config check`; inspect with `libresearch config dump`. Start from [templates/config.yaml.template](templates/config.yaml.template).
    - If the change is one key for one run, use `-s key=value` rather than editing files.

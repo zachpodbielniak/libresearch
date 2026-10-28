@@ -235,6 +235,24 @@ web_proxy_register(
 	HtmxRouter  *router
 );
 
+/* web-systemd.c */
+gchar *
+web_systemd_quote(
+	const gchar  *arg
+);
+
+gchar *
+web_systemd_unit(
+	const gchar          *exe,
+	const gchar * const  *args,
+	gboolean              system_wide
+);
+
+gchar *
+web_systemd_exe_path(
+	const gchar  *argv0
+);
+
 /* web-static.c */
 void
 web_static_register(
