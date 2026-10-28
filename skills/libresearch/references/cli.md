@@ -26,7 +26,7 @@
 libresearch search [opts] QUERY...        # -C category, -e engines, -p page, -n limit,
                                           # -t any|day|week|month|year, -l lang,
                                           # --safesearch off|moderate|strict, --no-cache, --no-infobox
-libresearch fetch [-m MAXCHARS] URL       # readable text of a page (SSRF-guarded)
+libresearch fetch [-m MAXCHARS] [--archive|--archive-only] URL   # readable text (SSRF-guarded); --archive: Wayback copy if dead
 libresearch infobox QUERY...              # instant answers only
 libresearch engines [-C category]         # ids, state, categories, why disabled
 libresearch bangs                         # !shortcuts
@@ -73,13 +73,13 @@ Engine states: `ok`, `empty`, `blocked`, `timeout`, `fetch-error`, `parse-mismat
 
 ## The fetch document (`libresearch.fetch/1`)
 
-`{"schema","url","title","description","content_type","length","truncated","text"}` — text has paragraphs separated by blank lines; navigation, scripts, forms and hidden elements are removed. Private/loopback targets are refused unless `safe_fetch.allow_private`.
+`{"schema","url","title","description","content_type","length","truncated","archive_url","archived_at","text"}` — `archive_url`/`archived_at` are set (else null) when `--archive` read a Wayback snapshot; cite `archive_url` then — text has paragraphs separated by blank lines; navigation, scripts, forms and hidden elements are removed. Private/loopback targets are refused unless `safe_fetch.allow_private`.
 
 ## Agent research workflow
 
 1. `libresearch search --jsonl -n 8 --fields url,title,snippet,engines 'QUERY'`
 2. Choose sources: multi-engine agreement first, primary sources (docs, repos, standards) over aggregators.
-3. `libresearch fetch --plain -m 6000 URL` for each chosen source (or `--json` to keep metadata).
+3. `libresearch fetch --plain -m 6000 --archive URL` for each chosen source (or `--json` to keep metadata); `--archive` reads the Wayback Machine copy of dead links.
 4. Answer with citations to the fetched URLs.
 
 Tips:

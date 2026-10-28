@@ -150,6 +150,23 @@ lrs_context_fetch_async(
 	gpointer              user_data
 );
 
+void
+lrs_context_fetch_archive_async(
+	LrsContext           *self,
+	const gchar          *url,
+	LrsFetchArchive       mode,
+	GCancellable         *cancellable,
+	GAsyncReadyCallback   callback,
+	gpointer              user_data
+);
+
+LrsExtractResult *
+lrs_context_fetch_archive_finish(
+	LrsContext    *self,
+	GAsyncResult  *result,
+	GError       **error
+);
+
 LrsExtractResult *
 lrs_context_fetch_finish(
 	LrsContext    *self,

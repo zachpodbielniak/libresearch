@@ -384,6 +384,8 @@ handle_fetch(
 	WebApp *app = user_data;
 	const gchar *url = htmx_request_get_query_param(request, "url");
 	const gchar *max = htmx_request_get_query_param(request, "max_chars");
+	const gchar *archive = htmx_request_get_query_param(request, "archive");
+	LrsFetchArchive mode = LRS_FETCH_ARCHIVE_NEVER;
 	g_autoptr(GError) error = NULL;
 	HtmxResponse *bad = NULL;
 	ApiJob *job;
@@ -396,6 +398,8 @@ handle_fetch(
 	if (max != NULL && max[0] != '\0' &&
 	    !g_ascii_string_to_unsigned(max, 10, 100, 1000000, &n, NULL))
 		return web_json_error(400, "invalid_argument", "max_chars must be between 100 and 1000000");
+	if (archive != NULL && archive[0] != '\0' && !lrs_fetch_archive_from_string(archive, &mode))
+		return web_json_error(400, "invalid_argument", "archive must be never, fallback or only");
 	job = api_job_new(app, request);
 	job->max_chars = (glong)n;
 	if (!parse_output_params(request, job, &bad)) {
@@ -403,7 +407,7 @@ handle_fetch(
 		return bad;
 	}
 	soup_server_message_pause(job->message);
-	lrs_context_fetch_async(app->context, url, NULL, on_fetch_done, job);
+	lrs_context_fetch_archive_async(app->context, url, mode, NULL, on_fetch_done, job);
 	return htmx_response_new_streaming();
 }
 

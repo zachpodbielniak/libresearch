@@ -132,6 +132,7 @@ web_prefs_from_request(
 	prefs->infinite = lrs_config_get_bool(config, "ui.infinite_scroll");
 	prefs->autocomplete = g_strcmp0(lrs_config_get_string(config, "search.autocomplete"), "none") != 0;
 	prefs->image_proxy = lrs_config_get_bool(config, "ui.image_proxy");
+	prefs->archive_links = lrs_config_get_bool(config, "archive.links");
 
 	if (cookie != NULL && strlen(cookie) < 4096)
 		values = g_uri_parse_params(cookie, -1, "&", G_URI_PARAMS_WWW_FORM, NULL);
@@ -163,6 +164,8 @@ web_prefs_from_request(
 			prefs->autocomplete = prefs->autocomplete && g_strcmp0(v, "1") == 0;
 		if ((v = g_hash_table_lookup(values, "px")) != NULL)
 			prefs->image_proxy = g_strcmp0(v, "1") == 0;
+		if ((v = g_hash_table_lookup(values, "arc")) != NULL)
+			prefs->archive_links = g_strcmp0(v, "1") == 0;
 		prefs->disabled_engines = parse_list(g_hash_table_lookup(values, "off"), FALSE);
 		prefs->blocked = parse_list(g_hash_table_lookup(values, "block"), TRUE);
 	}
@@ -210,6 +213,7 @@ web_prefs_to_cookie_value(
 	append_pair(out, "inf", prefs->infinite ? "1" : "0");
 	append_pair(out, "ac", prefs->autocomplete ? "1" : "0");
 	append_pair(out, "px", prefs->image_proxy ? "1" : "0");
+	append_pair(out, "arc", prefs->archive_links ? "1" : "0");
 	append_pair(out, "off", off);
 	append_pair(out, "block", block);
 	return g_string_free(out, FALSE);

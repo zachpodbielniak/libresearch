@@ -3,6 +3,7 @@
 
 #include "lrs-error.h"
 #include "core/lrs-context.h"
+#include "core/lrs-url.h"
 #include "engine/lrs-declarative-engine.h"
 #include "infobox/lrs-infobox-builtin.h"
 #include "interfaces/lrs-interfaces.h"
@@ -787,6 +788,202 @@ lrs_context_autocomplete_finish(
 /* Fetch and extract                                                        */
 /* ------------------------------------------------------------------------ */
 
+/*
+ * fetch reads the live page through the SSRF guard. With an archive mode
+ * it can instead read the Wayback Machine's newest snapshot: the
+ * availability API names the snapshot's timestamp, and the raw capture
+ * ("id_", without the Wayback toolbar) is read from archive.wayback_url,
+ * through the same guard. The snapshot is always requested for the URL the
+ * caller gave, so the API cannot point us at another page.
+ */
+
+typedef struct
+{
+	gchar                *url;
+	LrsFetchArchive       mode;
+	LrsSafeFetchOptions   options;
+	GError               *live_error;   /* why the live page was not used */
+	gchar                *archive_url;
+	gchar                *archived_at;
+} FetchJob;
+
+static void
+fetch_job_free(
+	FetchJob  *job
+){
+	g_free(job->url);
+	g_clear_error(&job->live_error);
+	g_free(job->archive_url);
+	g_free(job->archived_at);
+	g_free(job);
+}
+
+/* Failures an archived copy can stand in for: the page is gone or unreachable. */
+static gboolean
+archive_can_help(
+	const GError  *error
+){
+	return error->domain == LRS_ERROR &&
+	       (error->code == LRS_ERROR_HTTP || error->code == LRS_ERROR_NETWORK ||
+	        error->code == LRS_ERROR_TIMEOUT || error->code == LRS_ERROR_BLOCKED);
+}
+
+/* Fails @task: in fallback mode with the live error, @why appended. */
+static void
+fail_archive(
+	GTask        *task,
+	gint          code,
+	const gchar  *why
+){
+	FetchJob *job = g_task_get_task_data(task);
+
+	if (job->live_error != NULL)
+		g_task_return_new_error(task, job->live_error->domain, job->live_error->code,
+		                        "%s; %s", job->live_error->message, why);
+	else
+		g_task_return_new_error(task, LRS_ERROR, code, "%s", why);
+}
+
+/* "20230102030405" -> "2023-01-02T03:04:05Z"; NULL unless 14 digits. */
+static gchar *
+wayback_timestamp_to_iso(
+	const gchar  *ts
+){
+	guint i;
+
+	for (i = 0; ts[i] != '\0'; i++)
+		if (!g_ascii_isdigit(ts[i]))
+			return NULL;
+	if (i != 14)
+		return NULL;
+	return g_strdup_printf("%.4s-%.2s-%.2sT%.2s:%.2s:%.2sZ", ts, ts + 4, ts + 6, ts + 8, ts + 10, ts + 12);
+}
+
+static void
+on_page_fetched(
+	GObject       *source,
+	GAsyncResult  *result,
+	gpointer       user_data
+);
+
+static void
+on_snapshot_fetched(
+	GObject       *source,
+	GAsyncResult  *result,
+	gpointer       user_data
+){
+	g_autoptr(GTask) task = user_data;
+	LrsContext *self = g_task_get_source_object(task);
+	FetchJob *job = g_task_get_task_data(task);
+	g_autoptr(GBytes) body = NULL;
+	g_autofree gchar *content_type = NULL;
+	g_autoptr(GError) error = NULL;
+	LrsExtractResult *extracted;
+
+	(void)source;
+	body = lrs_safe_fetch_finish(result, &content_type, NULL, &error);
+	if (body == NULL) {
+		g_autofree gchar *why = g_strdup_printf("the archived copy failed too: %s", error->message);
+
+		fail_archive(task, error->code, why);
+		return;
+	}
+	extracted = lrs_extractor_extract(job->url, body, content_type,
+	                                  (glong)lrs_config_get_int(self->config, "extract.max_chars"),
+	                                  &error);
+	if (extracted == NULL) {
+		g_task_return_error(task, g_steal_pointer(&error));
+		return;
+	}
+	extracted->archive_url = g_steal_pointer(&job->archive_url);
+	extracted->archived_at = g_steal_pointer(&job->archived_at);
+	g_task_return_pointer(task, extracted, (GDestroyNotify)lrs_extract_result_unref);
+}
+
+static void
+on_availability(
+	GObject       *source,
+	GAsyncResult  *result,
+	gpointer       user_data
+){
+	g_autoptr(GTask) task = user_data;
+	LrsContext *self = g_task_get_source_object(task);
+	FetchJob *job = g_task_get_task_data(task);
+	const gchar *base = lrs_config_get_string(self->config, "archive.wayback_url");
+	g_autoptr(GBytes) body = NULL;
+	g_autoptr(JsonParser) parser = json_parser_new();
+	g_autoptr(GError) error = NULL;
+	g_autofree gchar *raw_ts = NULL;
+	g_autofree gchar *raw_url = NULL;
+	JsonNode *root;
+	JsonObject *closest = NULL;
+	const gchar *ts = NULL;
+	gsize length;
+	const gchar *data;
+
+	(void)source;
+	body = lrs_safe_fetch_finish(result, NULL, NULL, &error);
+	if (body == NULL) {
+		g_autofree gchar *why = g_strdup_printf("the Wayback Machine could not be asked: %s", error->message);
+
+		fail_archive(task, error->code, why);
+		return;
+	}
+
+	/* {"archived_snapshots": {"closest": {"available": true, "timestamp": "..."}}} */
+	data = g_bytes_get_data(body, &length);
+	if (json_parser_load_from_data(parser, data, (gssize)length, NULL) &&
+	    (root = json_parser_get_root(parser)) != NULL && JSON_NODE_HOLDS_OBJECT(root)) {
+		JsonObject *o = json_node_get_object(root);
+		JsonObject *snapshots = json_object_has_member(o, "archived_snapshots") &&
+			JSON_NODE_HOLDS_OBJECT(json_object_get_member(o, "archived_snapshots")) ?
+			json_object_get_object_member(o, "archived_snapshots") : NULL;
+
+		if (snapshots != NULL && json_object_has_member(snapshots, "closest") &&
+		    JSON_NODE_HOLDS_OBJECT(json_object_get_member(snapshots, "closest")))
+			closest = json_object_get_object_member(snapshots, "closest");
+	}
+	if (closest != NULL && json_object_get_boolean_member_with_default(closest, "available", TRUE))
+		ts = json_object_get_string_member_with_default(closest, "timestamp", NULL);
+	if (ts == NULL || (job->archived_at = wayback_timestamp_to_iso(ts)) == NULL) {
+		fail_archive(task, LRS_ERROR_NOT_FOUND, "no archived copy in the Wayback Machine");
+		return;
+	}
+
+	/* the citable snapshot, and its raw capture without the toolbar */
+	job->archive_url = lrs_url_wayback(base, job->url, ts);
+	raw_ts = g_strconcat(ts, "id_", NULL);
+	raw_url = lrs_url_wayback(base, job->url, raw_ts);
+	if (job->archive_url == NULL || raw_url == NULL) {
+		fail_archive(task, LRS_ERROR_CONFIG, "archive.wayback_url is not set");
+		return;
+	}
+	lrs_safe_fetch_async(self->http, raw_url, &job->options, g_task_get_cancellable(task),
+	                     on_snapshot_fetched, g_object_ref(task));
+}
+
+/* Asks the availability API for the newest snapshot of the job's URL. */
+static void
+look_up_archive(
+	GTask  *task
+){
+	LrsContext *self = g_task_get_source_object(task);
+	FetchJob *job = g_task_get_task_data(task);
+	const gchar *api = lrs_config_get_string(self->config, "archive.availability_url");
+	g_autofree gchar *encoded = NULL;
+	g_autofree gchar *request = NULL;
+
+	if (api == NULL || api[0] == '\0' ||
+	    lrs_config_get_string(self->config, "archive.wayback_url")[0] == '\0') {
+		fail_archive(task, LRS_ERROR_CONFIG, "the Wayback Machine is disabled (archive.*)");
+		return;
+	}
+	encoded = g_uri_escape_string(job->url, NULL, FALSE);
+	request = g_strdup_printf("%s%surl=%s", api, strchr(api, '?') != NULL ? "&" : "?", encoded);
+	lrs_safe_fetch_async(self->http, request, &job->options, g_task_get_cancellable(task),
+	                     on_availability, g_object_ref(task));
+}
+
 static void
 on_page_fetched(
 	GObject       *source,
@@ -795,6 +992,7 @@ on_page_fetched(
 ){
 	g_autoptr(GTask) task = user_data;
 	LrsContext *self = g_task_get_source_object(task);
+	FetchJob *job = g_task_get_task_data(task);
 	g_autoptr(GBytes) body = NULL;
 	g_autofree gchar *content_type = NULL;
 	g_autofree gchar *final_url = NULL;
@@ -804,6 +1002,12 @@ on_page_fetched(
 	(void)source;
 	body = lrs_safe_fetch_finish(result, &content_type, &final_url, &error);
 	if (body == NULL) {
+		/* a dead or unreachable page: try its archived copy */
+		if (job->mode == LRS_FETCH_ARCHIVE_FALLBACK && archive_can_help(error)) {
+			job->live_error = error;
+			look_up_archive(task);
+			return;
+		}
 		g_task_return_error(task, error);
 		return;
 	}
@@ -826,7 +1030,8 @@ on_page_fetched(
  * @user_data: data for @callback
  *
  * Fetches a page through the SSRF guard (safe_fetch.*) and extracts its
- * readable text (extract.max_chars).
+ * readable text (extract.max_chars). Same as
+ * lrs_context_fetch_archive_async() with %LRS_FETCH_ARCHIVE_NEVER.
  */
 void
 lrs_context_fetch_async(
@@ -836,18 +1041,82 @@ lrs_context_fetch_async(
 	GAsyncReadyCallback   callback,
 	gpointer              user_data
 ){
-	LrsSafeFetchOptions options;
+	lrs_context_fetch_archive_async(self, url, LRS_FETCH_ARCHIVE_NEVER, cancellable, callback, user_data);
+}
+
+/**
+ * lrs_context_fetch_archive_async:
+ * @self: a #LrsContext
+ * @url: an http(s) URL
+ * @mode: whether the Wayback Machine's copy may be used
+ * @cancellable: (nullable): a #GCancellable
+ * @callback: completion callback
+ * @user_data: data for @callback
+ *
+ * Like lrs_context_fetch_async(), but with %LRS_FETCH_ARCHIVE_FALLBACK a
+ * page that is gone (HTTP error), unreachable, too slow or refusing us is
+ * read from its newest Wayback Machine snapshot instead, and with
+ * %LRS_FETCH_ARCHIVE_ONLY the snapshot is read directly. The result's
+ * @archive_url and @archived_at say when a snapshot was used; its @url
+ * stays the requested page. Finish with lrs_context_fetch_archive_finish()
+ * (or lrs_context_fetch_finish(), which is the same).
+ */
+void
+lrs_context_fetch_archive_async(
+	LrsContext           *self,
+	const gchar          *url,
+	LrsFetchArchive       mode,
+	GCancellable         *cancellable,
+	GAsyncReadyCallback   callback,
+	gpointer              user_data
+){
+	FetchJob *job;
 	GTask *task;
+	GError *error = NULL;
 
 	g_return_if_fail(LRS_IS_CONTEXT(self));
+	g_return_if_fail(url != NULL);
 	task = g_task_new(self, cancellable, callback, user_data);
 	g_task_set_source_tag(task, lrs_context_fetch_async);
-	memset(&options, 0, sizeof options);
-	options.max_bytes = (gsize)lrs_config_get_int(self->config, "safe_fetch.max_bytes");
-	options.timeout_ms = (guint)lrs_config_get_int(self->config, "safe_fetch.timeout_ms");
-	options.max_redirects = (guint)lrs_config_get_int(self->config, "safe_fetch.max_redirects");
-	options.allow_private = lrs_config_get_bool(self->config, "safe_fetch.allow_private");
-	lrs_safe_fetch_async(self->http, url, &options, cancellable, on_page_fetched, task);
+	job = g_new0(FetchJob, 1);
+	job->url = g_strdup(url);
+	job->mode = mode;
+	job->options.max_bytes = (gsize)lrs_config_get_int(self->config, "safe_fetch.max_bytes");
+	job->options.timeout_ms = (guint)lrs_config_get_int(self->config, "safe_fetch.timeout_ms");
+	job->options.max_redirects = (guint)lrs_config_get_int(self->config, "safe_fetch.max_redirects");
+	job->options.allow_private = lrs_config_get_bool(self->config, "safe_fetch.allow_private");
+	g_task_set_task_data(task, job, (GDestroyNotify)fetch_job_free);
+
+	if (mode == LRS_FETCH_ARCHIVE_ONLY) {
+		/* the requested URL is validated even though only the archive is asked */
+		if (!lrs_safe_fetch_check_url(url, &error)) {
+			g_task_return_error(task, error);
+			g_object_unref(task);
+			return;
+		}
+		look_up_archive(task);
+		g_object_unref(task);
+		return;
+	}
+	lrs_safe_fetch_async(self->http, url, &job->options, cancellable, on_page_fetched, task);
+}
+
+/**
+ * lrs_context_fetch_archive_finish:
+ * @self: a #LrsContext
+ * @result: the #GAsyncResult
+ * @error: return location for a #GError
+ *
+ * Returns: (transfer full) (nullable): the extracted page; its
+ *   @archive_url is set when a Wayback Machine snapshot was used
+ */
+LrsExtractResult *
+lrs_context_fetch_archive_finish(
+	LrsContext    *self,
+	GAsyncResult  *result,
+	GError       **error
+){
+	return lrs_context_fetch_finish(self, result, error);
 }
 
 /**

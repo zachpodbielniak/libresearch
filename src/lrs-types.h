@@ -74,6 +74,22 @@ typedef enum
 } LrsSafesearch;
 
 /**
+ * LrsFetchArchive:
+ * @LRS_FETCH_ARCHIVE_NEVER: fetch the live page only
+ * @LRS_FETCH_ARCHIVE_FALLBACK: fetch the live page; when it is gone,
+ *   unreachable or refused, read the Wayback Machine's latest copy instead
+ * @LRS_FETCH_ARCHIVE_ONLY: read the Wayback Machine's latest copy directly
+ *
+ * Whether lrs_context_fetch_archive_async() may use an archived copy.
+ */
+typedef enum
+{
+	LRS_FETCH_ARCHIVE_NEVER = 0,
+	LRS_FETCH_ARCHIVE_FALLBACK,
+	LRS_FETCH_ARCHIVE_ONLY
+} LrsFetchArchive;
+
+/**
  * LrsTimeRange:
  * @LRS_TIME_RANGE_ANY: no restriction
  * @LRS_TIME_RANGE_DAY: the past day
@@ -143,12 +159,14 @@ GType lrs_safesearch_get_type(void) G_GNUC_CONST;
 GType lrs_time_range_get_type(void) G_GNUC_CONST;
 GType lrs_engine_state_get_type(void) G_GNUC_CONST;
 GType lrs_output_format_get_type(void) G_GNUC_CONST;
+GType lrs_fetch_archive_get_type(void) G_GNUC_CONST;
 
 #define LRS_TYPE_CATEGORY      (lrs_category_get_type())
 #define LRS_TYPE_SAFESEARCH    (lrs_safesearch_get_type())
 #define LRS_TYPE_TIME_RANGE    (lrs_time_range_get_type())
 #define LRS_TYPE_ENGINE_STATE  (lrs_engine_state_get_type())
 #define LRS_TYPE_OUTPUT_FORMAT (lrs_output_format_get_type())
+#define LRS_TYPE_FETCH_ARCHIVE (lrs_fetch_archive_get_type())
 
 const gchar *
 lrs_category_to_string(
@@ -159,6 +177,17 @@ gboolean
 lrs_category_from_string(
 	const gchar  *text,
 	LrsCategory  *out_category
+);
+
+const gchar *
+lrs_fetch_archive_to_string(
+	LrsFetchArchive  mode
+);
+
+gboolean
+lrs_fetch_archive_from_string(
+	const gchar      *text,
+	LrsFetchArchive  *out_mode
 );
 
 const gchar *

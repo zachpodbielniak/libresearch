@@ -418,6 +418,112 @@ test_safe_fetch_allowed_private(void)
 	g_assert_error(error, LRS_ERROR, LRS_ERROR_TOO_LARGE);
 }
 
+/* Runs one fetch on @context and returns the page (or NULL and @error). */
+static LrsExtractResult *
+fetch_with(
+	LrsContext       *context,
+	const gchar      *url,
+	LrsFetchArchive   mode,
+	GError          **error
+){
+	GAsyncResult *result = NULL;
+	LrsExtractResult *page;
+
+	lrs_context_fetch_archive_async(context, url, mode, NULL, lrs_test_store_result, &result);
+	lrs_test_wait(&result);
+	page = lrs_context_fetch_archive_finish(context, result, error);
+	g_object_unref(result);
+	return page;
+}
+
+static void
+test_fetch_archive(void)
+{
+	g_autoptr(LrsTestServer) server = lrs_test_server_new();
+	g_autofree gchar *gone = lrs_test_server_url(server, "/gone");
+	g_autofree gchar *live = lrs_test_server_url(server, "/article");
+	g_autofree gchar *snapshot_path = g_strdup_printf("/web/20200102030405id_/%s", gone);
+	g_autofree gchar *live_snapshot_path = g_strdup_printf("/web/20200102030405id_/%s", live);
+	g_autofree gchar *yaml = NULL;
+	g_autofree gchar *yaml_empty = NULL;
+	g_autofree gchar *expected_archive = NULL;
+	g_autoptr(LrsContext) context = NULL;
+	g_autoptr(LrsContext) context_empty = NULL;
+	g_autoptr(LrsContext) context_guarded = NULL;
+	g_autoptr(LrsExtractResult) direct = NULL;
+	g_autoptr(LrsExtractResult) archived = NULL;
+	g_autoptr(LrsExtractResult) only = NULL;
+	g_autoptr(LrsExtractResult) missing = NULL;
+	g_autoptr(LrsExtractResult) refused = NULL;
+	g_autoptr(LrsExtractResult) never = NULL;
+	g_autoptr(JsonNode) doc = NULL;
+	g_autoptr(GError) error = NULL;
+	g_autoptr(GError) never_error = NULL;
+	g_autoptr(GError) refused_error = NULL;
+
+	lrs_test_server_add(server, "/gone", 404, "text/html", "<html><body>Not found</body></html>");
+	lrs_test_server_add_fixture(server, "/article", 200, "text/html; charset=utf-8", "pages/article.html");
+	lrs_test_server_add(server, "/wayback/available", 200, "application/json",
+		"{\"url\":\"ignored\",\"archived_snapshots\":{\"closest\":{\"available\":true,"
+		"\"url\":\"http://evil.example/elsewhere\",\"timestamp\":\"20200102030405\",\"status\":\"200\"}}}");
+	lrs_test_server_add(server, "/none/available", 200, "application/json", "{\"archived_snapshots\":{}}");
+	lrs_test_server_add_fixture(server, snapshot_path, 200, "text/html; charset=utf-8", "pages/article.html");
+	lrs_test_server_add_fixture(server, live_snapshot_path, 200, "text/html; charset=utf-8", "pages/article.html");
+
+	yaml = g_strdup_printf("safe_fetch:\n  allow_private: true\n"
+	                       "archive:\n  wayback_url: \"%s/\"\n  availability_url: \"%s/wayback/available\"\n",
+	                       lrs_test_server_base(server), lrs_test_server_base(server));
+	yaml_empty = g_strdup_printf("safe_fetch:\n  allow_private: true\n"
+	                             "archive:\n  wayback_url: \"%s\"\n  availability_url: \"%s/none/available\"\n",
+	                             lrs_test_server_base(server), lrs_test_server_base(server));
+	context = lrs_test_context(yaml);
+	context_empty = lrs_test_context(yaml_empty);
+	context_guarded = lrs_test_context(NULL);
+
+	/* a live page is read directly, even with the fallback on */
+	direct = fetch_with(context, live, LRS_FETCH_ARCHIVE_FALLBACK, &error);
+	g_assert_no_error(error);
+	g_assert_null(direct->archive_url);
+	g_assert_cmpuint(lrs_test_server_hits(server, "/wayback/available"), ==, 0);
+
+	/* a 404 falls back to the snapshot, always of the requested URL */
+	archived = fetch_with(context, gone, LRS_FETCH_ARCHIVE_FALLBACK, &error);
+	g_assert_no_error(error);
+	expected_archive = g_strdup_printf("%s/web/20200102030405/%s", lrs_test_server_base(server), gone);
+	g_assert_cmpstr(archived->url, ==, gone);
+	g_assert_cmpstr(archived->archive_url, ==, expected_archive);
+	g_assert_cmpstr(archived->archived_at, ==, "2020-01-02T03:04:05Z");
+	g_assert_cmpstr(archived->title, ==, "Understanding GObject");
+	doc = lrs_extract_result_to_json(archived);
+	g_assert_cmpstr(json_object_get_string_member(json_node_get_object(doc), "archived_at"), ==,
+	                "2020-01-02T03:04:05Z");
+
+	/* archive-only skips the live page */
+	only = fetch_with(context, live, LRS_FETCH_ARCHIVE_ONLY, &error);
+	g_assert_no_error(error);
+	g_assert_nonnull(only->archive_url);
+	g_assert_cmpuint(lrs_test_server_hits(server, live_snapshot_path), ==, 1);
+
+	/* without the fallback the 404 is reported as such */
+	never = fetch_with(context, gone, LRS_FETCH_ARCHIVE_NEVER, &never_error);
+	g_assert_null(never);
+	g_assert_error(never_error, LRS_ERROR, LRS_ERROR_HTTP);
+
+	/* no snapshot: the live error, explained */
+	missing = fetch_with(context_empty, gone, LRS_FETCH_ARCHIVE_FALLBACK, &error);
+	g_assert_null(missing);
+	g_assert_error(error, LRS_ERROR, LRS_ERROR_HTTP);
+	g_assert_nonnull(strstr(error->message, "HTTP 404"));
+	g_assert_nonnull(strstr(error->message, "no archived copy"));
+	g_clear_error(&error);
+
+	/* a policy refusal is final: the archive is never asked */
+	refused = fetch_with(context_guarded, gone, LRS_FETCH_ARCHIVE_FALLBACK, &refused_error);
+	g_assert_null(refused);
+	g_assert_error(refused_error, LRS_ERROR, LRS_ERROR_FORBIDDEN);
+	g_assert_cmpuint(lrs_test_server_hits(server, "/wayback/available"), ==, 2);
+}
+
 int
 main(
 	int     argc,
@@ -433,5 +539,6 @@ main(
 	g_test_add_func("/http/guard-and-proxy-failure", test_http_guard_and_proxy_failure);
 	g_test_add_func("/safe-fetch/policy", test_safe_fetch_policy);
 	g_test_add_func("/safe-fetch/allowed-private", test_safe_fetch_allowed_private);
+	g_test_add_func("/fetch/archive", test_fetch_archive);
 	return g_test_run();
 }

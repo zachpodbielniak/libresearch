@@ -53,6 +53,10 @@ YAML validated against one schema. Every key has a default; keep only what you c
 | `safe_fetch.max_bytes` / `timeout_ms` / `max_redirects` | 5 MiB / 10000 / 5 | |
 | `safe_fetch.allow_private` | `false` | never on a public instance |
 | `extract.max_chars` | `20000` | fetch text limit |
+| `archive.links` | `true` | Wayback / archive.today links under results (visitors can turn off) |
+| `archive.wayback_url` | `https://web.archive.org` | result links + `fetch --archive` snapshots; empty disables |
+| `archive.today_url` | `https://archive.ph` | archive.today result link; empty hides it |
+| `archive.availability_url` | `https://archive.org/wayback/available` | finds the newest snapshot |
 | `privacy.log_queries` | `false` | |
 | `plugins.enabled` / `plugins.dirs` / `plugins.engine_dirs` / `plugins.config_script` | true / [] / [] / "" | restart |
 

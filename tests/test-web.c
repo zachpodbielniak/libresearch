@@ -44,13 +44,24 @@ fixture_setup(
 	lrs_test_server_add(f->engines, "/fake", 200, "application/json", hostile_json);
 	lrs_test_server_add_fixture(f->engines, "/article", 200, "text/html; charset=utf-8", "pages/article.html");
 	lrs_test_server_add(f->engines, "/img", 200, "image/png", "PNG");
+	lrs_test_server_add(f->engines, "/gone", 404, "text/html", "<html><body>gone</body></html>");
+	lrs_test_server_add(f->engines, "/wayback/available", 200, "application/json",
+		"{\"archived_snapshots\":{\"closest\":{\"available\":true,\"timestamp\":\"20200102030405\"}}}");
+	{
+		g_autofree gchar *gone = lrs_test_server_url(f->engines, "/gone");
+		g_autofree gchar *snapshot = g_strdup_printf("/web/20200102030405id_/%s", gone);
+
+		lrs_test_server_add_fixture(f->engines, snapshot, 200, "text/html; charset=utf-8", "pages/article.html");
+	}
 
 	yaml = g_strdup_printf(
 		"search:\n  autocomplete: none\n"
+		"archive:\n  wayback_url: \"%s\"\n  availability_url: \"%s/wayback/available\"\n"
 		"lenses:\n  block: [pinterest.com]\n"
 		"engines:\n  fake:\n    categories: [web, images]\n    format: json\n"
 		"    url: \"%s/fake?q={query}&p={page}\"\n    results: results\n"
 		"    fields: { url: url, title: title, snippet: snippet }\n%s",
+		lrs_test_server_base(f->engines), lrs_test_server_base(f->engines),
 		lrs_test_server_base(f->engines), extra != NULL ? extra : "");
 	f->config_path = g_build_filename(g_get_user_config_dir(), "web-test.yaml", NULL);
 	g_mkdir_with_parents(g_get_user_config_dir(), 0700);
@@ -211,6 +222,20 @@ test_search_page_escaping(
 	g_assert_nonnull(strstr(page, "href=\"https://safe.example/1\""));
 	g_assert_nonnull(strstr(page, "hx-get=\"/search?q=hello&amp;category=web&amp;p=2&amp;fragment=1\""));
 	g_assert_nonnull(strstr(page, "engines-status"));
+	/* archive links: the Wayback Machine (here the fixture server) and archive.today */
+	{
+		g_autofree gchar *wayback = g_strdup_printf("<a href=\"%s/web/https://safe.example/1\" rel=\"noreferrer\"",
+		                                            lrs_test_server_base(f->engines));
+		const gchar *no_archive[] = { "Cookie", "lrs_prefs=arc=0", NULL };
+		g_autofree gchar *plain = NULL;
+
+		g_assert_nonnull(strstr(page, wayback));
+		g_assert_nonnull(strstr(page, "href=\"https://archive.ph/newest/https://safe.example/1\""));
+		/* a visitor who turned them off sees none */
+		g_assert_cmpuint(get(f, "/search?q=hello&engines=fake", no_archive, &plain, NULL), ==, 200);
+		g_assert_null(strstr(plain, "class=\"archive\""));
+		g_assert_nonnull(strstr(plain, "href=\"https://safe.example/1\""));
+	}
 
 	/* the htmx fragment is only the results body */
 	g_assert_cmpuint(get(f, "/search?q=hello&engines=fake&p=2&fragment=1", NULL, &fragment, NULL), ==, 200);
@@ -406,6 +431,28 @@ test_fetch_api(
 	g_assert_cmpstr(json_object_get_string_member(root, "title"), ==, "Understanding GObject");
 	g_assert_true(json_object_get_boolean_member(root, "truncated"));
 	g_assert_cmpint(json_object_get_int_member(root, "length"), ==, 100);
+	g_assert_true(json_object_get_null_member(root, "archive_url"));
+
+	/* a dead page with archive=fallback is read from the Wayback Machine */
+	{
+		g_autoptr(JsonParser) archived_parser = json_parser_new();
+		g_autofree gchar *gone = lrs_test_server_url(f->engines, "/gone");
+		g_autofree gchar *gone_encoded = g_uri_escape_string(gone, NULL, FALSE);
+		g_autofree gchar *dead = g_strdup_printf("/api/v1/fetch?url=%s", gone_encoded);
+		g_autofree gchar *fallback = g_strdup_printf("/api/v1/fetch?url=%s&archive=fallback", gone_encoded);
+		g_autofree gchar *bogus = g_strdup_printf("/api/v1/fetch?url=%s&archive=maybe", gone_encoded);
+		g_autofree gchar *dead_body = NULL;
+		g_autofree gchar *archived_body = NULL;
+		JsonObject *archived;
+
+		g_assert_cmpuint(get(f, dead, NULL, &dead_body, NULL), >=, 400);
+		g_assert_cmpuint(get(f, bogus, NULL, NULL, NULL), ==, 400);
+		g_assert_cmpuint(get(f, fallback, NULL, &archived_body, NULL), ==, 200);
+		archived = parse_object(archived_parser, archived_body);
+		g_assert_cmpstr(json_object_get_string_member(archived, "url"), ==, gone);
+		g_assert_cmpstr(json_object_get_string_member(archived, "archived_at"), ==, "2020-01-02T03:04:05Z");
+		g_assert_nonnull(strstr(json_object_get_string_member(archived, "archive_url"), "/web/20200102030405/"));
+	}
 }
 
 static void

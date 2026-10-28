@@ -29,6 +29,7 @@ typedef struct _WebApp WebApp;
  * @infinite: load more results in place
  * @autocomplete: show suggestions
  * @image_proxy: route thumbnails through /proxy
+ * @archive_links: show Wayback Machine / archive.today links on results
  * @disabled_engines: (array zero-terminated=1): engine ids to skip
  * @blocked: (array zero-terminated=1): domains to hide
  *
@@ -46,6 +47,7 @@ typedef struct
 	gboolean        infinite;
 	gboolean        autocomplete;
 	gboolean        image_proxy;
+	gboolean        archive_links;
 	gchar         **disabled_engines;
 	gchar         **blocked;
 } WebPrefs;

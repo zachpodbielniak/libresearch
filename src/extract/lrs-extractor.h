@@ -22,6 +22,9 @@ G_BEGIN_DECLS
  * @content_type: (nullable): the response media type
  * @truncated: @text was cut at the configured limit
  * @length: number of characters in @text
+ * @archive_url: (nullable): the Wayback Machine snapshot the text came
+ *   from, when the live page was not used; %NULL for the live page
+ * @archived_at: (nullable): when that snapshot was taken (ISO 8601, UTC)
  *
  * The result of fetching and extracting one page.
  */
@@ -34,6 +37,8 @@ struct _LrsExtractResult
 	gchar     *content_type;
 	gboolean   truncated;
 	glong      length;
+	gchar     *archive_url;
+	gchar     *archived_at;
 
 	/*< private >*/
 	gint       ref_count;

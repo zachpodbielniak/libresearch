@@ -16,7 +16,7 @@ Base: `http://127.0.0.1:8087` by default. OpenAPI 3.1: `GET /api/v1/openapi.yaml
 |---|---|
 | `GET /api/v1/search` | search (`libresearch.search/1`, same as CLI `--json`) |
 | `GET /api/v1/infobox?q=` | instant answers only |
-| `GET /api/v1/fetch?url=&max_chars=` | readable page text (`libresearch.fetch/1`), SSRF-guarded |
+| `GET /api/v1/fetch?url=&max_chars=&archive=` | readable page text (`libresearch.fetch/1`), SSRF-guarded; `archive=fallback\|only` uses the Wayback Machine (sets `archive_url`, `archived_at`) |
 | `GET /api/v1/autocomplete?q=` | `["q", ["suggestion", ...]]` |
 | `GET /api/v1/engines` | engines (`libresearch.engines/1`) |
 | `GET /api/v1/stats` | engines + live health, `uptime_s`, `version` |

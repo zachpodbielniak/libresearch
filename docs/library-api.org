@@ -82,6 +82,8 @@ main(void)
 | =lrs_context_new(config, previous, flags, &e)= | build services (=previous= keeps health/cache on reload) |
 | =lrs_context_list_engines=, =_get_engine=, =_add_engine= | engines                              |
 | =lrs_context_fetch_async= / =_finish=         | SSRF-guarded fetch + extraction                   |
+| =lrs_context_fetch_archive_async=             | the same, with a Wayback Machine fallback or archive-only (=LrsFetchArchive=); finish with =lrs_context_fetch_archive_finish= |
+| =lrs_url_wayback= / =lrs_url_archive_today=   | archive links for a URL (newest or a given snapshot) |
 | =lrs_context_autocomplete_async= / =_finish=  | suggestions                                       |
 | =lrs_search_service_select_engines=           | which engines a query would use                   |
 | =lrs_serialize_response(resp, format, fields, url)= | JSON/JSONL/YAML/CSV/RSS/plain                |

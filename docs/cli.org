@@ -62,8 +62,12 @@ Fetches a page through the SSRF guard and prints its readable text: title, URL, 
 #+begin_src sh
 libresearch fetch https://docs.gtk.org/gobject/concepts.html
 libresearch fetch --json -m 4000 https://example.org/article
+libresearch fetch --archive https://example.org/dead-link
+libresearch fetch --archive-only https://example.org/changed-page
 #+end_src
 =-m, --max-chars N= caps the text (default =extract.max_chars=). Loopback and private addresses are refused unless =safe_fetch.allow_private= is true.
+
+=-a, --archive= reads the Wayback Machine's newest snapshot when the live page is gone or unreachable: an HTTP error, a network failure, a timeout or a refusal (captcha, 403, 429). A policy refusal (a private address, an oversized page) is final and never falls back. =--archive-only= skips the live page and reads the snapshot directly. When a snapshot was used, the plain output says =(archived copy from DATE: URL)= under the title, and the JSON document's =archive_url= and =archived_at= are set (both =null= for the live page); =url= stays the page you asked for. If there is no snapshot the live error is returned with "no archived copy in the Wayback Machine" appended. The snapshot comes from =archive.wayback_url= through the same SSRF guard; =archive.availability_url= is the Wayback availability API asked for the newest timestamp. Only the timestamp is taken from that answer, so it cannot redirect the fetch to another page.
 
 ** infobox QUERY...
 Instant answers only, no engines:
@@ -119,7 +123,7 @@ A dependable research loop:
 1. Search with a structured format and only the fields you need:
    =libresearch search --jsonl -n 8 --fields url,title,snippet,engines 'QUERY'=
 2. Pick the most relevant URLs (results several engines agree on rank first).
-3. Read them: =libresearch fetch --plain -m 6000 URL= (or =--json= to keep the metadata).
+3. Read them: =libresearch fetch --plain -m 6000 URL= (or =--json= to keep the metadata). Add =--archive= so dead links are read from the Wayback Machine, and cite the =archive_url= when it is set.
 4. Answer, citing the URLs you read.
 
 Tips:

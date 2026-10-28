@@ -145,6 +145,18 @@ static const LrsConfigKey schema[] = {
 	{ "extract.max_chars", LRS_CONFIG_TYPE_INT, "20000", 500, 1000000, NULL,
 	  "Longest readable text returned by fetch", LRS_CONFIG_KEY_NONE },
 
+	/* archive */
+	{ "archive.links", LRS_CONFIG_TYPE_BOOL, "true", 0, 0, NULL,
+	  "Show Wayback Machine and archive.today links under each result (visitors can turn them off)",
+	  LRS_CONFIG_KEY_NONE },
+	{ "archive.wayback_url", LRS_CONFIG_TYPE_STRING, "https://web.archive.org", 0, 0, NULL,
+	  "Wayback Machine base URL, for result links and the archived copies fetch reads; empty disables both",
+	  LRS_CONFIG_KEY_NONE },
+	{ "archive.today_url", LRS_CONFIG_TYPE_STRING, "https://archive.ph", 0, 0, NULL,
+	  "archive.today base URL for result links; empty hides that link", LRS_CONFIG_KEY_NONE },
+	{ "archive.availability_url", LRS_CONFIG_TYPE_STRING, "https://archive.org/wayback/available", 0, 0, NULL,
+	  "Wayback availability API fetch asks for the newest snapshot of a page", LRS_CONFIG_KEY_NONE },
+
 	/* privacy */
 	{ "privacy.log_queries", LRS_CONFIG_TYPE_BOOL, "false", 0, 0, NULL,
 	  "Log query text (off by default; only engine outcomes are logged)", LRS_CONFIG_KEY_NONE },

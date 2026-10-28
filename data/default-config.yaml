@@ -127,6 +127,16 @@ extract:
   # Longest readable text returned by fetch
   max_chars: 20000
 
+archive:
+  # Show Wayback Machine and archive.today links under each result (visitors can turn them off)
+  links: true
+  # Wayback Machine base URL, for result links and the archived copies fetch reads; empty disables both
+  wayback_url: https://web.archive.org
+  # archive.today base URL for result links; empty hides that link
+  today_url: https://archive.ph
+  # Wayback availability API fetch asks for the newest snapshot of a page
+  availability_url: https://archive.org/wayback/available
+
 privacy:
   # Log query text (off by default; only engine outcomes are logged)
   log_queries: false

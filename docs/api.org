@@ -91,13 +91,19 @@ The document (=libresearch.search/1=, also =libresearch schema search=):
 ** GET /api/v1/infobox?q=
 Instant answers only; the same document with empty =results= and =engines=.
 
-** GET /api/v1/fetch?url=&max_chars=
+** GET /api/v1/fetch?url=&max_chars=&archive=
 The readable text of a page, SSRF-guarded (=libresearch.fetch/1=):
 #+begin_src json
 {"schema": "libresearch.fetch/1", "url": "https://…", "title": "…", "description": "…",
- "content_type": "text/html; charset=utf-8", "length": 5321, "truncated": false, "text": "…"}
+ "content_type": "text/html; charset=utf-8", "length": 5321, "truncated": false,
+ "archive_url": null, "archived_at": null, "text": "…"}
 #+end_src
 =max_chars= is 100..1000000 (default =extract.max_chars=).
+
+=archive= decides whether the Wayback Machine may stand in for the page: =never= (default), =fallback= (=1=, =true=; use the newest snapshot when the live page fails with an HTTP error, a network error, a timeout or a block) or =only= (read the snapshot directly). Anything else is a 400. When a snapshot is used, =archive_url= is the citable snapshot (=…/web/TIMESTAMP/URL=) and =archived_at= its time in ISO 8601 UTC; =url= stays the requested page. No snapshot: the live error's status and code, with "no archived copy in the Wayback Machine" in the message.
+#+begin_src sh
+curl -fsS "$S/api/v1/fetch?url=https%3A%2F%2Fexample.org%2Fgone&archive=fallback" | jq '{archive_url, archived_at}'
+#+end_src
 
 ** GET /api/v1/autocomplete?q=
 OpenSearch suggestions: =["query", ["suggestion", …]]= from =search.autocomplete=.
