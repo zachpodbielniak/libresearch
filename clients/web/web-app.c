@@ -353,6 +353,7 @@ web_app_new(
 	web_api_register(app, router);
 	web_proxy_register(app, router);
 	web_pages_register(app, router);
+	web_help_register(app, router);
 
 	app->sweep_source = g_timeout_add_seconds(600, sweep_cache, app);
 	return app;

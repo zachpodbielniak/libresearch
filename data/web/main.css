@@ -293,6 +293,133 @@ details.engines-status li { display: flex; justify-content: space-between; gap: 
 .theme-swatches { display: flex; gap: 0.35rem; flex-wrap: wrap; margin-top: 0.4rem; }
 .theme-swatches span { width: 1.4rem; height: 1.4rem; border-radius: 50%; border: 2px solid var(--surface1); }
 
+/* ------------------------------------------------------------------ help */
+
+.help { width: 100%; max-width: 72rem; margin: 0 auto; padding: 0 1rem 3rem; }
+.help code, .help kbd, .help pre { font-family: "JetBrains Mono", "Fira Code", ui-monospace, monospace; font-size: 0.88em; }
+.help code { background: var(--surface0); color: var(--text); padding: 0.08rem 0.35rem; border-radius: 0.3rem; }
+.help kbd {
+	display: inline-block;
+	min-width: 1.6rem;
+	padding: 0.05rem 0.4rem;
+	text-align: center;
+	color: var(--text);
+	background: var(--surface0);
+	border: 1px solid var(--surface2);
+	border-bottom-width: 3px;
+	border-radius: 0.35rem;
+}
+
+.help-hero {
+	margin: 2rem 0 1.5rem;
+	padding: 2.25rem 2rem;
+	border-radius: 1rem;
+	background:
+		radial-gradient(circle at 100% 0%, color-mix(in srgb, var(--accent) 22%, transparent), transparent 55%),
+		radial-gradient(circle at 0% 100%, color-mix(in srgb, var(--blue) 14%, transparent), transparent 50%),
+		var(--mantle);
+	border: 1px solid var(--surface0);
+}
+.help-hero h1 { margin: 0 0 0.4rem; font-size: 2.1rem; letter-spacing: -0.03em; }
+.help-hero p { margin: 0 0 1.2rem; color: var(--subtext0); max-width: 44rem; font-size: 1.05rem; }
+
+.help .chips { display: flex; flex-wrap: wrap; gap: 0.45rem; }
+.help .chip {
+	padding: 0.3rem 0.8rem;
+	border-radius: 999px;
+	font-size: 0.85rem;
+	color: var(--subtext1);
+	background: var(--surface0);
+	border: 1px solid var(--surface1);
+}
+.help .chip:hover { color: var(--crust); background: var(--accent); border-color: var(--accent); text-decoration: none; }
+
+.help-layout { display: grid; grid-template-columns: 13rem minmax(0, 1fr); gap: 2.5rem; align-items: start; }
+.help-toc { position: sticky; top: 1rem; font-size: 0.9rem; }
+.help-toc p { margin: 0 0 0.5rem; color: var(--overlay1); text-transform: uppercase; letter-spacing: 0.08em; font-size: 0.72rem; font-weight: 700; }
+.help-toc ol { list-style: none; margin: 0; padding: 0; border-left: 2px solid var(--surface0); }
+.help-toc a { display: block; padding: 0.3rem 0 0.3rem 0.9rem; margin-left: -2px; color: var(--subtext0); border-left: 2px solid transparent; }
+.help-toc a:hover { color: var(--accent); border-left-color: var(--accent); text-decoration: none; }
+
+.help-section { padding-top: 1rem; margin-bottom: 2.5rem; scroll-margin-top: 1rem; }
+.help-section h2 { margin: 0 0 0.4rem; font-size: 1.45rem; letter-spacing: -0.02em; display: flex; align-items: baseline; gap: 0.5rem; }
+.help-section h2 .anchor { opacity: 0; color: var(--overlay1); font-size: 1rem; }
+.help-section h2:hover .anchor, .help-section h2 .anchor:focus-visible { opacity: 1; }
+.help-section .lead { margin: 0 0 1.1rem; color: var(--subtext0); max-width: 48rem; }
+.help-section h3 { margin: 0 0 0.4rem; font-size: 1rem; }
+.help-section h3.sub { margin: 1.6rem 0 0.7rem; display: flex; align-items: center; gap: 0.5rem; }
+.help-section .count { font-size: 0.75rem; padding: 0.05rem 0.5rem; border-radius: 999px; color: var(--crust); background: var(--accent); }
+.help-section .note { color: var(--overlay1); font-size: 0.9rem; }
+.help-section .muted { color: var(--overlay1); }
+
+.help .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(17rem, 1fr)); gap: 0.9rem; margin-bottom: 1rem; }
+.help .cards.two { grid-template-columns: repeat(auto-fill, minmax(22rem, 1fr)); }
+.help .card {
+	padding: 1rem 1.1rem;
+	background: var(--mantle);
+	border: 1px solid var(--surface0);
+	border-radius: 0.75rem;
+	transition: border-color 0.15s ease;
+}
+.help .card:hover { border-color: var(--surface2); }
+.help .card p { margin: 0; color: var(--subtext0); font-size: 0.92rem; }
+.help .card p + p, .help .card p + ul, .help .card ul + p { margin-top: 0.6rem; }
+
+.help .keys { display: grid; grid-template-columns: auto 1fr; gap: 0.4rem 0.8rem; margin: 0; align-items: center; font-size: 0.92rem; }
+.help .keys dd { margin: 0; color: var(--subtext0); }
+
+.category-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr)); gap: 0.9rem; }
+.help .category h3 { color: var(--accent); }
+.engine-list { list-style: none; margin: 0.7rem 0 0; padding: 0; font-size: 0.88rem; }
+.engine-list li { display: flex; justify-content: space-between; gap: 0.5rem; padding: 0.25rem 0; border-top: 1px dashed var(--surface0); }
+.engine-list li code { background: none; padding: 0; color: var(--overlay1); }
+
+.help .examples { list-style: none; margin: 0.6rem 0 0; padding: 0; }
+.help .examples li { display: flex; flex-wrap: wrap; align-items: center; gap: 0.3rem 0.7rem; padding: 0.3rem 0; font-size: 0.9rem; color: var(--subtext0); }
+.help a.example code { color: var(--accent); border: 1px solid var(--surface1); }
+.help a.example:hover { text-decoration: none; }
+.help a.example:hover code { background: var(--accent); color: var(--crust); border-color: var(--accent); }
+
+.bang-grid { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(14.5rem, 1fr)); gap: 0.5rem; }
+.bang-grid li {
+	display: grid;
+	grid-template-columns: auto minmax(0, 1fr);
+	grid-template-rows: auto auto;
+	column-gap: 0.65rem;
+	align-items: center;
+	padding: 0.55rem 0.75rem;
+	background: var(--mantle);
+	border: 1px solid var(--surface0);
+	border-radius: 0.6rem;
+}
+.bang-grid li:hover { border-color: var(--accent); }
+.bang-grid code.bang { grid-row: span 2; color: var(--accent); font-weight: 700; background: var(--surface0); }
+.bang-grid .bang-name { font-size: 0.9rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bang-grid small { color: var(--overlay1); font-size: 0.75rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+.answer-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(16rem, 1fr)); gap: 0.9rem; margin-bottom: 1rem; }
+.answer-card { display: flex; flex-direction: column; }
+.answer-card .chips { margin-top: auto; padding-top: 0.8rem; }
+
+.theme-list { list-style: none; margin: 0.7rem 0 0.5rem; padding: 0; display: flex; flex-wrap: wrap; gap: 0.35rem; }
+.theme-list li { padding: 0.15rem 0.55rem; font-size: 0.8rem; border-radius: 999px; background: var(--surface0); color: var(--subtext1); }
+.theme-list li.current { background: var(--accent); color: var(--crust); font-weight: 600; }
+
+.help .checks { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.6rem; max-width: 48rem; }
+.help .checks li { position: relative; padding: 0.7rem 1rem 0.7rem 2.6rem; background: var(--mantle); border: 1px solid var(--surface0); border-radius: 0.6rem; color: var(--subtext0); }
+.help .checks li::before { content: "\2713"; position: absolute; left: 1rem; top: 0.68rem; color: var(--green); font-weight: 700; }
+.help .checks strong { color: var(--text); }
+
+.help figure.code { margin: 0 0 1rem; border: 1px solid var(--surface0); border-radius: 0.7rem; overflow: hidden; background: var(--crust); }
+.help figure.code figcaption { padding: 0.45rem 0.9rem; font-size: 0.78rem; color: var(--overlay1); background: var(--mantle); border-bottom: 1px solid var(--surface0); font-family: "JetBrains Mono", ui-monospace, monospace; }
+.help figure.code pre { margin: 0; padding: 0.9rem 1rem; overflow-x: auto; line-height: 1.55; }
+.help figure.code code { background: none; padding: 0; color: var(--text); }
+
+.steps { display: grid; grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr)); gap: 0.9rem; margin-bottom: 1.2rem; }
+.step { display: flex; gap: 0.8rem; padding: 1rem; border-radius: 0.75rem; background: var(--mantle); border: 1px solid var(--surface0); }
+.step .num { flex: none; display: grid; place-items: center; width: 2rem; height: 2rem; border-radius: 50%; font-weight: 700; color: var(--crust); background: var(--accent); }
+.step p { margin: 0; color: var(--subtext0); font-size: 0.9rem; }
+
 footer {
 	padding: 1rem;
 	color: var(--overlay0);
@@ -306,4 +433,8 @@ footer a { color: var(--overlay1); }
 	.page { grid-template-columns: minmax(0, 1fr); }
 	aside { order: -1; }
 	.toplinks { margin-left: 0; }
+	.help-layout { grid-template-columns: minmax(0, 1fr); }
+	.help-toc { display: none; }
+	.help-hero { padding: 1.5rem 1.2rem; }
+	.help-hero h1 { font-size: 1.6rem; }
 }

@@ -215,6 +215,40 @@ web_render_error_page(
 	const gchar   *message
 );
 
+void
+web_page_open(
+	GString      *out,
+	WebApp       *app,
+	WebPrefs     *prefs,
+	const gchar  *title
+);
+
+void
+web_page_close(
+	GString  *out
+);
+
+void
+web_page_topbar(
+	GString      *out,
+	WebPrefs     *prefs,
+	const gchar  *value,
+	LrsCategory   category
+);
+
+HtmxResponse *
+web_html_response(
+	GString  *out,
+	guint     status
+);
+
+/* web-help.c */
+void
+web_help_register(
+	WebApp      *app,
+	HtmxRouter  *router
+);
+
 /* web-api.c */
 void
 web_api_register(
