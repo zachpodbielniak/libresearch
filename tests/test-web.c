@@ -1,0 +1,610 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* test-web.c - libresearchd routes, middleware and pages over real HTTP */
+
+#include "support/lrs-test-support.h"
+#include "web-app.h"
+
+#include <string.h>
+
+/*
+ * Each test runs the real WebApp (the same routes and middleware that
+ * ship) on an ephemeral port, with fake engines served by an
+ * LrsTestServer. Requests go through a real HTTP client while the test
+ * iterates the main context.
+ */
+
+typedef struct
+{
+	LrsTestServer  *engines;
+	WebApp         *app;
+	gchar          *base;
+	gchar          *config_path;
+} Fixture;
+
+static const gchar *hostile_json =
+	"{\"results\":["
+	"{\"url\":\"https://safe.example/1\",\"title\":\"<script>alert('t')</script>Title\","
+	" \"snippet\":\"<img src=x onerror=alert(1)> \\\"quoted\\\" & 'single'\"},"
+	"{\"url\":\"javascript:alert(2)\",\"title\":\"dropped\"},"
+	"{\"url\":\"https://www.pinterest.com/p/1\",\"title\":\"Blocked by lens\"},"
+	"{\"url\":\"https://safe.example/2\",\"title\":\"Second\"}]}";
+
+static void
+fixture_setup(
+	Fixture        *f,
+	gconstpointer   data
+){
+	const gchar *extra = data;
+	g_autoptr(LrsConfig) config = NULL;
+	g_autoptr(GError) error = NULL;
+	g_autofree gchar *yaml = NULL;
+	GSList *uris;
+
+	f->engines = lrs_test_server_new();
+	lrs_test_server_add(f->engines, "/fake", 200, "application/json", hostile_json);
+	lrs_test_server_add_fixture(f->engines, "/article", 200, "text/html; charset=utf-8", "pages/article.html");
+	lrs_test_server_add(f->engines, "/img", 200, "image/png", "PNG");
+
+	yaml = g_strdup_printf(
+		"search:\n  autocomplete: none\n"
+		"lenses:\n  block: [pinterest.com]\n"
+		"engines:\n  fake:\n    categories: [web, images]\n    format: json\n"
+		"    url: \"%s/fake?q={query}&p={page}\"\n    results: results\n"
+		"    fields: { url: url, title: title, snippet: snippet }\n%s",
+		lrs_test_server_base(f->engines), extra != NULL ? extra : "");
+	f->config_path = g_build_filename(g_get_user_config_dir(), "web-test.yaml", NULL);
+	g_mkdir_with_parents(g_get_user_config_dir(), 0700);
+	g_assert_true(g_file_set_contents(f->config_path, yaml, -1, NULL));
+	config = lrs_context_load_config(f->config_path, NULL, &error);
+	g_assert_no_error(error);
+	f->app = web_app_new(config, f->config_path, NULL, LRS_CONTEXT_NO_MODULES | LRS_CONTEXT_NO_USER_ENGINES,
+	                     &error);
+	g_assert_no_error(error);
+	g_assert_true(web_app_listen(f->app, "127.0.0.1", 0, &error));
+	g_assert_no_error(error);
+	/* listen URIs come back as strings, e.g. "http://127.0.0.1:41234/" */
+	uris = htmx_server_get_listen_uris(f->app->server);
+	g_assert_nonnull(uris);
+	{
+		g_autoptr(GUri) uri = g_uri_parse(uris->data, G_URI_FLAGS_NONE, NULL);
+
+		g_assert_nonnull(uri);
+		f->base = g_strdup_printf("http://127.0.0.1:%d", g_uri_get_port(uri));
+	}
+	g_slist_free_full(uris, g_free);
+}
+
+static void
+fixture_teardown(
+	Fixture        *f,
+	gconstpointer   data
+){
+	(void)data;
+	web_app_free(f->app);
+	lrs_test_server_free(f->engines);
+	g_free(f->base);
+	g_free(f->config_path);
+}
+
+static guint
+get(
+	Fixture               *f,
+	const gchar           *path,
+	const gchar * const   *headers,
+	gchar                **out_body,
+	SoupMessageHeaders   **out_headers
+){
+	g_autofree gchar *url = g_strconcat(f->base, path, NULL);
+
+	return lrs_test_http("GET", url, headers, NULL, NULL, out_body, out_headers);
+}
+
+static JsonObject *
+parse_object(
+	JsonParser   *parser,
+	const gchar  *body
+){
+	g_autoptr(GError) error = NULL;
+
+	json_parser_load_from_data(parser, body, -1, &error);
+	g_assert_no_error(error);
+	g_assert_true(JSON_NODE_HOLDS_OBJECT(json_parser_get_root(parser)));
+	return json_node_get_object(json_parser_get_root(parser));
+}
+
+static const gchar *
+header(
+	SoupMessageHeaders  *headers,
+	const gchar         *name
+){
+	return soup_message_headers_get_one(headers, name);
+}
+
+/* ------------------------------------------------------------------------ */
+
+static void
+test_home_and_security_headers(
+	Fixture        *f,
+	gconstpointer   data
+){
+	g_autofree gchar *body = NULL;
+	g_autoptr(SoupMessageHeaders) headers = NULL;
+	const gchar *p;
+
+	(void)data;
+	g_assert_cmpuint(get(f, "/", NULL, &body, &headers), ==, 200);
+	g_assert_nonnull(strstr(header(headers, "Content-Security-Policy"), "script-src 'self'"));
+	g_assert_null(strstr(header(headers, "Content-Security-Policy"), "unsafe-inline"));
+	g_assert_cmpstr(header(headers, "Referrer-Policy"), ==, "no-referrer");
+	g_assert_cmpstr(header(headers, "X-Content-Type-Options"), ==, "nosniff");
+	g_assert_cmpstr(header(headers, "X-Frame-Options"), ==, "DENY");
+	g_assert_null(header(headers, "Strict-Transport-Security"));
+	g_assert_nonnull(strstr(body, "data-theme=\"catppuccin-mocha\""));
+	g_assert_nonnull(strstr(body, "data-accent=\"mauve\""));
+	/* no inline script and no inline style attributes */
+	for (p = strstr(body, "<script"); p != NULL; p = strstr(p + 1, "<script"))
+		g_assert_true(g_str_has_prefix(p, "<script src="));
+	g_assert_null(strstr(body, " style="));
+}
+
+static void
+test_search_page_escaping(
+	Fixture        *f,
+	gconstpointer   data
+){
+	g_autofree gchar *page = NULL;
+	g_autofree gchar *fragment = NULL;
+	g_autofree gchar *hostile_query = NULL;
+
+	(void)data;
+	g_assert_cmpuint(get(f, "/search?q=hello&engines=fake", NULL, &page, NULL), ==, 200);
+	/* engines strip markup from titles; what remains is escaped */
+	g_assert_nonnull(strstr(page, "rel=\"noreferrer\">Title</a>"));
+	g_assert_nonnull(strstr(page, "&quot;quoted&quot; &amp; &apos;single&apos;"));
+	g_assert_null(strstr(page, "<script>alert"));
+	g_assert_null(strstr(page, "onerror=alert(1)>"));
+	g_assert_null(strstr(page, "javascript:"));
+	g_assert_null(strstr(page, "pinterest"));
+	g_assert_nonnull(strstr(page, "href=\"https://safe.example/1\""));
+	g_assert_nonnull(strstr(page, "hx-get=\"/search?q=hello&amp;category=web&amp;p=2&amp;fragment=1\""));
+	g_assert_nonnull(strstr(page, "engines-status"));
+
+	/* the htmx fragment is only the results body */
+	g_assert_cmpuint(get(f, "/search?q=hello&engines=fake&p=2&fragment=1", NULL, &fragment, NULL), ==, 200);
+	g_assert_null(strstr(fragment, "<html"));
+	g_assert_nonnull(strstr(fragment, "<article class=\"result"));
+
+	/* the query is reflected escaped, in the box and the title */
+	g_assert_cmpuint(get(f, "/search?q=%22%3E%3Cimg%20src%3Dx%3E&engines=fake", NULL, &hostile_query, NULL), ==, 200);
+	g_assert_null(strstr(hostile_query, "\"><img src=x>"));
+	g_assert_nonnull(strstr(hostile_query, "&quot;&gt;&lt;img src=x&gt;"));
+}
+
+static void
+test_search_redirects_and_errors(
+	Fixture        *f,
+	gconstpointer   data
+){
+	g_autoptr(SoupMessageHeaders) a = NULL;
+	g_autoptr(SoupMessageHeaders) b = NULL;
+	g_autofree gchar *body = NULL;
+
+	(void)data;
+	g_assert_cmpuint(get(f, "/search?q=%21w+Tor", NULL, NULL, &a), ==, 303);
+	g_assert_cmpstr(header(a, "Location"), ==, "https://en.wikipedia.org/wiki/Special:Search?search=Tor");
+	g_assert_cmpuint(get(f, "/search?q=+", NULL, NULL, &b), ==, 303);
+	g_assert_cmpstr(header(b, "Location"), ==, "/");
+	g_assert_cmpuint(get(f, "/search?q=x&p=999", NULL, &body, NULL), ==, 400);
+	g_assert_nonnull(strstr(body, "page must be an integer between 1 and 50"));
+}
+
+static void
+test_api_search(
+	Fixture        *f,
+	gconstpointer   data
+){
+	g_autoptr(JsonParser) parser = json_parser_new();
+	g_autoptr(SoupMessageHeaders) headers = NULL;
+	g_autofree gchar *body = NULL;
+	JsonObject *root;
+	JsonArray *results;
+	static const struct { const gchar *format; const gchar *type; const gchar *marker; } formats[] = {
+		{ "yaml", "application/yaml", "schema: libresearch.search/1" },
+		{ "csv", "text/csv", "position,url,title" },
+		{ "rss", "application/rss+xml", "<rss version=\"2.0\">" },
+		{ "jsonl", "application/jsonl", "{\"url\":" },
+		{ "plain", "text/plain", "# \"q\"" },
+	};
+	guint i;
+
+	(void)data;
+	g_assert_cmpuint(get(f, "/api/v1/search?q=q&engines=fake&limit=5", NULL, &body, &headers), ==, 200);
+	g_assert_true(g_str_has_prefix(header(headers, "Content-Type"), "application/json"));
+	g_assert_cmpstr(header(headers, "Cache-Control"), ==, "no-store");
+	root = parse_object(parser, body);
+	g_assert_cmpstr(json_object_get_string_member(root, "schema"), ==, "libresearch.search/1");
+	results = json_object_get_array_member(root, "results");
+	g_assert_cmpuint(json_array_get_length(results), ==, 2);
+	g_assert_cmpstr(json_object_get_string_member(json_array_get_object_element(results, 0), "title"),
+	                ==, "Title");
+
+	for (i = 0; i < G_N_ELEMENTS(formats); i++) {
+		g_autofree gchar *path = g_strdup_printf("/api/v1/search?q=q&engines=fake&format=%s", formats[i].format);
+		g_autofree gchar *text = NULL;
+		g_autoptr(SoupMessageHeaders) h = NULL;
+
+		g_assert_cmpuint(get(f, path, NULL, &text, &h), ==, 200);
+		g_assert_true(g_str_has_prefix(header(h, "Content-Type"), formats[i].type));
+		g_assert_nonnull(strstr(text, formats[i].marker));
+	}
+
+	{
+		g_autofree gchar *fields = NULL;
+
+		g_assert_cmpuint(get(f, "/api/v1/search?q=q&engines=fake&format=jsonl&fields=url", NULL, &fields, NULL),
+		                 ==, 200);
+		g_assert_true(g_str_has_prefix(fields, "{\"url\":\"https://safe.example/1\"}\n"));
+	}
+}
+
+static void
+test_api_errors(
+	Fixture        *f,
+	gconstpointer   data
+){
+	static const struct { const gchar *path; guint status; const gchar *code; } cases[] = {
+		{ "/api/v1/search", 400, "invalid_argument" },
+		{ "/api/v1/search?q=x&page=0", 400, "invalid_argument" },
+		{ "/api/v1/search?q=x&category=books", 400, "invalid_argument" },
+		{ "/api/v1/search?q=x&format=docx", 400, "invalid_argument" },
+		{ "/api/v1/search?q=x&fields=secret", 400, "invalid_argument" },
+		{ "/api/v1/search?q=x&engines=nope", 400, "no_engines" },
+		{ "/api/v1/search?q=x&engines=bad%3Bid", 400, "invalid_argument" },
+		{ "/api/v1/fetch?url=file:///etc/passwd", 403, "forbidden" },
+		{ "/api/v1/fetch?url=x", 400, "invalid_argument" },
+		{ "/api/v1/fetch?url=https://example.org/&max_chars=1", 400, "invalid_argument" },
+		{ "/api/v1/nope", 404, "not_found" },
+		{ "/api/v1/config", 403, "forbidden" },
+	};
+	guint i;
+
+	(void)data;
+	for (i = 0; i < G_N_ELEMENTS(cases); i++) {
+		g_autoptr(JsonParser) parser = json_parser_new();
+		g_autofree gchar *body = NULL;
+		guint status = get(f, cases[i].path, NULL, &body, NULL);
+		JsonObject *err;
+
+		if (status != cases[i].status)
+			g_error("%s: status %u, expected %u (%s)", cases[i].path, status, cases[i].status, body);
+		err = json_object_get_object_member(parse_object(parser, body), "error");
+		g_assert_cmpstr(json_object_get_string_member(err, "code"), ==, cases[i].code);
+	}
+}
+
+static void
+test_searxng_compat(
+	Fixture        *f,
+	gconstpointer   data
+){
+	g_autoptr(JsonParser) parser = json_parser_new();
+	g_autofree gchar *body = NULL;
+	JsonObject *root;
+
+	(void)data;
+	g_assert_cmpuint(get(f, "/search?q=q&format=json&engines=fake&categories=general", NULL, &body, NULL), ==, 200);
+	root = parse_object(parser, body);
+	g_assert_cmpstr(json_object_get_string_member(root, "query"), ==, "q");
+	g_assert_cmpint(json_object_get_int_member(root, "number_of_results"), ==, 2);
+	g_assert_true(json_object_has_member(root, "unresponsive_engines"));
+	g_assert_cmpstr(json_object_get_string_member(
+		json_array_get_object_element(json_object_get_array_member(root, "results"), 0), "content"),
+		==, "\"quoted\" & 'single'");
+}
+
+static void
+test_api_introspection(
+	Fixture        *f,
+	gconstpointer   data
+){
+	g_autoptr(JsonParser) p1 = json_parser_new();
+	g_autoptr(JsonParser) p2 = json_parser_new();
+	g_autoptr(JsonParser) p3 = json_parser_new();
+	g_autoptr(JsonParser) p4 = json_parser_new();
+	g_autofree gchar *engines = NULL;
+	g_autofree gchar *stats = NULL;
+	g_autofree gchar *bangs = NULL;
+	g_autofree gchar *infobox = NULL;
+	g_autofree gchar *healthz = NULL;
+	g_autofree gchar *openapi = NULL;
+	g_autofree gchar *opensearch = NULL;
+	JsonObject *box;
+
+	(void)data;
+	g_assert_cmpuint(get(f, "/api/v1/engines", NULL, &engines, NULL), ==, 200);
+	g_assert_cmpstr(json_object_get_string_member(parse_object(p1, engines), "schema"), ==, "libresearch.engines/1");
+	g_assert_cmpuint(get(f, "/api/v1/stats", NULL, &stats, NULL), ==, 200);
+	g_assert_true(json_object_has_member(parse_object(p2, stats), "uptime_s"));
+	g_assert_cmpuint(get(f, "/api/v1/bangs", NULL, &bangs, NULL), ==, 200);
+	g_assert_nonnull(strstr(bangs, "\"trigger\":\"w\""));
+	g_assert_cmpuint(get(f, "/api/v1/infobox?q=2%2B2", NULL, &infobox, NULL), ==, 200);
+	box = json_array_get_object_element(json_object_get_array_member(parse_object(p3, infobox), "infoboxes"), 0);
+	g_assert_cmpstr(json_object_get_string_member(box, "title"), ==, "4");
+	g_assert_cmpuint(get(f, "/healthz", NULL, &healthz, NULL), ==, 200);
+	g_assert_cmpstr(json_object_get_string_member(parse_object(p4, healthz), "status"), ==, "ok");
+	g_assert_cmpuint(get(f, "/api/v1/openapi.yaml", NULL, &openapi, NULL), ==, 200);
+	g_assert_nonnull(strstr(openapi, "openapi:"));
+	g_assert_cmpuint(get(f, "/opensearch.xml", NULL, &opensearch, NULL), ==, 200);
+	g_assert_nonnull(strstr(opensearch, "/search?q={searchTerms}"));
+}
+
+static void
+test_fetch_api(
+	Fixture        *f,
+	gconstpointer   data
+){
+	g_autoptr(JsonParser) parser = json_parser_new();
+	g_autofree gchar *encoded = NULL;
+	g_autofree gchar *path = NULL;
+	g_autofree gchar *article = lrs_test_server_url(f->engines, "/article");
+	g_autofree gchar *body = NULL;
+	JsonObject *root;
+
+	encoded = g_uri_escape_string(article, NULL, FALSE);
+	path = g_strdup_printf("/api/v1/fetch?url=%s&max_chars=100", encoded);
+	if (data == NULL) {
+		/* default policy: the fixture server is on loopback, so it is refused */
+		g_assert_cmpuint(get(f, path, NULL, &body, NULL), ==, 403);
+		g_assert_nonnull(strstr(body, "non-public"));
+		return;
+	}
+	g_assert_cmpuint(get(f, path, NULL, &body, NULL), ==, 200);
+	root = parse_object(parser, body);
+	g_assert_cmpstr(json_object_get_string_member(root, "title"), ==, "Understanding GObject");
+	g_assert_true(json_object_get_boolean_member(root, "truncated"));
+	g_assert_cmpint(json_object_get_int_member(root, "length"), ==, 100);
+}
+
+static void
+test_auth(
+	Fixture        *f,
+	gconstpointer   data
+){
+	const gchar *wrong[] = { "Authorization", "Bearer nope", NULL };
+	const gchar *right[] = { "Authorization", "Bearer t0ken-one", NULL };
+	g_autoptr(SoupMessageHeaders) h = NULL;
+	g_autofree gchar *config = NULL;
+
+	(void)data;
+	g_assert_cmpuint(get(f, "/api/v1/engines", NULL, NULL, &h), ==, 401);
+	g_assert_cmpstr(header(h, "WWW-Authenticate"), ==, "Bearer");
+	g_assert_cmpuint(get(f, "/api/v1/engines", wrong, NULL, NULL), ==, 403);
+	g_assert_cmpuint(get(f, "/api/v1/engines", right, NULL, NULL), ==, 200);
+	/* the SearXNG-compatible endpoint is API too */
+	g_assert_cmpuint(get(f, "/search?q=x&format=json&engines=fake", NULL, NULL, NULL), ==, 401);
+	/* pages stay public */
+	g_assert_cmpuint(get(f, "/", NULL, NULL, NULL), ==, 200);
+	/* the config dump never shows secrets */
+	g_assert_cmpuint(get(f, "/api/v1/config", right, &config, NULL), ==, 200);
+	g_assert_null(strstr(config, "t0ken-one"));
+	g_assert_nonnull(strstr(config, "<redacted>"));
+}
+
+static void
+test_cors(
+	Fixture        *f,
+	gconstpointer   data
+){
+	const gchar *good[] = { "Origin", "https://ok.example", NULL };
+	const gchar *bad[] = { "Origin", "https://evil.example", NULL };
+	g_autoptr(SoupMessageHeaders) a = NULL;
+	g_autoptr(SoupMessageHeaders) b = NULL;
+	g_autoptr(SoupMessageHeaders) c = NULL;
+	g_autofree gchar *url = g_strconcat(f->base, "/api/v1/engines", NULL);
+
+	(void)data;
+	g_assert_cmpuint(get(f, "/api/v1/engines", good, NULL, &a), ==, 200);
+	g_assert_cmpstr(header(a, "Access-Control-Allow-Origin"), ==, "https://ok.example");
+	g_assert_cmpuint(get(f, "/api/v1/engines", bad, NULL, &b), ==, 200);
+	g_assert_null(header(b, "Access-Control-Allow-Origin"));
+	g_assert_cmpuint(lrs_test_http("OPTIONS", url, good, NULL, NULL, NULL, &c), ==, 204);
+	g_assert_nonnull(strstr(header(c, "Access-Control-Allow-Methods"), "GET"));
+	g_assert_cmpuint(lrs_test_http("OPTIONS", url, bad, NULL, NULL, NULL, NULL), ==, 403);
+}
+
+static void
+test_rate_limit(
+	Fixture        *f,
+	gconstpointer   data
+){
+	g_autoptr(SoupMessageHeaders) h = NULL;
+	g_autoptr(JsonParser) parser = json_parser_new();
+	g_autofree gchar *body = NULL;
+	guint ok = 0;
+	guint i;
+
+	(void)data;
+	for (i = 0; i < 3; i++) {
+		if (get(f, "/api/v1/engines", NULL, NULL, NULL) == 200)
+			ok++;
+	}
+	g_assert_cmpuint(ok, ==, 2);
+	g_assert_cmpuint(get(f, "/api/v1/engines", NULL, &body, &h), ==, 429);
+	g_assert_cmpstr(header(h, "Retry-After"), ==, "60");
+	g_assert_cmpstr(json_object_get_string_member(
+		json_object_get_object_member(parse_object(parser, body), "error"), "code"), ==, "rate_limited");
+	/* static assets and pages other than search are not limited */
+	g_assert_cmpuint(get(f, "/static/main.css", NULL, NULL, NULL), ==, 200);
+}
+
+/* Extracts "name=value" from a Set-Cookie header list. */
+static gchar *
+set_cookie_value(
+	SoupMessageHeaders  *headers,
+	const gchar         *name
+){
+	const gchar *all = soup_message_headers_get_list(headers, "Set-Cookie");
+	g_autofree gchar *prefix = g_strconcat(name, "=", NULL);
+	const gchar *p;
+
+	if (all == NULL || (p = strstr(all, prefix)) == NULL)
+		return NULL;
+	p += strlen(prefix);
+	return g_strndup(p, strcspn(p, ";,"));
+}
+
+static void
+test_settings_csrf_and_cookies(
+	Fixture        *f,
+	gconstpointer   data
+){
+	g_autoptr(SoupMessageHeaders) first = NULL;
+	g_autoptr(SoupMessageHeaders) saved = NULL;
+	g_autofree gchar *page = NULL;
+	g_autofree gchar *csrf = NULL;
+	g_autofree gchar *cookie = NULL;
+	g_autofree gchar *form = NULL;
+	g_autofree gchar *url = g_strconcat(f->base, "/settings", NULL);
+	g_autofree gchar *prefs = NULL;
+	g_autofree gchar *themed = NULL;
+	g_autofree gchar *bogus_theme = NULL;
+	const gchar *set_cookie;
+
+	(void)data;
+	g_assert_cmpuint(get(f, "/settings", NULL, &page, &first), ==, 200);
+	csrf = set_cookie_value(first, "lrs_csrf");
+	g_assert_nonnull(csrf);
+	g_assert_cmpuint(strlen(csrf), ==, 48);
+	g_assert_nonnull(strstr(soup_message_headers_get_list(first, "Set-Cookie"), "HttpOnly"));
+	g_assert_nonnull(strstr(soup_message_headers_get_list(first, "Set-Cookie"), "SameSite=Strict"));
+	g_assert_nonnull(strstr(page, csrf));
+	g_assert_nonnull(strstr(page, "<option value=\"catppuccin-mocha\" selected>"));
+
+	cookie = g_strconcat("lrs_csrf=", csrf, NULL);
+	form = g_strconcat("csrf=", csrf, "&theme=nord&accent=green&cat=code&safe=strict&engines_present=1"
+	                   "&block=example.com%0Apinterest.com", NULL);
+	{
+		const gchar *no_cookie[] = { NULL };
+		const gchar *with_cookie[] = { "Cookie", cookie, NULL };
+		const gchar *cross_site[] = { "Cookie", cookie, "Origin", "https://evil.example", NULL };
+
+		/* no matching cookie: refused */
+		g_assert_cmpuint(lrs_test_http("POST", url, no_cookie, form, "application/x-www-form-urlencoded",
+		                               NULL, NULL), ==, 403);
+		/* cross-origin: refused even with the cookie */
+		g_assert_cmpuint(lrs_test_http("POST", url, cross_site, form, "application/x-www-form-urlencoded",
+		                               NULL, NULL), ==, 403);
+		g_assert_cmpuint(lrs_test_http("POST", url, with_cookie, form, "application/x-www-form-urlencoded",
+		                               NULL, &saved), ==, 303);
+	}
+	g_assert_cmpstr(header(saved, "Location"), ==, "/settings?saved=1");
+	set_cookie = soup_message_headers_get_list(saved, "Set-Cookie");
+	g_assert_nonnull(strstr(set_cookie, "HttpOnly"));
+	g_assert_nonnull(strstr(set_cookie, "SameSite=Lax"));
+	g_assert_null(strstr(set_cookie, "Secure"));
+	prefs = set_cookie_value(saved, "lrs_prefs");
+	g_assert_nonnull(prefs);
+
+	{
+		g_autofree gchar *jar = g_strconcat("lrs_prefs=", prefs, NULL);
+		const gchar *with_prefs[] = { "Cookie", jar, NULL };
+		const gchar *bad_prefs[] = { "Cookie", "lrs_prefs=theme%3D%22%3E%3Cscript%3E%26accent%3Dnope", NULL };
+		g_autofree gchar *blocked = NULL;
+
+		g_assert_cmpuint(get(f, "/", with_prefs, &themed, NULL), ==, 200);
+		g_assert_nonnull(strstr(themed, "data-theme=\"nord\""));
+		g_assert_nonnull(strstr(themed, "data-accent=\"green\""));
+		/* the visitor's block list applies to their searches */
+		g_assert_cmpuint(get(f, "/api/v1/search?q=q&engines=fake&category=web&fields=url", with_prefs, &blocked, NULL), ==, 200);
+		g_assert_null(strstr(blocked, "pinterest"));
+		/* invalid cookie values fall back to the defaults, never into the page */
+		g_assert_cmpuint(get(f, "/", bad_prefs, &bogus_theme, NULL), ==, 200);
+		g_assert_nonnull(strstr(bogus_theme, "data-theme=\"catppuccin-mocha\""));
+		g_assert_nonnull(strstr(bogus_theme, "data-accent=\"mauve\""));
+	}
+}
+
+static void
+test_proxy_and_static(
+	Fixture        *f,
+	gconstpointer   data
+){
+	g_autofree gchar *img = lrs_test_server_url(f->engines, "/img");
+	g_autofree gchar *encoded = g_uri_escape_string(img, NULL, FALSE);
+	g_autofree gchar *path = g_strconcat("/proxy?url=", encoded, NULL);
+	g_autofree gchar *themes = NULL;
+	g_autoptr(SoupMessageHeaders) h = NULL;
+
+	(void)data;
+	g_assert_cmpuint(get(f, path, NULL, NULL, NULL), ==, 403);
+	g_assert_cmpuint(get(f, "/proxy?url=javascript:alert(1)", NULL, NULL, NULL), ==, 403);
+	g_assert_cmpuint(get(f, "/proxy", NULL, NULL, NULL), ==, 400);
+	g_assert_cmpuint(lrs_test_server_hits(f->engines, "/img"), ==, 0);
+
+	g_assert_cmpuint(get(f, "/static/themes.css", NULL, &themes, &h), ==, 200);
+	g_assert_nonnull(strstr(themes, ":root[data-theme=\"catppuccin-mocha\"]"));
+	g_assert_nonnull(strstr(themes, ":root[data-theme=\"catppuccin-latte\"]"));
+	g_assert_true(g_str_has_prefix(header(h, "Content-Type"), "text/css"));
+	g_assert_cmpuint(get(f, "/static/htmx.min.js", NULL, NULL, NULL), ==, 200);
+	/* refused either by libsoup (400) or by the handler (404), never served */
+	g_assert_cmpuint(get(f, "/static/..%2Fbangs.yaml", NULL, NULL, NULL), >=, 400);
+	g_assert_cmpuint(get(f, "/static/.hidden", NULL, NULL, NULL), ==, 404);
+	g_assert_cmpuint(get(f, "/static/nope.css", NULL, NULL, NULL), ==, 404);
+	g_assert_cmpuint(get(f, "/favicon.ico", NULL, NULL, NULL), ==, 200);
+}
+
+static void
+test_reload(
+	Fixture        *f,
+	gconstpointer   data
+){
+	g_autoptr(GError) error = NULL;
+	g_autofree gchar *before = NULL;
+	g_autofree gchar *after = NULL;
+	LrsContext *old;
+
+	(void)data;
+	old = f->app->context;
+	g_assert_true(g_file_set_contents(f->config_path, "server:\n  prot: 1\n", -1, NULL));
+	g_assert_false(web_app_reload(f->app, &error));
+	g_assert_error(error, LRS_ERROR, LRS_ERROR_CONFIG);
+	g_clear_error(&error);
+	g_assert_true(f->app->context == old);
+	g_assert_cmpuint(get(f, "/", NULL, &before, NULL), ==, 200);
+	g_assert_nonnull(strstr(before, "<title>libresearch</title>"));
+
+	g_assert_true(g_file_set_contents(f->config_path, "ui:\n  title: renamed\n", -1, NULL));
+	g_assert_true(web_app_reload(f->app, &error));
+	g_assert_no_error(error);
+	g_assert_cmpuint(get(f, "/", NULL, &after, NULL), ==, 200);
+	g_assert_nonnull(strstr(after, "<title>renamed</title>"));
+}
+
+int
+main(
+	int     argc,
+	char  **argv
+){
+	lrs_test_init(&argc, &argv);
+	g_test_add("/web/home-headers", Fixture, NULL, fixture_setup, test_home_and_security_headers, fixture_teardown);
+	g_test_add("/web/search-escaping", Fixture, NULL, fixture_setup, test_search_page_escaping, fixture_teardown);
+	g_test_add("/web/search-redirects", Fixture, NULL, fixture_setup, test_search_redirects_and_errors,
+	           fixture_teardown);
+	g_test_add("/web/api-search", Fixture, NULL, fixture_setup, test_api_search, fixture_teardown);
+	g_test_add("/web/api-errors", Fixture, NULL, fixture_setup, test_api_errors, fixture_teardown);
+	g_test_add("/web/searxng", Fixture, NULL, fixture_setup, test_searxng_compat, fixture_teardown);
+	g_test_add("/web/api-introspection", Fixture, NULL, fixture_setup, test_api_introspection, fixture_teardown);
+	g_test_add("/web/fetch-refused", Fixture, NULL, fixture_setup, test_fetch_api, fixture_teardown);
+	g_test_add("/web/fetch-allowed", Fixture, "safe_fetch:\n  allow_private: true\n", fixture_setup,
+	           test_fetch_api, fixture_teardown);
+	g_test_add("/web/auth", Fixture, "api:\n  require_token: true\n  tokens: [t0ken-one]\n", fixture_setup,
+	           test_auth, fixture_teardown);
+	g_test_add("/web/cors", Fixture, "api:\n  cors_origins: [\"https://ok.example\"]\n", fixture_setup,
+	           test_cors, fixture_teardown);
+	g_test_add("/web/rate-limit", Fixture, "rate_limit:\n  enabled: true\n  api_per_minute: 2\n", fixture_setup,
+	           test_rate_limit, fixture_teardown);
+	g_test_add("/web/settings", Fixture, NULL, fixture_setup, test_settings_csrf_and_cookies, fixture_teardown);
+	g_test_add("/web/proxy-static", Fixture, NULL, fixture_setup, test_proxy_and_static, fixture_teardown);
+	g_test_add("/web/reload", Fixture, NULL, fixture_setup, test_reload, fixture_teardown);
+	return g_test_run();
+}

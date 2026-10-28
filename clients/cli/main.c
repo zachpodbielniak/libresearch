@@ -357,6 +357,7 @@ remote_get(
 	const gchar *server = remote_server();
 	const gchar *token = opt.token != NULL ? opt.token : g_getenv("LIBRESEARCH_TOKEN");
 	JsonNode *root;
+	const gchar *data;
 	gsize len;
 
 	url = g_strconcat(server, g_str_has_suffix(server, "/") ? path_and_query + 1 : path_and_query, NULL);
@@ -375,7 +376,9 @@ remote_get(
 	if (body == NULL)
 		return NULL;
 	parser = json_parser_new();
-	if (!json_parser_load_from_data(parser, g_bytes_get_data(body, &len), (gssize)len, NULL)) {
+	/* fetch the length first: argument evaluation order is unspecified */
+	data = g_bytes_get_data(body, &len);
+	if (!json_parser_load_from_data(parser, data, (gssize)len, NULL)) {
 		g_set_error(error, LRS_ERROR, LRS_ERROR_HTTP, "%s answered HTTP %u without JSON",
 		            server, soup_message_get_status(message));
 		return NULL;

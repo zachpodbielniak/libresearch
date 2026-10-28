@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0">
+<channel>
+    <title>libresearch: gobject &quot;signals&quot; &amp; &lt;tags&gt;</title>
+    <link>https://search.example/search?q=gobject</link>
+    <description>libresearch: gobject &quot;signals&quot; &amp; &lt;tags&gt;</description>
+  <item>
+    <title>Type System Concepts</title>
+    <link>https://docs.gtk.org/gobject/concepts.html</link>
+    <guid>https://docs.gtk.org/gobject/concepts.html</guid>
+    <description>Signals, &quot;properties&quot;, and &lt;types&gt;; commas, too.</description>
+  </item>
+  <item>
+    <title>Second
+line</title>
+    <link>https://example.org/a?b=1&amp;c=2</link>
+    <guid>https://example.org/a?b=1&amp;c=2</guid>
+    <description></description>
+  </item>
+</channel>
+</rss>

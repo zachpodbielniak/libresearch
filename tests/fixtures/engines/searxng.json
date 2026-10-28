@@ -1,0 +1,4 @@
+{"query": "gobject", "number_of_results": 2, "results": [
+ {"url": "https://docs.gtk.org/gobject/", "title": "GObject – 2.0", "content": "Reference for GObject-2.0", "engine": "duckduckgo"},
+ {"url": "https://en.wikipedia.org/wiki/GObject", "title": "GObject - Wikipedia", "content": "The GLib Object System", "engine": "wikipedia", "publishedDate": "2024-01-01"}
+], "answers": [], "infoboxes": [], "suggestions": [], "unresponsive_engines": []}

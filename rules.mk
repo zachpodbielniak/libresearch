@@ -101,7 +101,7 @@ $(OBJDIR)/clients/web/%.o: clients/web/%.c $(VERSION_H) | $(HTMX_GLIB_LIB) $(YAM
 $(OBJDIR)/tests/support/%.o: tests/support/%.c $(VERSION_H) | $(HTMX_GLIB_LIB) $(YAML_GLIB_LIB)
 	@$(MKDIR_P) $(dir $@)
 	@echo "  CC      $<"
-	$(Q)$(CC) $(CFLAGS) $(CFLAGS_HTMX_GLIB) -Itests -c $< -o $@
+	$(Q)$(CC) $(CFLAGS) $(CFLAGS_HTMX_GLIB) -Itests -DLRS_TEST_SRCDIR=\"$(CURDIR)/tests\" -c $< -o $@
 
 # ---------------------------------------------------------------------------
 # Library
@@ -154,7 +154,7 @@ $(OUTDIR)/modules/%.so: $$(wildcard modules/$$*/*.c) $(VERSION_H) | $(YAML_GLIB_
 # Tests
 # ---------------------------------------------------------------------------
 
-$(OUTDIR)/tests/modules/test-module.so: tests/modules/test-module.c $(VERSION_H) | $(YAML_GLIB_LIB)
+$(OUTDIR)/tests/modules/%.so: tests/modules/%.c $(VERSION_H) | $(YAML_GLIB_LIB)
 	@$(MKDIR_P) $(dir $@)
 	@echo "  MODULE  $@"
 	$(Q)$(CC) $(CFLAGS) -shared -o $@ $< $(LDFLAGS_SAN)

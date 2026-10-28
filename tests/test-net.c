@@ -1,0 +1,437 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* test-net.c - IP classification, proxies, the HTTP client and the SSRF guard */
+
+#include "support/lrs-test-support.h"
+
+#include <string.h>
+
+/* ------------------------------------------------------------------------ */
+/* IP classification                                                        */
+/* ------------------------------------------------------------------------ */
+
+static void
+test_ip_public(void)
+{
+	static const struct { const gchar *ip; gboolean is_public; } cases[] = {
+		{ "8.8.8.8", TRUE }, { "1.1.1.1", TRUE }, { "93.184.216.34", TRUE },
+		{ "127.0.0.1", FALSE }, { "127.255.0.9", FALSE }, { "10.1.2.3", FALSE },
+		{ "172.16.0.1", FALSE }, { "172.31.255.255", FALSE }, { "172.32.0.1", TRUE },
+		{ "192.168.1.1", FALSE }, { "169.254.169.254", FALSE }, { "100.64.0.1", FALSE },
+		{ "0.0.0.0", FALSE }, { "224.0.0.1", FALSE }, { "255.255.255.255", FALSE },
+		{ "198.18.0.1", FALSE }, { "192.0.2.10", FALSE },
+		{ "2606:4700:4700::1111", TRUE }, { "::1", FALSE }, { "::", FALSE },
+		{ "fe80::1", FALSE }, { "fc00::1", FALSE }, { "fd12:3456::1", FALSE },
+		{ "ff02::1", FALSE }, { "2001:db8::1", FALSE },
+		/* IPv6 spellings of private IPv4 targets */
+		{ "::ffff:127.0.0.1", FALSE }, { "::ffff:10.0.0.1", FALSE }, { "::ffff:8.8.8.8", TRUE },
+		{ "64:ff9b::7f00:1", FALSE }, { "64:ff9b::808:808", TRUE }, { "::127.0.0.1", FALSE },
+		{ "not-an-ip", FALSE },
+	};
+	guint i;
+
+	for (i = 0; i < G_N_ELEMENTS(cases); i++) {
+		if (lrs_ip_string_is_public(cases[i].ip) != cases[i].is_public)
+			g_error("%s: expected %s", cases[i].ip, cases[i].is_public ? "public" : "non-public");
+	}
+}
+
+static void
+test_client_resolution(void)
+{
+	const gchar *trusted[] = { "127.0.0.1/32", "10.0.0.0/8", NULL };
+	g_autofree gchar *direct = lrs_ip_resolve_client("203.0.113.9", "1.2.3.4", trusted);
+	g_autofree gchar *proxied = lrs_ip_resolve_client("127.0.0.1", "198.51.100.7", trusted);
+	g_autofree gchar *chain = lrs_ip_resolve_client("127.0.0.1", "6.6.6.6, 198.51.100.7, 10.0.0.5", trusted);
+	g_autofree gchar *garbage = lrs_ip_resolve_client("127.0.0.1", "not-an-ip", trusted);
+	g_autofree gchar *mapped = lrs_ip_resolve_client("::ffff:127.0.0.1", "198.51.100.8", trusted);
+
+	/* an untrusted peer cannot choose its own key */
+	g_assert_cmpstr(direct, ==, "203.0.113.9");
+	g_assert_cmpstr(proxied, ==, "198.51.100.7");
+	/* walk from the right, skipping trusted hops; spoofed left entries are ignored */
+	g_assert_cmpstr(chain, ==, "198.51.100.7");
+	g_assert_cmpstr(garbage, ==, "127.0.0.1");
+	g_assert_cmpstr(mapped, ==, "198.51.100.8");
+}
+
+/* ------------------------------------------------------------------------ */
+/* Proxy pool                                                               */
+/* ------------------------------------------------------------------------ */
+
+static void
+test_proxy_pool(void)
+{
+	g_autoptr(LrsProxyPool) pool = lrs_proxy_pool_new(2, FALSE);
+	g_autoptr(GError) error = NULL;
+	g_autofree gchar *normalized = lrs_proxy_pool_normalize("127.0.0.1:9050", NULL);
+	g_autofree gchar *socks4 = lrs_proxy_pool_normalize("socks4://proxy.example:1080", NULL);
+	g_autofree gchar *list = g_build_filename(g_get_user_cache_dir(), "proxies.txt", NULL);
+	gchar *picked;
+	guint i;
+
+	g_assert_cmpstr(normalized, ==, "socks5://127.0.0.1:9050");
+	g_assert_cmpstr(socks4, ==, "socks4a://proxy.example:1080");
+	g_assert_null(lrs_proxy_pool_normalize("ftp://x:1", &error));
+	g_clear_error(&error);
+	g_assert_null(lrs_proxy_pool_normalize("no-port.example", &error));
+	g_clear_error(&error);
+	g_assert_null(lrs_proxy_pool_pick(pool, NULL));
+
+	g_mkdir_with_parents(g_get_user_cache_dir(), 0700);
+	g_assert_true(g_file_set_contents(list, "# comment\nsocks5://a.example:1\n\nhttp://b.example:2 # trailing\n", -1, NULL));
+	g_assert_true(lrs_proxy_pool_load_file(pool, list, &error));
+	g_assert_no_error(error);
+	g_assert_cmpuint(lrs_proxy_pool_get_size(pool), ==, 2);
+
+	/* avoid: the other proxy is chosen when possible */
+	for (i = 0; i < 20; i++) {
+		picked = lrs_proxy_pool_pick(pool, "socks5://a.example:1");
+		g_assert_cmpstr(picked, ==, "http://b.example:2");
+		g_free(picked);
+	}
+	/* failures take a proxy out of rotation... */
+	lrs_proxy_pool_record_failure(pool, "http://b.example:2");
+	lrs_proxy_pool_record_failure(pool, "http://b.example:2");
+	g_assert_cmpuint(lrs_proxy_pool_get_failures(pool, "http://b.example:2"), ==, 2);
+	for (i = 0; i < 20; i++) {
+		picked = lrs_proxy_pool_pick(pool, NULL);
+		g_assert_cmpstr(picked, ==, "socks5://a.example:1");
+		g_free(picked);
+	}
+	/* ...success restores it, and when all have failed the counts reset */
+	lrs_proxy_pool_record_success(pool, "http://b.example:2");
+	g_assert_cmpuint(lrs_proxy_pool_get_failures(pool, "http://b.example:2"), ==, 0);
+	lrs_proxy_pool_record_failure(pool, "socks5://a.example:1");
+	lrs_proxy_pool_record_failure(pool, "socks5://a.example:1");
+	lrs_proxy_pool_record_failure(pool, "http://b.example:2");
+	lrs_proxy_pool_record_failure(pool, "http://b.example:2");
+	picked = lrs_proxy_pool_pick(pool, NULL);
+	g_assert_nonnull(picked);
+	g_free(picked);
+	g_assert_cmpuint(lrs_proxy_pool_get_failures(pool, "socks5://a.example:1"), ==, 0);
+
+	g_assert_true(g_file_set_contents(list, "socks5://ok.example:1\nbad line here\n", -1, NULL));
+	g_assert_false(lrs_proxy_pool_load_file(pool, list, &error));
+	g_assert_nonnull(strstr(error->message, ":2:"));
+}
+
+static void
+test_proxy_randomized(void)
+{
+	g_autoptr(LrsProxyPool) pool = lrs_proxy_pool_new(3, TRUE);
+	g_autofree gchar *a = NULL;
+	g_autofree gchar *b = NULL;
+
+	g_assert_true(lrs_proxy_pool_add(pool, "socks5://127.0.0.1:9050", NULL));
+	a = lrs_proxy_pool_pick(pool, NULL);
+	b = lrs_proxy_pool_pick(pool, NULL);
+	g_assert_true(g_str_has_prefix(a, "socks5://"));
+	g_assert_nonnull(strchr(a, '@'));
+	g_assert_cmpstr(a, !=, b);
+	/* failure accounting still finds the proxy behind fresh credentials */
+	lrs_proxy_pool_record_failure(pool, a);
+	g_assert_cmpuint(lrs_proxy_pool_get_failures(pool, b), ==, 1);
+}
+
+/* ------------------------------------------------------------------------ */
+/* HTTP client                                                              */
+/* ------------------------------------------------------------------------ */
+
+static GBytes *
+send_sync(
+	LrsHttpClient         *client,
+	SoupMessage           *message,
+	const LrsHttpOptions  *options,
+	GCancellable          *cancellable,
+	GError               **error
+){
+	GAsyncResult *result = NULL;
+	GBytes *body;
+
+	lrs_http_client_send_async(client, message, options, cancellable, lrs_test_store_result, &result);
+	lrs_test_wait(&result);
+	body = lrs_http_client_send_finish(client, result, error);
+	g_object_unref(result);
+	return body;
+}
+
+static void
+test_http_basics(void)
+{
+	g_autoptr(LrsTestServer) server = lrs_test_server_new();
+	g_autoptr(LrsHttpClient) client = lrs_http_client_new(NULL, NULL);
+	g_autofree gchar *url = NULL;
+	g_autoptr(SoupMessage) message = NULL;
+	g_autoptr(GBytes) body = NULL;
+	g_autoptr(GError) error = NULL;
+	LrsHttpOptions options;
+
+	lrs_test_server_add(server, "/ok", 200, "text/plain", "hello");
+	lrs_test_server_add(server, "/teapot", 418, "text/plain", "short and stout");
+	url = lrs_test_server_url(server, "/ok");
+	lrs_http_client_options_init(&options);
+	options.use_proxy = FALSE;
+
+	message = soup_message_new("GET", url);
+	body = send_sync(client, message, &options, NULL, &error);
+	g_assert_no_error(error);
+	g_assert_cmpmem(g_bytes_get_data(body, NULL), g_bytes_get_size(body), "hello", 5);
+	g_assert_nonnull(soup_message_headers_get_one(soup_message_get_request_headers(message), "User-Agent"));
+	g_assert_cmpstr(soup_message_headers_get_one(soup_message_get_request_headers(message), "Accept-Language"),
+	                ==, "en-US,en;q=0.5");
+
+	/* any status is a successful transfer; the caller classifies it */
+	g_clear_object(&message);
+	g_clear_pointer(&body, g_bytes_unref);
+	g_free(url);
+	url = lrs_test_server_url(server, "/teapot");
+	message = soup_message_new("GET", url);
+	body = send_sync(client, message, &options, NULL, &error);
+	g_assert_no_error(error);
+	g_assert_cmpuint(soup_message_get_status(message), ==, 418);
+}
+
+static void
+test_http_limits(void)
+{
+	g_autoptr(LrsTestServer) server = lrs_test_server_new();
+	g_autoptr(LrsHttpClient) client = lrs_http_client_new(NULL, NULL);
+	g_autofree gchar *big = g_strnfill(100000, 'x');
+	g_autofree gchar *big_url = NULL;
+	g_autofree gchar *slow_url = NULL;
+	g_autoptr(SoupMessage) message = NULL;
+	g_autoptr(GError) error = NULL;
+	g_autoptr(GCancellable) cancellable = g_cancellable_new();
+	GBytes *body;
+	LrsHttpOptions options;
+	gint64 started;
+
+	lrs_test_server_add(server, "/big", 200, "text/plain", big);
+	lrs_test_server_add(server, "/slow", 200, "text/plain", "late");
+	lrs_test_server_set_delay(server, "/slow", 2000);
+	big_url = lrs_test_server_url(server, "/big");
+	slow_url = lrs_test_server_url(server, "/slow");
+	lrs_http_client_options_init(&options);
+	options.use_proxy = FALSE;
+
+	/* size limit */
+	options.max_bytes = 1000;
+	message = soup_message_new("GET", big_url);
+	body = send_sync(client, message, &options, NULL, &error);
+	g_assert_null(body);
+	g_assert_error(error, LRS_ERROR, LRS_ERROR_TOO_LARGE);
+	g_clear_error(&error);
+	g_clear_object(&message);
+
+	/* deadline */
+	options.max_bytes = 0;
+	options.timeout_ms = 200;
+	started = g_get_monotonic_time();
+	message = soup_message_new("GET", slow_url);
+	body = send_sync(client, message, &options, NULL, &error);
+	g_assert_null(body);
+	g_assert_error(error, LRS_ERROR, LRS_ERROR_TIMEOUT);
+	g_assert_cmpint(g_get_monotonic_time() - started, <, 1500 * 1000);
+	g_clear_error(&error);
+	g_clear_object(&message);
+
+	/* caller cancellation is reported as cancellation, not a timeout */
+	options.timeout_ms = 0;
+	message = soup_message_new("GET", slow_url);
+	g_cancellable_cancel(cancellable);
+	body = send_sync(client, message, &options, cancellable, &error);
+	g_assert_null(body);
+	g_assert_error(error, G_IO_ERROR, G_IO_ERROR_CANCELLED);
+}
+
+static void
+test_http_guard_and_proxy_failure(void)
+{
+	g_autoptr(LrsTestServer) server = lrs_test_server_new();
+	g_autoptr(LrsProxyPool) pool = lrs_proxy_pool_new(5, FALSE);
+	g_autoptr(LrsHttpClient) guarded = lrs_http_client_new(NULL, NULL);
+	g_autoptr(LrsHttpClient) proxied = NULL;
+	g_autofree gchar *url = NULL;
+	g_autoptr(SoupMessage) message = NULL;
+	g_autoptr(GError) error = NULL;
+	GBytes *body;
+	LrsHttpOptions options;
+
+	lrs_test_server_add(server, "/x", 200, "text/plain", "x");
+	url = lrs_test_server_url(server, "/x");
+
+	/* the peer check refuses loopback even though the URL looked fine */
+	lrs_http_client_options_init(&options);
+	options.use_proxy = FALSE;
+	options.guard_private = TRUE;
+	message = soup_message_new("GET", url);
+	body = send_sync(guarded, message, &options, NULL, &error);
+	g_assert_null(body);
+	g_assert_error(error, LRS_ERROR, LRS_ERROR_FORBIDDEN);
+	g_clear_error(&error);
+	g_clear_object(&message);
+	g_assert_cmpuint(lrs_test_server_hits(server, "/x"), ==, 0);
+
+	/* a dead proxy: the transport error is counted against it and retried */
+	g_assert_true(lrs_proxy_pool_add(pool, "http://127.0.0.1:1", NULL));
+	proxied = lrs_http_client_new(pool, NULL);
+	lrs_http_client_options_init(&options);
+	options.max_retries = 2;
+	options.timeout_ms = 3000;
+	message = soup_message_new("GET", url);
+	body = send_sync(proxied, message, &options, NULL, &error);
+	g_assert_null(body);
+	g_assert_error(error, LRS_ERROR, LRS_ERROR_NETWORK);
+	g_assert_cmpuint(lrs_proxy_pool_get_failures(pool, "http://127.0.0.1:1"), ==, 3);
+}
+
+/* ------------------------------------------------------------------------ */
+/* SSRF guard                                                               */
+/* ------------------------------------------------------------------------ */
+
+static GBytes *
+safe_fetch(
+	LrsHttpClient              *client,
+	const gchar                *url,
+	const LrsSafeFetchOptions  *options,
+	gchar                     **out_type,
+	gchar                     **out_final,
+	GError                    **error
+){
+	GAsyncResult *result = NULL;
+	GBytes *body;
+
+	lrs_safe_fetch_async(client, url, options, NULL, lrs_test_store_result, &result);
+	lrs_test_wait(&result);
+	body = lrs_safe_fetch_finish(result, out_type, out_final, error);
+	g_object_unref(result);
+	return body;
+}
+
+static void
+test_safe_fetch_policy(void)
+{
+	static const gchar * const refused[] = {
+		"file:///etc/passwd", "gopher://x/", "javascript:alert(1)",
+		"http://user:pass@example.org/", "https://", "not a url",
+	};
+	g_autoptr(LrsHttpClient) client = lrs_http_client_new(NULL, NULL);
+	g_autoptr(LrsTestServer) server = lrs_test_server_new();
+	g_autofree gchar *port_url = lrs_test_server_url(server, "/img");
+	static const gchar * const blocked_hosts[] = {
+		"http://127.0.0.1:", "http://localhost:", "http://[::1]:",
+		"http://[::ffff:127.0.0.1]:", "http://2130706433:", "http://0x7f.1:",
+		"http://printer.local:",
+	};
+	LrsSafeFetchOptions options;
+	const gchar *port;
+	guint i;
+
+	for (i = 0; i < G_N_ELEMENTS(refused); i++) {
+		g_autoptr(GError) error = NULL;
+
+		g_assert_false(lrs_safe_fetch_check_url(refused[i], &error));
+		g_assert_nonnull(error);
+	}
+
+	lrs_test_server_add(server, "/img", 200, "image/png", "PNG");
+	port = strrchr(port_url, ':') + 1;
+	memset(&options, 0, sizeof options);
+	options.max_bytes = 1024;
+	options.timeout_ms = 3000;
+	options.max_redirects = 3;
+	for (i = 0; i < G_N_ELEMENTS(blocked_hosts); i++) {
+		g_autoptr(GError) error = NULL;
+		g_autofree gchar *port_only = g_strndup(port, strcspn(port, "/"));
+		g_autofree gchar *url = g_strconcat(blocked_hosts[i], port_only, "/img", NULL);
+		GBytes *body = safe_fetch(client, url, &options, NULL, NULL, &error);
+
+		g_assert_null(body);
+		if (!g_error_matches(error, LRS_ERROR, LRS_ERROR_FORBIDDEN) &&
+		    !g_error_matches(error, LRS_ERROR, LRS_ERROR_NETWORK))
+			g_error("%s: unexpected error %s", url, error->message);
+	}
+	g_assert_cmpuint(lrs_test_server_hits(server, "/img"), ==, 0);
+}
+
+static void
+test_safe_fetch_allowed_private(void)
+{
+	g_autoptr(LrsHttpClient) client = lrs_http_client_new(NULL, NULL);
+	g_autoptr(LrsTestServer) server = lrs_test_server_new();
+	g_autofree gchar *img = NULL;
+	g_autofree gchar *hop = NULL;
+	g_autofree gchar *html = NULL;
+	g_autofree gchar *loop = NULL;
+	g_autofree gchar *to_file = NULL;
+	g_autofree gchar *type = NULL;
+	g_autofree gchar *final_url = NULL;
+	g_autoptr(GError) error = NULL;
+	LrsSafeFetchOptions options;
+	GBytes *body;
+
+	lrs_test_server_add(server, "/img", 200, "image/png", "PNGDATA");
+	lrs_test_server_add(server, "/page", 200, "text/html", "<p>no</p>");
+	img = lrs_test_server_url(server, "/img");
+	lrs_test_server_add_redirect(server, "/hop", img);
+	lrs_test_server_add_redirect(server, "/loop", "/loop");
+	lrs_test_server_add_redirect(server, "/to-file", "file:///etc/passwd");
+	hop = lrs_test_server_url(server, "/hop");
+	html = lrs_test_server_url(server, "/page");
+	loop = lrs_test_server_url(server, "/loop");
+	to_file = lrs_test_server_url(server, "/to-file");
+
+	memset(&options, 0, sizeof options);
+	options.max_bytes = 1024;
+	options.timeout_ms = 3000;
+	options.max_redirects = 3;
+	options.allow_private = TRUE;
+	options.require_type_prefix = "image/";
+
+	/* redirects are followed hop by hop */
+	body = safe_fetch(client, hop, &options, &type, &final_url, &error);
+	g_assert_no_error(error);
+	g_assert_cmpstr(type, ==, "image/png");
+	g_assert_cmpstr(final_url, ==, img);
+	g_bytes_unref(body);
+
+	/* wrong media type */
+	body = safe_fetch(client, html, &options, NULL, NULL, &error);
+	g_assert_null(body);
+	g_assert_error(error, LRS_ERROR, LRS_ERROR_FORBIDDEN);
+	g_clear_error(&error);
+
+	/* redirect loops and scheme changes */
+	body = safe_fetch(client, loop, &options, NULL, NULL, &error);
+	g_assert_null(body);
+	g_assert_error(error, LRS_ERROR, LRS_ERROR_FORBIDDEN);
+	g_clear_error(&error);
+	body = safe_fetch(client, to_file, &options, NULL, NULL, &error);
+	g_assert_null(body);
+	g_assert_error(error, LRS_ERROR, LRS_ERROR_FORBIDDEN);
+	g_clear_error(&error);
+
+	/* size limit */
+	options.max_bytes = 3;
+	body = safe_fetch(client, img, &options, NULL, NULL, &error);
+	g_assert_null(body);
+	g_assert_error(error, LRS_ERROR, LRS_ERROR_TOO_LARGE);
+}
+
+int
+main(
+	int     argc,
+	char  **argv
+){
+	lrs_test_init(&argc, &argv);
+	g_test_add_func("/ip/public", test_ip_public);
+	g_test_add_func("/ip/client-resolution", test_client_resolution);
+	g_test_add_func("/proxy/pool", test_proxy_pool);
+	g_test_add_func("/proxy/randomized", test_proxy_randomized);
+	g_test_add_func("/http/basics", test_http_basics);
+	g_test_add_func("/http/limits", test_http_limits);
+	g_test_add_func("/http/guard-and-proxy-failure", test_http_guard_and_proxy_failure);
+	g_test_add_func("/safe-fetch/policy", test_safe_fetch_policy);
+	g_test_add_func("/safe-fetch/allowed-private", test_safe_fetch_allowed_private);
+	return g_test_run();
+}

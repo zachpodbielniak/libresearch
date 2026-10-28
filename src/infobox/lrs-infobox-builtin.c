@@ -481,9 +481,12 @@ units_matches(
 	g_autofree gchar *to = NULL;
 	gdouble value;
 
+	gdouble converted;
+
 	if (!lrs_conversion_parse(query->text, &value, &from, &to))
 		return FALSE;
-	return find_unit(from) != NULL && find_unit(to) != NULL;
+	/* only claim queries we can answer: known units of one dimension */
+	return lrs_units_convert(value, from, to, &converted, NULL, NULL, NULL);
 }
 
 static LrsInfobox *

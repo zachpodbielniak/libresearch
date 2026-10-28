@@ -1,0 +1,15 @@
+# "gobject "signals" & <tags>" (code, page 2): 2 results, 1/2 engines answered, 812 ms
+
+[calculator] 2+2 = 4
+  Steps: 2 + 2 = 4
+
+1. Type System Concepts
+   https://docs.gtk.org/gobject/concepts.html
+   Signals, "properties", and <types>; commas, too.
+   [ddg, bing]
+
+2. Second line
+   https://example.org/a?b=1&c=2
+   [mojeek]
+
+! startpage: blocked - HTTP 200

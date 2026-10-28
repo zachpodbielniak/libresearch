@@ -1,0 +1,74 @@
+schema: libresearch.search/1
+query:
+  q: gobject "signals" & <tags>
+  category: code
+  page: 2
+  language: en-US
+  safesearch: moderate
+  time_range: any
+  engines: null
+results:
+- url: https://docs.gtk.org/gobject/concepts.html
+  title: Type System Concepts
+  snippet: Signals, "properties", and <types>; commas, too.
+  engines:
+  - ddg
+  - bing
+  score: 0.032258
+  position: 1
+  category: code
+  thumbnail: null
+  image: null
+  published: null
+  author: null
+  extra:
+    language: C
+    stars: 42
+- url: https://example.org/a?b=1&c=2
+  title: 'Second
+
+    line'
+  snippet: null
+  engines:
+  - mojeek
+  score: 0.016129
+  position: 2
+  category: code
+  thumbnail: https://example.org/t.png
+  image: null
+  published: 2026-01-02
+  author: null
+  extra: {}
+infoboxes:
+- provider: calculator
+  title: 4
+  subtitle: 2+2 =
+  body: null
+  url: null
+  image: null
+  swatch: null
+  facts:
+  - key: Steps
+    value: 2 + 2 = 4
+engines:
+- id: ddg
+  name: DuckDuckGo
+  state: ok
+  http_status: 200
+  results: 10
+  elapsed_ms: 300
+  cached: false
+  message: null
+- id: startpage
+  name: Startpage
+  state: blocked
+  http_status: 200
+  results: 0
+  elapsed_ms: 120
+  cached: false
+  message: HTTP 200
+suggestions:
+- gobject tutorial
+redirect: null
+elapsed_ms: 812
+created: 1700000000

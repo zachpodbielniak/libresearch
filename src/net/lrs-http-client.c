@@ -73,13 +73,16 @@ new_session(
 
 	session = soup_session_new_with_options("max-conns", 64, "max-conns-per-host", 6,
 	                                        "timeout", 60, "idle-timeout", 60, NULL);
-	if (proxy != NULL) {
+	{
+		/*
+		 * Always an explicit resolver. A NULL resolver makes GIO fall back
+		 * to g_proxy_resolver_get_default(), i.e. the desktop's proxy
+		 * settings, so "direct" would not be direct. A simple resolver
+		 * with no default proxy really connects directly.
+		 */
 		g_autoptr(GProxyResolver) resolver = g_simple_proxy_resolver_new(proxy, NULL);
 
 		soup_session_set_proxy_resolver(session, resolver);
-	} else {
-		/* direct means direct: do not pick up the desktop proxy settings */
-		soup_session_set_proxy_resolver(session, NULL);
 	}
 	return session;
 }
@@ -442,8 +445,9 @@ start_attempt(
 	/* a proxy with randomized credentials has a different URI every pick */
 	d->session = session_for(d->client, d->proxy,
 	                         pool == NULL || !lrs_proxy_pool_get_randomize(pool));
+	/* each in-flight attempt owns a reference, released by its callback */
 	soup_session_send_async(d->session, d->message, G_PRIORITY_DEFAULT, d->cancellable,
-	                        on_sent, task);
+	                        on_sent, g_object_ref(task));
 }
 
 /**
@@ -527,6 +531,7 @@ lrs_http_client_send_async(
 	}
 
 	start_attempt(task);
+	g_object_unref(task);
 }
 
 /**

@@ -1,0 +1,7 @@
+{"results": [
+ {"url": "javascript:alert(1)", "title": "should be dropped", "snippet": "x"},
+ {"url": "https://ok.example/1", "title": "<script>alert('xss')</script>Title & \"quotes\"", "snippet": "<img src=x onerror=alert(1)> snippet with 'single' quotes"},
+ {"url": "data:text/html,boom", "title": "dropped too"},
+ {"url": "/relative/path", "title": "Relative link resolved against the engine URL"},
+ {"url": "https://ok.example/2", "title": "Second", "thumbnail": "javascript:bad()"}
+]}

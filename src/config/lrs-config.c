@@ -1403,7 +1403,9 @@ append_schema_yaml(
 		    section[dot - key->path] != '\0') {
 			g_free(section);
 			section = g_strndup(key->path, (gsize)(dot - key->path));
-			g_string_append_printf(out, "%s%s:\n", out->len > 0 ? "\n" : "", section);
+			g_string_append_printf(out, "%s%s:\n",
+			                       out->len > 0 && !g_str_has_suffix(out->str, "\n\n") ? "\n" : "",
+			                       section);
 		}
 		if (with_help) {
 			g_string_append_printf(out, "  # %s", key->help);

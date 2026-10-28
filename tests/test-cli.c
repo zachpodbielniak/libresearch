@@ -1,0 +1,350 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* test-cli.c - the libresearch command as agents and scripts use it */
+
+#include "support/lrs-test-support.h"
+#include "web-app.h"
+
+#include <string.h>
+
+/*
+ * The built binary runs as a subprocess (it inherits this process's
+ * isolated XDG directories). The test keeps iterating its main context
+ * while the child runs, so an in-process fixture server or libresearchd
+ * can answer the child's requests.
+ */
+
+typedef struct
+{
+	LrsTestServer  *server;
+	gchar          *config;
+} Fixture;
+
+static void
+fixture_setup(
+	Fixture        *f,
+	gconstpointer   data
+){
+	g_autofree gchar *yaml = NULL;
+
+	(void)data;
+	f->server = lrs_test_server_new();
+	lrs_test_server_add(f->server, "/ok", 200, "application/json",
+		"{\"results\":[{\"url\":\"https://a.example/\",\"title\":\"Alpha\",\"snippet\":\"first\"},"
+		"{\"url\":\"https://b.example/\",\"title\":\"Beta\"}]}");
+	lrs_test_server_add(f->server, "/none", 200, "application/json", "{\"results\":[]}");
+	lrs_test_server_add(f->server, "/broken", 500, "text/plain", "boom");
+	lrs_test_server_add_fixture(f->server, "/article", 200, "text/html", "pages/article.html");
+	yaml = g_strdup_printf(
+		"cache:\n  enabled: false\nsearch:\n  infoboxes: false\n  autocomplete: none\n"
+		"plugins:\n  enabled: false\n"
+		"engines:\n"
+		"  fake:\n    categories: [web]\n    format: json\n    url: \"%s/ok?q={query}\"\n"
+		"    results: results\n    fields: { url: url, title: title, snippet: snippet }\n"
+		"  empty:\n    categories: [web]\n    format: json\n    url: \"%s/none?q={query}\"\n"
+		"    results: results\n    fields: { url: url, title: title }\n"
+		"  broken:\n    categories: [web]\n    format: json\n    url: \"%s/broken?q={query}\"\n"
+		"    results: results\n    fields: { url: url, title: title }\n",
+		lrs_test_server_base(f->server), lrs_test_server_base(f->server), lrs_test_server_base(f->server));
+	f->config = g_build_filename(g_get_user_config_dir(), "cli-test.yaml", NULL);
+	g_mkdir_with_parents(g_get_user_config_dir(), 0700);
+	g_assert_true(g_file_set_contents(f->config, yaml, -1, NULL));
+}
+
+static void
+fixture_teardown(
+	Fixture        *f,
+	gconstpointer   data
+){
+	(void)data;
+	lrs_test_server_free(f->server);
+	g_free(f->config);
+}
+
+/* Runs the CLI with @args (NULL terminated); returns the exit status. */
+static gint
+run(
+	gchar               **out_stdout,
+	gchar               **out_stderr,
+	const gchar          *first,
+	...
+){
+	g_autoptr(GPtrArray) argv = g_ptr_array_new_with_free_func(g_free);
+	g_autoptr(GSubprocess) process = NULL;
+	g_autoptr(GError) error = NULL;
+	g_autofree gchar *out = NULL;
+	g_autofree gchar *err = NULL;
+	GAsyncResult *result = NULL;
+	const gchar *arg;
+	va_list ap;
+
+	g_ptr_array_add(argv, g_build_filename(LRS_TEST_BUILDDIR, "libresearch", NULL));
+	va_start(ap, first);
+	for (arg = first; arg != NULL; arg = va_arg(ap, const gchar *))
+		g_ptr_array_add(argv, g_strdup(arg));
+	va_end(ap);
+	g_ptr_array_add(argv, NULL);
+
+	process = g_subprocess_newv((const gchar * const *)argv->pdata,
+	                            G_SUBPROCESS_FLAGS_STDOUT_PIPE | G_SUBPROCESS_FLAGS_STDERR_PIPE, &error);
+	g_assert_no_error(error);
+	g_subprocess_communicate_utf8_async(process, NULL, NULL, lrs_test_store_result, &result);
+	lrs_test_wait(&result);
+	g_subprocess_communicate_utf8_finish(process, result, &out, &err, &error);
+	g_object_unref(result);
+	g_assert_no_error(error);
+	if (out_stdout != NULL)
+		*out_stdout = g_steal_pointer(&out);
+	if (out_stderr != NULL)
+		*out_stderr = g_steal_pointer(&err);
+	g_assert_true(g_subprocess_get_if_exited(process));
+	return g_subprocess_get_exit_status(process);
+}
+
+static JsonObject *
+parse(
+	JsonParser   *parser,
+	const gchar  *text
+){
+	g_autoptr(GError) error = NULL;
+
+	/* the whole of stdout must be one JSON document: nothing else printed */
+	json_parser_load_from_data(parser, text, -1, &error);
+	g_assert_no_error(error);
+	g_assert_true(JSON_NODE_HOLDS_OBJECT(json_parser_get_root(parser)));
+	return json_node_get_object(json_parser_get_root(parser));
+}
+
+static void
+test_meta(void)
+{
+	g_autofree gchar *version = NULL;
+	g_autofree gchar *help = NULL;
+	g_autofree gchar *search_help = NULL;
+	g_autofree gchar *license = NULL;
+	g_autofree gchar *err = NULL;
+
+	g_assert_cmpint(run(&version, NULL, "--version", NULL), ==, 0);
+	g_assert_true(g_str_has_prefix(version, "libresearch " LRS_VERSION));
+	g_assert_cmpint(run(&help, NULL, "--help", NULL), ==, 0);
+	g_assert_nonnull(strstr(help, "Examples:"));
+	g_assert_nonnull(strstr(help, "Exit codes"));
+	g_assert_cmpint(run(&search_help, NULL, "search", "--help", NULL), ==, 0);
+	g_assert_nonnull(strstr(search_help, "--category"));
+	g_assert_nonnull(strstr(search_help, "libresearch search --json"));
+	g_assert_cmpint(run(&license, NULL, "--license", NULL), ==, 0);
+	g_assert_nonnull(strstr(license, "GNU Affero General Public License"));
+
+	g_assert_cmpint(run(NULL, &err, "frobnicate", NULL), ==, 2);
+	g_assert_nonnull(strstr(err, "unknown command"));
+	g_assert_cmpint(run(NULL, NULL, NULL), ==, 2);
+	g_assert_cmpint(run(NULL, NULL, "--no-such-option", "search", "x", NULL), ==, 2);
+	g_assert_cmpint(run(NULL, NULL, "search", "--format", "docx", "x", NULL), ==, 2);
+	g_assert_cmpint(run(NULL, NULL, "search", "--fields", "url,password", "x", NULL), ==, 2);
+	g_assert_cmpint(run(NULL, NULL, "search", NULL), ==, 2);
+}
+
+static void
+test_config_commands(void)
+{
+	g_autoptr(JsonParser) parser = json_parser_new();
+	g_autofree gchar *check = NULL;
+	g_autofree gchar *defaults = NULL;
+	g_autofree gchar *committed = NULL;
+	g_autofree gchar *dump = NULL;
+	g_autofree gchar *schema = NULL;
+	g_autofree gchar *err = NULL;
+	g_autofree gchar *path = g_build_filename(LRS_TEST_SRCDIR, "..", "data", "default-config.yaml", NULL);
+
+	g_assert_cmpint(run(&check, NULL, "-s", "plugins.enabled=false", "config", "check", NULL), ==, 0);
+	g_assert_nonnull(strstr(check, "configuration OK"));
+	g_assert_cmpint(run(&defaults, NULL, "config", "defaults", NULL), ==, 0);
+	g_assert_true(g_file_get_contents(path, &committed, NULL, NULL));
+	g_assert_cmpstr(defaults, ==, committed);
+	g_assert_cmpint(run(&dump, NULL, "-s", "api.tokens=very-secret", "config", "dump", NULL), ==, 0);
+	g_assert_null(strstr(dump, "very-secret"));
+	g_assert_cmpint(run(NULL, &err, "-s", "server.prot=1", "config", "check", NULL), ==, 4);
+	g_assert_nonnull(strstr(err, "unknown key 'server.prot'"));
+	g_assert_cmpint(run(NULL, NULL, "-c", "/nonexistent.yaml", "config", "check", NULL), ==, 4);
+	g_assert_cmpint(run(&schema, NULL, "schema", "search", NULL), ==, 0);
+	g_assert_cmpstr(json_object_get_string_member(parse(parser, schema), "$id"), ==, "libresearch.search/1");
+	g_assert_cmpint(run(NULL, NULL, "schema", "nope", NULL), ==, 2);
+}
+
+static void
+test_infobox(void)
+{
+	g_autoptr(JsonParser) parser = json_parser_new();
+	g_autofree gchar *json = NULL;
+	g_autofree gchar *plain = NULL;
+	JsonObject *box;
+
+	g_assert_cmpint(run(&json, NULL, "-s", "plugins.enabled=false", "infobox", "--json", "6", "*", "7", NULL), ==, 0);
+	box = json_array_get_object_element(json_object_get_array_member(parse(parser, json), "infoboxes"), 0);
+	g_assert_cmpstr(json_object_get_string_member(box, "title"), ==, "42");
+	g_assert_cmpint(run(&plain, NULL, "-s", "plugins.enabled=false", "infobox", "10 km to mi", NULL), ==, 0);
+	g_assert_nonnull(strstr(plain, "[units] 10 km = 6.213712 mi"));
+	g_assert_cmpint(run(NULL, NULL, "-s", "plugins.enabled=false", "infobox", "nothing to answer", NULL), ==, 1);
+}
+
+static void
+test_search(
+	Fixture        *f,
+	gconstpointer   data
+){
+	g_autoptr(JsonParser) parser = json_parser_new();
+	g_autofree gchar *json = NULL;
+	g_autofree gchar *err = NULL;
+	g_autofree gchar *jsonl = NULL;
+	g_autofree gchar *plain = NULL;
+	g_autofree gchar *bang = NULL;
+	g_autofree gchar *nothing = NULL;
+	g_autofree gchar *no_engines = NULL;
+	g_auto(GStrv) lines = NULL;
+	JsonArray *results;
+
+	(void)data;
+	g_assert_cmpint(run(&json, &err, "-c", f->config, "search", "-e", "fake", "--json", "alpha", "query", NULL), ==, 0);
+	results = json_object_get_array_member(parse(parser, json), "results");
+	g_assert_cmpuint(json_array_get_length(results), ==, 2);
+	g_assert_cmpstr(json_object_get_string_member(json_array_get_object_element(results, 0), "url"),
+	                ==, "https://a.example/");
+
+	g_assert_cmpint(run(&jsonl, NULL, "-c", f->config, "search", "-e", "fake", "--jsonl", "--fields", "url,title",
+	                    "q", NULL), ==, 0);
+	lines = g_strsplit(jsonl, "\n", -1);
+	g_assert_cmpstr(lines[0], ==, "{\"url\":\"https://a.example/\",\"title\":\"Alpha\"}");
+	g_assert_cmpstr(lines[1], ==, "{\"url\":\"https://b.example/\",\"title\":\"Beta\"}");
+
+	g_assert_cmpint(run(&plain, NULL, "-c", f->config, "search", "-e", "fake", "q", NULL), ==, 0);
+	g_assert_nonnull(strstr(plain, "1. Alpha\n   https://a.example/\n   first\n"));
+
+	/* exit codes */
+	g_assert_cmpint(run(&nothing, NULL, "-c", f->config, "search", "-e", "empty", "--json", "q", NULL), ==, 1);
+	g_assert_cmpint(run(NULL, NULL, "-c", f->config, "search", "-e", "broken", "q", NULL), ==, 3);
+	g_assert_cmpint(run(&no_engines, NULL, "-c", f->config, "search", "-e", "nope", "--json", "q", NULL), ==, 2);
+	g_clear_object(&parser);
+	parser = json_parser_new();
+	g_assert_cmpstr(json_object_get_string_member(
+		json_object_get_object_member(parse(parser, no_engines), "error"), "code"), ==, "no_engines");
+
+	g_assert_cmpint(run(&bang, NULL, "-c", f->config, "search", "!w", "Tor", NULL), ==, 0);
+	g_assert_nonnull(strstr(bang, "redirect: https://en.wikipedia.org/wiki/Special:Search?search=Tor"));
+	g_assert_cmpint(run(NULL, NULL, "-c", f->config, "search", "-C", "books", "q", NULL), ==, 2);
+}
+
+static void
+test_fetch(
+	Fixture        *f,
+	gconstpointer   data
+){
+	g_autofree gchar *url = lrs_test_server_url(f->server, "/article");
+	g_autofree gchar *plain = NULL;
+	g_autofree gchar *json = NULL;
+	g_autoptr(JsonParser) parser = json_parser_new();
+
+	(void)data;
+	/* loopback is refused by default... */
+	g_assert_cmpint(run(NULL, NULL, "-c", f->config, "fetch", url, NULL), ==, 5);
+	/* ...and allowed when the operator says so */
+	g_assert_cmpint(run(&plain, NULL, "-c", f->config, "-s", "safe_fetch.allow_private=true", "fetch", url, NULL), ==, 0);
+	g_assert_true(g_str_has_prefix(plain, "# Understanding GObject\n"));
+	g_assert_nonnull(strstr(plain, "GObject is the object system of GLib."));
+	g_assert_cmpint(run(&json, NULL, "-c", f->config, "-s", "safe_fetch.allow_private=true", "fetch", "--json",
+	                    "-m", "500", url, NULL), ==, 0);
+	g_assert_cmpstr(json_object_get_string_member(parse(parser, json), "schema"), ==, "libresearch.fetch/1");
+	g_assert_cmpint(run(NULL, NULL, "fetch", NULL), ==, 2);
+}
+
+static void
+test_listing_commands(
+	Fixture        *f,
+	gconstpointer   data
+){
+	g_autoptr(JsonParser) parser = json_parser_new();
+	g_autofree gchar *engines = NULL;
+	g_autofree gchar *code = NULL;
+	g_autofree gchar *bangs = NULL;
+	g_autofree gchar *modules = NULL;
+
+	(void)data;
+	g_assert_cmpint(run(&engines, NULL, "-c", f->config, "engines", "--json", NULL), ==, 0);
+	g_assert_cmpstr(json_object_get_string_member(parse(parser, engines), "schema"), ==, "libresearch.engines/1");
+	g_assert_cmpint(run(&code, NULL, "-c", f->config, "engines", "-C", "code", NULL), ==, 0);
+	g_assert_nonnull(strstr(code, "github"));
+	g_assert_null(strstr(code, "fake "));
+	g_assert_cmpint(run(&bangs, NULL, "-c", f->config, "bangs", NULL), ==, 0);
+	g_assert_nonnull(strstr(bangs, "!w "));
+	g_assert_cmpint(run(&modules, NULL, "-c", f->config, "modules", NULL), ==, 0);
+	g_assert_nonnull(strstr(modules, "no modules loaded"));
+}
+
+/* --server: the CLI talks to a running libresearchd and prints the same. */
+static void
+test_server_mode(
+	Fixture        *f,
+	gconstpointer   data
+){
+	g_autoptr(LrsConfig) config = NULL;
+	g_autoptr(GError) error = NULL;
+	g_autoptr(JsonParser) local_parser = json_parser_new();
+	g_autoptr(JsonParser) remote_parser = json_parser_new();
+	g_autofree gchar *local = NULL;
+	g_autofree gchar *remote = NULL;
+	g_autofree gchar *base = NULL;
+	g_autofree gchar *health = NULL;
+	WebApp *app;
+	GSList *uris;
+	JsonArray *a;
+	JsonArray *b;
+
+	(void)data;
+	config = lrs_context_load_config(f->config, NULL, &error);
+	g_assert_no_error(error);
+	app = web_app_new(config, f->config, NULL, LRS_CONTEXT_NO_MODULES | LRS_CONTEXT_NO_USER_ENGINES, &error);
+	g_assert_no_error(error);
+	g_assert_true(web_app_listen(app, "127.0.0.1", 0, &error));
+	uris = htmx_server_get_listen_uris(app->server);
+	{
+		g_autoptr(GUri) uri = g_uri_parse(uris->data, G_URI_FLAGS_NONE, NULL);
+
+		base = g_strdup_printf("http://127.0.0.1:%d", g_uri_get_port(uri));
+	}
+	g_slist_free_full(uris, g_free);
+
+	g_assert_cmpint(run(&local, NULL, "-c", f->config, "search", "-e", "fake", "--json", "q", NULL), ==, 0);
+	{
+		g_autofree gchar *err = NULL;
+		gint code = run(&remote, &err, "--server", base, "search", "-e", "fake", "--json", "q", NULL);
+
+		if (code != 0)
+			g_error("remote search exited %d: %s / %s", code, err, remote);
+	}
+	a = json_object_get_array_member(parse(local_parser, local), "results");
+	b = json_object_get_array_member(parse(remote_parser, remote), "results");
+	g_assert_cmpuint(json_array_get_length(a), ==, json_array_get_length(b));
+	g_assert_cmpstr(json_object_get_string_member(json_array_get_object_element(a, 1), "title"), ==,
+	                json_object_get_string_member(json_array_get_object_element(b, 1), "title"));
+
+	/* server-side errors keep their meaning and exit code */
+	g_assert_cmpint(run(NULL, NULL, "--server", base, "search", "-e", "nope", "q", NULL), ==, 2);
+	g_assert_cmpint(run(&health, NULL, "--server", base, "health", "--json", NULL), ==, 0);
+	g_assert_nonnull(strstr(health, "libresearch.stats/1"));
+	g_assert_cmpint(run(NULL, NULL, "--server", "http://127.0.0.1:1", "search", "q", NULL), ==, 5);
+	web_app_free(app);
+}
+
+int
+main(
+	int     argc,
+	char  **argv
+){
+	lrs_test_init(&argc, &argv);
+	g_test_add_func("/cli/meta", test_meta);
+	g_test_add_func("/cli/config", test_config_commands);
+	g_test_add_func("/cli/infobox", test_infobox);
+	g_test_add("/cli/search", Fixture, NULL, fixture_setup, test_search, fixture_teardown);
+	g_test_add("/cli/fetch", Fixture, NULL, fixture_setup, test_fetch, fixture_teardown);
+	g_test_add("/cli/listing", Fixture, NULL, fixture_setup, test_listing_commands, fixture_teardown);
+	g_test_add("/cli/server-mode", Fixture, NULL, fixture_setup, test_server_mode, fixture_teardown);
+	return g_test_run();
+}

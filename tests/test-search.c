@@ -1,0 +1,429 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* test-search.c - the search service end to end against a fixture server */
+
+#include "support/lrs-test-support.h"
+
+#include <string.h>
+
+/*
+ * Each test defines fake engines inline in the configuration, pointed at
+ * an LrsTestServer, and names them explicitly in the query so the
+ * built-in engines are never queried.
+ */
+
+typedef struct
+{
+	LrsTestServer     *server;
+	LrsContext        *context;
+	LrsSearchService  *service;
+} Fixture;
+
+static gchar *
+engine_yaml(
+	const gchar  *id,
+	const gchar  *base,
+	const gchar  *path,
+	const gchar  *extra
+){
+	return g_strdup_printf(
+		"  %s:\n"
+		"    categories: [web, code]\n"
+		"    format: json\n"
+		"    url: \"%s%s?q={query}&page={page}\"\n"
+		"    results: results\n"
+		"    block_markers: [\"captcha\"]\n"
+		"    fields: { url: url, title: title, snippet: snippet }\n"
+		"%s",
+		id, base, path, extra != NULL ? extra : "");
+}
+
+static void
+fixture_setup(
+	Fixture        *f,
+	gconstpointer   data
+){
+	const gchar *extra_config = data;
+	g_autofree gchar *a = NULL;
+	g_autofree gchar *b = NULL;
+	g_autofree gchar *slow = NULL;
+	g_autofree gchar *blocked = NULL;
+	g_autofree gchar *broken = NULL;
+	g_autofree gchar *yaml = NULL;
+
+	f->server = lrs_test_server_new();
+	lrs_test_server_add(f->server, "/a", 200, "application/json",
+		"{\"results\":[{\"url\":\"https://shared.example/page\",\"title\":\"Shared\",\"snippet\":\"from a\"},"
+		"{\"url\":\"https://only-a.example/\",\"title\":\"Only A\"},"
+		"{\"url\":\"https://www.pinterest.com/pin/1\",\"title\":\"Pin\"}]}");
+	lrs_test_server_add(f->server, "/b", 200, "application/json",
+		"{\"results\":[{\"url\":\"https://only-b.example/\",\"title\":\"Only B\"},"
+		"{\"url\":\"http://www.shared.example/page/?utm_source=x\",\"title\":\"Shared again\","
+		"\"snippet\":\"a much longer snippet from engine b about the shared page\"}]}");
+	lrs_test_server_add(f->server, "/slow", 200, "application/json",
+		"{\"results\":[{\"url\":\"https://slow.example/\",\"title\":\"Slow\"}]}");
+	lrs_test_server_set_delay(f->server, "/slow", 3000);
+	lrs_test_server_add(f->server, "/blocked", 200, "text/html", "<html>captcha required</html>");
+	lrs_test_server_add(f->server, "/broken", 500, "text/plain", "boom");
+
+	a = engine_yaml("fake-a", lrs_test_server_base(f->server), "/a", NULL);
+	b = engine_yaml("fake-b", lrs_test_server_base(f->server), "/b", NULL);
+	slow = engine_yaml("fake-slow", lrs_test_server_base(f->server), "/slow", "    timeout_ms: 300\n");
+	blocked = engine_yaml("fake-blocked", lrs_test_server_base(f->server), "/blocked", NULL);
+	broken = engine_yaml("fake-broken", lrs_test_server_base(f->server), "/broken", NULL);
+	yaml = g_strdup_printf("search:\n  infoboxes: true\n  results_per_page: 20\n"
+	                       "cache:\n  enabled: true\n"
+	                       "health:\n  suspend_base_s: 60\n  failures_before_suspend: 2\n"
+	                       "lenses:\n  block: [pinterest.com]\n"
+	                       "%s\nengines:\n%s%s%s%s%s",
+	                       extra_config != NULL ? extra_config : "", a, b, slow, blocked, broken);
+	f->context = lrs_test_context(yaml);
+	g_assert_null(lrs_context_get_warnings(f->context)[0]);
+	f->service = lrs_search_service_new(f->context);
+}
+
+static void
+fixture_teardown(
+	Fixture        *f,
+	gconstpointer   data
+){
+	(void)data;
+	g_clear_object(&f->service);
+	g_clear_object(&f->context);
+	lrs_test_server_free(f->server);
+}
+
+static LrsSearchResponse *
+search(
+	Fixture       *f,
+	const gchar   *text,
+	const gchar   *engines,
+	GError       **error
+){
+	g_autoptr(LrsQuery) query = lrs_query_new(text);
+	g_auto(GStrv) ids = engines != NULL ? g_strsplit(engines, ",", -1) : NULL;
+	GAsyncResult *result = NULL;
+	LrsSearchResponse *response;
+
+	lrs_query_set_engines(query, (const gchar * const *)ids);
+	lrs_search_service_search_async(f->service, query, NULL, NULL, lrs_test_store_result, &result);
+	lrs_test_wait(&result);
+	response = lrs_search_service_search_finish(f->service, result, error);
+	g_object_unref(result);
+	return response;
+}
+
+/* Async on the default context, where the fixture server also runs. */
+static LrsSearchResponse *
+search_query(
+	Fixture    *f,
+	LrsQuery   *query,
+	GError    **error
+){
+	GAsyncResult *result = NULL;
+	LrsSearchResponse *response;
+
+	lrs_search_service_search_async(f->service, query, NULL, NULL, lrs_test_store_result, &result);
+	lrs_test_wait(&result);
+	response = lrs_search_service_search_finish(f->service, result, error);
+	g_object_unref(result);
+	return response;
+}
+
+static LrsEngineStatus *
+status_of(
+	LrsSearchResponse  *response,
+	const gchar        *id
+){
+	guint i;
+
+	for (i = 0; i < response->statuses->len; i++) {
+		LrsEngineStatus *s = g_ptr_array_index(response->statuses, i);
+
+		if (g_strcmp0(s->engine_id, id) == 0)
+			return s;
+	}
+	g_error("no status for %s", id);
+	return NULL;
+}
+
+static void
+test_merge(
+	Fixture        *f,
+	gconstpointer   data
+){
+	g_autoptr(LrsSearchResponse) response = NULL;
+	g_autoptr(GError) error = NULL;
+	LrsResult *top;
+	guint i;
+
+	(void)data;
+	response = search(f, "shared things", "fake-a,fake-b", &error);
+	g_assert_no_error(error);
+	/* 5 results, 1 duplicate merged, 1 blocked by the lens */
+	g_assert_cmpuint(response->results->len, ==, 3);
+	top = g_ptr_array_index(response->results, 0);
+	/* agreement wins: the page both engines returned ranks first */
+	g_assert_cmpstr(top->url, ==, "https://shared.example/page");
+	g_assert_cmpuint(top->engines->len, ==, 2);
+	/* the longer snippet from the second engine filled the short one */
+	g_assert_nonnull(strstr(top->snippet, "much longer"));
+	for (i = 0; i < response->results->len; i++)
+		g_assert_null(strstr(((LrsResult *)g_ptr_array_index(response->results, i))->url, "pinterest"));
+	g_assert_cmpint(status_of(response, "fake-a")->state, ==, LRS_ENGINE_STATE_OK);
+	g_assert_cmpuint(status_of(response, "fake-a")->n_results, ==, 3);
+	g_assert_cmpstr(response->query->language, ==, "en-US");
+}
+
+static void
+test_partial_failure(
+	Fixture        *f,
+	gconstpointer   data
+){
+	g_autoptr(LrsSearchResponse) response = NULL;
+	g_autoptr(GError) error = NULL;
+	gint64 started = g_get_monotonic_time();
+
+	(void)data;
+	response = search(f, "q", "fake-a,fake-slow,fake-blocked,fake-broken", &error);
+	g_assert_no_error(error);
+	/* the slow engine's own deadline bounds the whole search */
+	g_assert_cmpint(g_get_monotonic_time() - started, <, 2500 * 1000);
+	g_assert_cmpint(status_of(response, "fake-a")->state, ==, LRS_ENGINE_STATE_OK);
+	g_assert_cmpint(status_of(response, "fake-slow")->state, ==, LRS_ENGINE_STATE_TIMEOUT);
+	g_assert_cmpint(status_of(response, "fake-blocked")->state, ==, LRS_ENGINE_STATE_BLOCKED);
+	g_assert_cmpint(status_of(response, "fake-broken")->state, ==, LRS_ENGINE_STATE_FETCH_ERROR);
+	g_assert_cmpuint(status_of(response, "fake-broken")->http_status, ==, 500);
+	g_assert_cmpuint(lrs_search_response_count_failed(response), ==, 3);
+	g_assert_false(lrs_search_response_all_failed(response));
+	g_assert_cmpuint(response->results->len, ==, 2);
+}
+
+static void
+test_all_failed_and_suspension(
+	Fixture        *f,
+	gconstpointer   data
+){
+	g_autoptr(LrsSearchResponse) first = NULL;
+	g_autoptr(LrsSearchResponse) second = NULL;
+	g_autoptr(GError) error = NULL;
+	LrsEngineStatus *s;
+
+	(void)data;
+	first = search(f, "q", "fake-blocked", &error);
+	g_assert_no_error(error);
+	g_assert_true(lrs_search_response_all_failed(first));
+	g_assert_cmpuint(lrs_test_server_hits(f->server, "/blocked"), ==, 1);
+
+	/* blocked once: suspended, so the next search does not even ask */
+	second = search(f, "another query", "fake-blocked", &error);
+	g_assert_no_error(error);
+	s = status_of(second, "fake-blocked");
+	g_assert_cmpint(s->state, ==, LRS_ENGINE_STATE_SUSPENDED);
+	g_assert_nonnull(strstr(s->message, "suspended for"));
+	g_assert_cmpuint(lrs_test_server_hits(f->server, "/blocked"), ==, 1);
+	g_assert_true(lrs_search_response_all_failed(second));
+}
+
+static void
+test_cache(
+	Fixture        *f,
+	gconstpointer   data
+){
+	g_autoptr(LrsSearchResponse) first = NULL;
+	g_autoptr(LrsSearchResponse) second = NULL;
+	g_autoptr(LrsSearchResponse) third = NULL;
+	g_autoptr(LrsQuery) query = lrs_query_new("cache me");
+	const gchar *ids[] = { "fake-a", NULL };
+	g_autoptr(GError) error = NULL;
+
+	(void)data;
+	first = search(f, "cache me", "fake-a", &error);
+	g_assert_false(status_of(first, "fake-a")->cached);
+	second = search(f, "cache me", "fake-a", &error);
+	g_assert_true(status_of(second, "fake-a")->cached);
+	g_assert_cmpuint(second->results->len, ==, first->results->len);
+	g_assert_cmpuint(lrs_test_server_hits(f->server, "/a"), ==, 1);
+
+	/* no_cache always asks the engine */
+	lrs_query_set_engines(query, ids);
+	query->no_cache = TRUE;
+	third = search_query(f, query, &error);
+	g_assert_no_error(error);
+	g_assert_false(status_of(third, "fake-a")->cached);
+	g_assert_cmpuint(lrs_test_server_hits(f->server, "/a"), ==, 2);
+
+	/* failures are never cached */
+	g_clear_pointer(&first, lrs_search_response_unref);
+	first = search(f, "x", "fake-broken", &error);
+	g_clear_pointer(&first, lrs_search_response_unref);
+	lrs_engine_health_reset(lrs_context_get_health(f->context), NULL);
+	first = search(f, "x", "fake-broken", &error);
+	g_assert_false(status_of(first, "fake-broken")->cached);
+	g_assert_cmpuint(lrs_test_server_hits(f->server, "/broken"), ==, 2);
+}
+
+static void
+test_cancellation(
+	Fixture        *f,
+	gconstpointer   data
+){
+	g_autoptr(LrsQuery) query = lrs_query_new("q");
+	g_autoptr(GCancellable) cancellable = g_cancellable_new();
+	g_autoptr(GError) error = NULL;
+	const gchar *ids[] = { "fake-slow", "fake-a", NULL };
+	GAsyncResult *result = NULL;
+	LrsSearchResponse *response;
+
+	(void)data;
+	lrs_query_set_engines(query, ids);
+	lrs_search_service_search_async(f->service, query, NULL, cancellable, lrs_test_store_result, &result);
+	lrs_test_iterate(50);
+	g_assert_null(result);
+	g_cancellable_cancel(cancellable);
+	lrs_test_wait(&result);
+	response = lrs_search_service_search_finish(f->service, result, &error);
+	g_assert_null(response);
+	g_assert_error(error, G_IO_ERROR, G_IO_ERROR_CANCELLED);
+	g_object_unref(result);
+	/* a cancelled attempt does not count against the engine */
+	g_assert_false(lrs_engine_health_is_suspended(lrs_context_get_health(f->context), "fake-slow", NULL));
+	/* let any straggling callbacks run; they must not crash or complete twice */
+	lrs_test_iterate(100);
+}
+
+static void
+test_bangs_and_lucky(
+	Fixture        *f,
+	gconstpointer   data
+){
+	g_autoptr(LrsSearchResponse) redirect = NULL;
+	g_autoptr(LrsSearchResponse) selecting = NULL;
+	g_autoptr(LrsSearchResponse) lucky = NULL;
+	g_autoptr(LrsSearchResponse) unknown = NULL;
+	g_autoptr(GError) error = NULL;
+
+	(void)data;
+	redirect = search(f, "!w Tor network", NULL, &error);
+	g_assert_no_error(error);
+	g_assert_cmpstr(redirect->redirect, ==, "https://en.wikipedia.org/wiki/Special:Search?search=Tor%20network");
+	g_assert_cmpuint(redirect->statuses->len, ==, 0);
+	g_assert_cmpuint(lrs_test_server_hits(f->server, "/a"), ==, 0);
+
+	/* a configured selecting bang: category + engines */
+	selecting = search(f, "rust !fa", NULL, &error);
+	g_assert_no_error(error);
+	g_assert_null(selecting->redirect);
+	g_assert_cmpstr(selecting->query->text, ==, "rust");
+	g_assert_cmpint(selecting->query->category, ==, LRS_CATEGORY_CODE);
+	g_assert_cmpuint(selecting->statuses->len, ==, 1);
+
+	lucky = search(f, "shared ! things", "fake-a,fake-b", &error);
+	g_assert_no_error(error);
+	g_assert_cmpstr(lucky->redirect, ==, "https://shared.example/page");
+
+	/* unknown bangs are ordinary text */
+	unknown = search(f, "!nosuchbang hello", "fake-a", &error);
+	g_assert_no_error(error);
+	g_assert_null(unknown->redirect);
+	g_assert_cmpstr(unknown->query->text, ==, "!nosuchbang hello");
+}
+
+static void
+test_errors(
+	Fixture        *f,
+	gconstpointer   data
+){
+	g_autoptr(GError) error = NULL;
+	g_autoptr(LrsQuery) images = lrs_query_new("q");
+	const gchar *ids[] = { "fake-a", NULL };
+	LrsSearchResponse *response;
+
+	(void)data;
+	response = search(f, "   ", "fake-a", &error);
+	g_assert_null(response);
+	g_assert_error(error, LRS_ERROR, LRS_ERROR_INVALID_ARGUMENT);
+	g_clear_error(&error);
+
+	response = search(f, "q", "no-such-engine", &error);
+	g_assert_null(response);
+	g_assert_error(error, LRS_ERROR, LRS_ERROR_NO_ENGINES);
+	g_clear_error(&error);
+
+	/* the fake engines do not serve images */
+	images->category = LRS_CATEGORY_IMAGES;
+	lrs_query_set_engines(images, ids);
+	response = search_query(f, images, &error);
+	g_assert_null(response);
+	g_assert_error(error, LRS_ERROR, LRS_ERROR_NO_ENGINES);
+}
+
+static void
+test_limit_and_infobox(
+	Fixture        *f,
+	gconstpointer   data
+){
+	g_autoptr(LrsQuery) query = lrs_query_new("2^8");
+	g_autoptr(LrsSearchResponse) response = NULL;
+	g_autoptr(GError) error = NULL;
+	const gchar *ids[] = { "fake-a", "fake-b", NULL };
+	LrsInfobox *box;
+
+	(void)data;
+	lrs_query_set_engines(query, ids);
+	query->limit = 2;
+	response = search_query(f, query, &error);
+	g_assert_no_error(error);
+	g_assert_cmpuint(response->results->len, ==, 2);
+	g_assert_cmpuint(response->infoboxes->len, >=, 1);
+	box = g_ptr_array_index(response->infoboxes, 0);
+	g_assert_cmpstr(box->provider, ==, "calculator");
+	g_assert_cmpstr(box->title, ==, "256");
+}
+
+static void
+test_explicit_disabled_engine(
+	Fixture        *f,
+	gconstpointer   data
+){
+	g_autoptr(LrsSearchResponse) response = NULL;
+	g_autoptr(GError) error = NULL;
+	g_autoptr(LrsQuery) query = lrs_query_new("q");
+	const gchar *off[] = { "fake-a", NULL };
+	const gchar *ids[] = { "fake-a", "fake-b", NULL };
+
+	(void)data;
+	lrs_engine_set_enabled(lrs_context_get_engine(f->context, "fake-b"), FALSE);
+	/* naming a disabled engine explicitly still uses it */
+	response = search(f, "q", "fake-b", &error);
+	g_assert_no_error(error);
+	g_assert_cmpuint(response->statuses->len, ==, 1);
+
+	/* a user exclusion is overridden only by an explicit list */
+	lrs_query_set_engines(query, ids);
+	lrs_query_set_disabled_engines(query, off);
+	g_clear_pointer(&response, lrs_search_response_unref);
+	response = search_query(f, query, &error);
+	g_assert_cmpuint(response->statuses->len, ==, 2);
+}
+
+int
+main(
+	int     argc,
+	char  **argv
+){
+	lrs_test_init(&argc, &argv);
+	g_test_add("/search/merge", Fixture, NULL, fixture_setup, test_merge, fixture_teardown);
+	g_test_add("/search/partial-failure", Fixture, NULL, fixture_setup, test_partial_failure, fixture_teardown);
+	g_test_add("/search/all-failed-suspension", Fixture, NULL, fixture_setup,
+	           test_all_failed_and_suspension, fixture_teardown);
+	g_test_add("/search/cache", Fixture, NULL, fixture_setup, test_cache, fixture_teardown);
+	g_test_add("/search/cancellation", Fixture, NULL, fixture_setup, test_cancellation, fixture_teardown);
+	g_test_add("/search/bangs-lucky", Fixture,
+	           "bangs:\n  - { trigger: fa, name: Fake A code, category: code, engines: [fake-a] }\n",
+	           fixture_setup, test_bangs_and_lucky, fixture_teardown);
+	g_test_add("/search/errors", Fixture, NULL, fixture_setup, test_errors, fixture_teardown);
+	g_test_add("/search/limit-infobox", Fixture, NULL, fixture_setup, test_limit_and_infobox, fixture_teardown);
+	g_test_add("/search/explicit-disabled", Fixture, NULL, fixture_setup,
+	           test_explicit_disabled_engine, fixture_teardown);
+	return g_test_run();
+}

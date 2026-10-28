@@ -922,6 +922,22 @@ format_rss(
 	return g_string_free(out, FALSE);
 }
 
+/* One line of plain output: control characters (newlines, tabs) become
+ * spaces so a hostile title cannot fake extra results or headers. */
+static gchar *
+one_line(
+	const gchar  *text
+){
+	gchar *out = g_strdup(text != NULL ? text : "");
+	gchar *p;
+
+	for (p = out; *p != '\0'; p++) {
+		if ((guchar)*p < 0x20 || *p == 0x7f)
+			*p = ' ';
+	}
+	return out;
+}
+
 static gchar *
 format_plain(
 	const LrsSearchResponse  *response,
@@ -940,25 +956,33 @@ format_plain(
 	}
 	if (response->redirect != NULL)
 		g_string_append_printf(out, "redirect: %s\n", response->redirect);
+	{
+		g_autofree gchar *query_line = one_line(response->query->text);
+
 	g_string_append_printf(out, "# \"%s\" (%s, page %u): %u results, %u/%u engines answered, %"
-	                       G_GINT64_FORMAT " ms\n",
-	                       response->query->text, lrs_category_to_string(response->query->category),
-	                       response->query->page, response->results->len, answered,
-	                       response->statuses->len, response->elapsed_ms);
+		                       G_GINT64_FORMAT " ms\n",
+		                       query_line, lrs_category_to_string(response->query->category),
+		                       response->query->page, response->results->len, answered,
+		                       response->statuses->len, response->elapsed_ms);
+		}
 
 	for (i = 0; i < response->infoboxes->len; i++) {
 		LrsInfobox *box = g_ptr_array_index(response->infoboxes, i);
+		g_autofree gchar *title = one_line(box->title);
+		g_autofree gchar *subtitle = one_line(box->subtitle);
 
-		g_string_append_printf(out, "\n[%s] %s%s%s\n", box->provider,
-		                       box->subtitle != NULL ? box->subtitle : "",
-		                       box->subtitle != NULL ? " " : "", box->title);
-		if (box->body != NULL)
-			g_string_append_printf(out, "  %s\n", box->body);
+		g_string_append_printf(out, "\n[%s] %s%s%s\n", box->provider, subtitle,
+		                       subtitle[0] != '\0' ? " " : "", title);
+		if (box->body != NULL) {
+			g_autofree gchar *body = one_line(box->body);
+
+			g_string_append_printf(out, "  %s\n", body);
+		}
 		for (j = 0; j < box->fact_keys->len; j++) {
-			const gchar *key = g_ptr_array_index(box->fact_keys, j);
+			g_autofree gchar *key = one_line(g_ptr_array_index(box->fact_keys, j));
+			g_autofree gchar *value = one_line(g_ptr_array_index(box->fact_values, j));
 
-			g_string_append_printf(out, "  %s%s%s\n", key, key[0] != '\0' ? ": " : "  ",
-			                       (const gchar *)g_ptr_array_index(box->fact_values, j));
+			g_string_append_printf(out, "  %s%s%s\n", key, key[0] != '\0' ? ": " : "  ", value);
 		}
 		if (box->url != NULL)
 			g_string_append_printf(out, "  %s\n", box->url);
@@ -966,23 +990,37 @@ format_plain(
 
 	for (i = 0; i < response->results->len; i++) {
 		LrsResult *r = g_ptr_array_index(response->results, i);
+		g_autofree gchar *title = one_line(r->title);
+		g_autofree gchar *url = one_line(r->url);
 
 		g_string_append_c(out, '\n');
 		if (want(fields, "title"))
-			g_string_append_printf(out, "%u. %s\n", i + 1, r->title);
+			g_string_append_printf(out, "%u. %s\n", i + 1, title);
 		else
 			g_string_append_printf(out, "%u.\n", i + 1);
 		if (want(fields, "url"))
-			g_string_append_printf(out, "   %s\n", r->url);
-		if (want(fields, "snippet") && r->snippet != NULL)
-			g_string_append_printf(out, "   %s\n", r->snippet);
+			g_string_append_printf(out, "   %s\n", url);
+		if (want(fields, "snippet") && r->snippet != NULL) {
+			g_autofree gchar *snippet = one_line(r->snippet);
+
+			g_string_append_printf(out, "   %s\n", snippet);
+		}
 		if (fields != NULL && fields[0] != NULL) {
-			if (want(fields, "published") && r->published != NULL)
-				g_string_append_printf(out, "   published: %s\n", r->published);
-			if (want(fields, "author") && r->author != NULL)
-				g_string_append_printf(out, "   author: %s\n", r->author);
-			if (want(fields, "image") && r->image != NULL)
-				g_string_append_printf(out, "   image: %s\n", r->image);
+			if (want(fields, "published") && r->published != NULL) {
+				g_autofree gchar *v = one_line(r->published);
+
+				g_string_append_printf(out, "   published: %s\n", v);
+			}
+			if (want(fields, "author") && r->author != NULL) {
+				g_autofree gchar *v = one_line(r->author);
+
+				g_string_append_printf(out, "   author: %s\n", v);
+			}
+			if (want(fields, "image") && r->image != NULL) {
+				g_autofree gchar *v = one_line(r->image);
+
+				g_string_append_printf(out, "   image: %s\n", v);
+			}
 		}
 		if (want(fields, "engines")) {
 			g_autofree gchar *engines = join_engines(r, ", ");
@@ -991,14 +1029,23 @@ format_plain(
 		}
 	}
 
-	for (i = 0; i < response->statuses->len; i++) {
-		LrsEngineStatus *s = g_ptr_array_index(response->statuses, i);
+	{
+		gboolean header = FALSE;
 
-		if (s->state == LRS_ENGINE_STATE_OK || s->state == LRS_ENGINE_STATE_EMPTY)
-			continue;
-		g_string_append_printf(out, "%s! %s: %s%s%s\n", i == 0 || out->str[out->len - 1] != '\n' ? "\n" : "",
-		                       s->engine_id, lrs_engine_state_to_string(s->state),
-		                       s->message != NULL ? " - " : "", s->message != NULL ? s->message : "");
+		for (i = 0; i < response->statuses->len; i++) {
+			LrsEngineStatus *s = g_ptr_array_index(response->statuses, i);
+			g_autofree gchar *message = one_line(s->message);
+
+			if (s->state == LRS_ENGINE_STATE_OK || s->state == LRS_ENGINE_STATE_EMPTY)
+				continue;
+			if (!header) {
+				g_string_append_c(out, '\n');
+				header = TRUE;
+			}
+			g_string_append_printf(out, "! %s: %s%s%s\n", s->engine_id,
+			                       lrs_engine_state_to_string(s->state),
+			                       message[0] != '\0' ? " - " : "", message);
+		}
 	}
 	return g_string_free(out, FALSE);
 }

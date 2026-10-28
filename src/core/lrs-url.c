@@ -348,8 +348,12 @@ lrs_url_unwrap_known(
 
 	g_return_val_if_fail(url != NULL, NULL);
 
-	if (g_str_has_prefix(url, "//"))
-		return g_strconcat("https:", url, NULL);
+	/* protocol-relative wrappers ("//duckduckgo.com/l/?uddg=") */
+	if (g_str_has_prefix(url, "//")) {
+		g_autofree gchar *absolute = g_strconcat("https:", url, NULL);
+
+		return lrs_url_unwrap_known(absolute);
+	}
 
 	host = lrs_url_get_host(url);
 	if (host == NULL) {

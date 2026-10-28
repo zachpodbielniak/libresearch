@@ -1,0 +1,4 @@
+{"result_count": 2, "page_count": 1, "page_size": 20, "page": 1, "results": [
+ {"id": "a1", "title": "Garden gnome", "foreign_landing_url": "https://www.flickr.com/photos/example/1", "url": "https://live.staticflickr.com/1/1.jpg", "creator": "Example Person", "license": "by", "source": "flickr", "thumbnail": "https://api.openverse.org/v1/images/a1/thumb/"},
+ {"id": "a2", "title": "GNOME logo", "foreign_landing_url": "https://commons.wikimedia.org/wiki/File:Gnome.svg", "url": "https://upload.wikimedia.org/gnome.svg", "creator": null, "license": "cc0", "source": "wikimedia", "thumbnail": "https://api.openverse.org/v1/images/a2/thumb/"}
+]}

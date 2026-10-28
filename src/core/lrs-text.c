@@ -97,14 +97,13 @@ lrs_text_decode_entities(
 		handled = FALSE;
 		if (semi != NULL && (len = (gsize)(semi - p - 1)) > 0 && len < 12) {
 			if (p[1] == '#') {
+				gboolean hex = p[2] == 'x' || p[2] == 'X';
+				const gchar *digits = p + (hex ? 3 : 2);
 				gchar *end = NULL;
 				guint64 cp;
 
-				if (p[2] == 'x' || p[2] == 'X')
-					cp = g_ascii_strtoull(p + 3, &end, 16);
-				else
-					cp = g_ascii_strtoull(p + 2, &end, 10);
-				if (end == semi && end != p + 2 && end != p + 3) {
+				cp = g_ascii_strtoull(digits, &end, hex ? 16 : 10);
+				if (end == semi && end > digits && g_ascii_isxdigit(*digits)) {
 					if (cp == 0 || cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF))
 						cp = 0xFFFD;
 					g_string_append_unichar(out, (gunichar)cp);

@@ -45,7 +45,7 @@ TEST_SRCS := $(sort $(wildcard tests/test-*.c))
 TEST_BINS := $(patsubst tests/%.c,$(OUTDIR)/tests/%,$(TEST_SRCS))
 TEST_SUPPORT_SRCS := $(sort $(wildcard tests/support/*.c))
 TEST_SUPPORT_OBJS := $(patsubst %.c,$(OBJDIR)/%.o,$(TEST_SUPPORT_SRCS))
-TEST_MODULE_SOS := $(OUTDIR)/tests/modules/test-module.so
+TEST_MODULE_SOS := $(patsubst tests/modules/%.c,$(OUTDIR)/tests/modules/%.so,$(sort $(wildcard tests/modules/*.c)))
 
 # Web client objects other than main.c, shared with the web tests so the
 # routes under test are the routes that ship.
