@@ -81,6 +81,9 @@ deps: dep-yaml-glib dep-htmx-glib dep-crispy
 
 include rules.mk
 
+# keep intermediate objects (test objects are built by pattern rules)
+.SECONDARY:
+
 -include $(LIB_OBJS:.o=.d) $(CLI_OBJS:.o=.d) $(WEB_OBJS:.o=.d) \
          $(TEST_SUPPORT_OBJS:.o=.d) \
          $(patsubst %,$(OBJDIR)/tests/%.d,$(basename $(notdir $(TEST_SRCS))))

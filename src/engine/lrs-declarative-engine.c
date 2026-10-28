@@ -614,7 +614,7 @@ check_keys(
 }
 
 /**
- * lrs_engine_definition_is_complete:
+ * lrs_engine_definition_is_complete: (skip)
  * @mapping: an engines.<id> mapping
  *
  * Returns: %TRUE if @mapping defines a whole engine (it has a url) rather
@@ -655,7 +655,7 @@ check_required_vars(
 }
 
 /**
- * lrs_declarative_engine_new:
+ * lrs_declarative_engine_new: (skip)
  * @definition: the engine mapping
  * @source: (nullable): where it came from, for diagnostics
  * @error: return location for a #GError

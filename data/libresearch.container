@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Podman quadlet for libresearchd: install to ~/.config/containers/systemd/
+# Build the image first with `make container`.
+[Unit]
+Description=libresearch metasearch
+After=network-online.target
+
+[Container]
+Image=localhost/libresearch:latest
+ContainerName=libresearch
+PublishPort=127.0.0.1:8087:8087
+Volume=%h/.config/libresearch:/etc/libresearch:ro,Z
+Volume=libresearch-cache:/var/cache/libresearch:Z
+Environment=LIBRESEARCH_CONFIG=/etc/libresearch/config.yaml
+NoNewPrivileges=true
+ReadOnly=true
+HealthCmd=/usr/bin/curl -fsS http://127.0.0.1:8087/healthz
+HealthInterval=60s
+
+[Service]
+Restart=on-failure
+ExecReload=/usr/bin/podman kill --signal HUP libresearch
+
+[Install]
+WantedBy=default.target

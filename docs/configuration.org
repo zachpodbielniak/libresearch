@@ -1,0 +1,134 @@
+#+title: Configuration
+#+description: How libresearch configuration is layered, validated and reloaded
+#+authors: Zach Podbielniak
+#+categories: libresearch documentation
+#+created: 2026-10-28T00:00:00-04:00
+#+updated: 2026-10-28T00:00:00-04:00
+#+version: 0.1.0
+
+* Overview
+Configuration is YAML, validated against one schema (=src/config/lrs-config.c=). The schema also generates the commented example (=data/default-config.yaml=) and the full key table ([[file:config-reference.org][config-reference.org]]); a test fails if either drifts from the schema. Run =make generate= after changing the schema.
+
+Every key has a default, so an empty file (or no file) is a working configuration. Keep only what you change.
+
+* Where it comes from
+Lowest precedence first; later layers override earlier ones key by key:
+1. built-in defaults (the schema)
+2. =/etc/libresearch/config.yaml= (=SYSCONFDIR=)
+3. =$XDG_CONFIG_HOME/libresearch/config.yaml= (usually =~/.config/libresearch/config.yaml=)
+4. the C configuration script, =$XDG_CONFIG_HOME/libresearch/config.c= or =plugins.config_script=
+5. command-line overrides: =-s key=value= / =--set key=value= (repeatable)
+
+An explicit file (=-c FILE=, =--config FILE=, or =LIBRESEARCH_CONFIG=) *replaces* layers 2 and 3 and the default =config.c=, so a run with =-c= is reproducible regardless of what is installed. A missing explicit file is an error. =libresearch config paths= prints every location.
+
+* Rules
+- Unknown sections and unknown keys are errors (typos are caught, not ignored).
+- Wrong node kinds are errors: a list where a scalar is expected, and so on.
+- Numbers are range checked; choices are checked; booleans accept =true/false/yes/no/on/off/1/0=.
+- A key given as null (=key:= with no value) resets it to the default.
+- A layer with any error is rejected entirely; nothing from it is applied.
+- The free-form sections =engines=, =modules= and =lenses= merge mapping by mapping across layers; any list (and the =bangs= list) is replaced by the later layer.
+- Secrets (=api.tokens=, =proxy.url=) are redacted in =config dump=, =/api/v1/config= and logs.
+
+* Checking
+#+begin_src sh
+libresearch config check            # build everything once, print warnings, exit 4 on problems
+libresearch config dump             # the effective configuration, secrets redacted
+libresearch -s search.timeout_ms=1500 config dump
+libresearchd --check
+#+end_src
+=config check= also reports problems that are not schema errors: broken user engine files, unknown =engines.<id>= entries, modules that failed to load or activate.
+
+* Sections
+The authoritative list with types, ranges and defaults is [[file:config-reference.org][config-reference.org]]. In short:
+| Section       | Controls                                                                         |
+|---------------+----------------------------------------------------------------------------------|
+| =server=      | listen address and port, hosted mode, public URL, trusted proxies                |
+| =search=      | default category, results per page, engine timeout, safe search, language, autocomplete backend, infoboxes, rank-fusion constant |
+| =http=        | User-Agent rotation, retries, largest engine response                            |
+| =proxy=       | one outbound proxy or a rotated list, Tor-style credential randomization         |
+| =cache=       | on/off, directory, TTLs per kind, memory entries, disk budget                    |
+| =health=      | suspension backoff and threshold                                                 |
+| =rate_limit=  | per-client limits for pages, API, image proxy                                    |
+| =api=         | enable, bearer tokens, require token, CORS origins, SearXNG compatibility        |
+| =ui=          | instance title, default theme and accent, new tab, infinite scroll, image proxy   |
+| =safe_fetch=  | limits and private-address policy for =/proxy= and =fetch=                       |
+| =extract=     | longest text returned by =fetch=                                                 |
+| =privacy=     | whether query text is logged (off)                                               |
+| =plugins=     | modules on/off, extra module and engine directories, the =config.c= script       |
+| =engines=     | per-engine overrides and inline engine definitions ([[file:engines.org][engines.org]]) |
+| =lenses=      | block, boost and rewrite domains ([[file:bangs-and-lenses.org][bangs-and-lenses.org]]) |
+| =bangs=       | additional bangs ([[file:bangs-and-lenses.org][bangs-and-lenses.org]])              |
+| =modules=     | per-module =enabled= and settings ([[file:plugins.org][plugins.org]])            |
+
+* Example
+#+begin_src yaml
+server:
+  port: 8087
+search:
+  timeout_ms: 3000
+  results_per_page: 25
+  language: en-GB
+ui:
+  theme: catppuccin-mocha
+  accent: lavender
+engines:
+  startpage:
+    enabled: false
+  wikipedia:
+    weight: 1.2
+  invidious:
+    instance: https://invidious.example.org
+  yacy:
+    enabled: true
+    instance: http://127.0.0.1:8090
+lenses:
+  block: [pinterest.com]
+  boost:
+    archlinux.org: 1.4
+  rewrite:
+    reddit.com: old.reddit.com
+proxy:
+  list_file: /etc/libresearch/proxies.txt
+cache:
+  ttl_search: 1800
+modules:
+  infobox-hash:
+    uppercase: true
+#+end_src
+
+* Outbound proxies
+=proxy.url= sets one proxy (=http://=, =https://=, =socks5://=, =socks4://= which is upgraded to =socks4a= so names resolve at the proxy). Otherwise =proxy.list_file= names a file with one proxy per line (=#= comments allowed; the scheme defaults to =socks5=). Each request picks a random healthy proxy; a transport failure counts against the proxy and the request is retried through another one (=http.max_retries=). A proxy with =proxy.max_failures= failures is skipped until every proxy has failed, when the counts reset.
+
+=proxy.randomize_credentials: true= gives every request fresh random SOCKS credentials. With Tor's =IsolateSOCKSAuth= (the default) each request then uses a different circuit.
+
+* The C configuration script
+=~/.config/libresearch/config.c= (or =plugins.config_script=) is compiled with crispy and run after the YAML layers and before =--set=. It may set any key:
+#+begin_src c
+#include <libresearch.h>
+
+G_MODULE_EXPORT void libresearch_config_init(LrsConfig *config);
+
+G_MODULE_EXPORT void
+libresearch_config_init(
+	LrsConfig  *config
+){
+	const gchar *proxies[] = { "10.0.0.0/8", "127.0.0.1/32", NULL };
+
+	if (g_getenv("LIBRESEARCH_HOSTED") != NULL) {
+		lrs_config_set_bool(config, "server.public", TRUE);
+		lrs_config_set_strv(config, "server.trusted_proxies", proxies);
+	}
+	lrs_config_set_int(config, "search.timeout_ms", 2500);
+}
+#+end_src
+It runs with the process's privileges: only ever point it at trusted local files. It is skipped when =plugins.enabled= is false (including =-s plugins.enabled=false=), and when an explicit =--config= is given without =plugins.config_script=.
+
+* Environment
+| Variable                    | Meaning                                                      |
+|-----------------------------+--------------------------------------------------------------|
+| =LIBRESEARCH_CONFIG=        | an explicit configuration file                               |
+| =LIBRESEARCH_SERVER=        | CLI: the server for remote mode                              |
+| =LIBRESEARCH_TOKEN=         | CLI: the bearer token for remote mode                        |
+| =LIBRESEARCH_PLUGIN_CFLAGS= | compiler flags for script plugins (overrides auto-detection) |
+| =XDG_CONFIG_HOME=, =XDG_CACHE_HOME= | the user configuration and cache roots               |

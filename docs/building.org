@@ -1,0 +1,80 @@
+#+title: Building libresearch
+#+description: Dependencies, submodules, make targets and build flags
+#+authors: Zach Podbielniak
+#+categories: libresearch documentation
+#+created: 2026-10-28T00:00:00-04:00
+#+updated: 2026-10-28T00:00:00-04:00
+#+version: 0.1.0
+
+* Dependencies
+** Fedora packages
+#+begin_src sh
+gcc make pkgconf-pkg-config glib2-devel libsoup3-devel json-glib-devel \
+libxml2-devel libyaml-devel gobject-introspection-devel
+#+end_src
+=gobject-introspection-devel= is only needed for =make gir=. On Immutablue/Hyacinth Macaw add these to the image build rather than layering them by hand. =make list-packages= prints the list.
+
+| pkg-config module | Fedora package     | Used for                         |
+|-------------------+--------------------+----------------------------------|
+| glib-2.0, gio-2.0, gmodule-2.0 | glib2-devel | everything               |
+| libsoup-3.0       | libsoup3-devel     | HTTP client and server           |
+| json-glib-1.0     | json-glib-devel    | JSON engines and output          |
+| libxml-2.0        | libxml2-devel      | HTML/XML engines, extraction     |
+| yaml-0.1          | libyaml-devel      | yaml-glib's parser               |
+
+** Vendored submodules
+| Path             | Library    | Built with      | Linked into                         |
+|------------------+------------+-----------------+-------------------------------------|
+| =deps/yaml-glib= | yaml-glib  | =make lib=      | library, CLI, daemon (whole-archive) |
+| =deps/htmx-glib= | htmx-glib  | =make static=   | libresearchd and tests               |
+| =deps/crispy=    | crispy     | =make lib=      | library (script plugins, config.c)   |
+
+#+begin_src sh
+git submodule update --init
+make deps            # force-rebuild the vendored archives after a submodule bump
+#+end_src
+Archives are otherwise built once, when missing. Exactly one copy of each library is linked.
+
+* Targets
+| Target              | What it does                                                        |
+|---------------------+---------------------------------------------------------------------|
+| =all= (default)     | library (=.a=, =.so=, =.pc=), CLI, daemon, built-in modules          |
+| =lib=, =cli=, =server=, =modules= | the individual pieces                                  |
+| =tests=             | build and run the hermetic suite (also =test=)                       |
+| =test-live=         | opt-in: run every engine against the live web                        |
+| =test-valgrind=     | the suite under valgrind                                             |
+| =generate=          | regenerate =data/default-config.yaml= and =docs/config-reference.org= |
+| =gir=               | =Libresearch-1.0.gir= / =.typelib= (needs =GIR=1=)                   |
+| =install=, =uninstall= | honour =PREFIX= (default =/usr/local=) and =DESTDIR=             |
+| =install-skills=, =uninstall-skills= | the =/libresearch= agent skill                     |
+| =container=         | =podman build= the image from the =Containerfile=                    |
+| =clean=, =distclean= | remove =build/= (and the submodules' builds)                       |
+
+* Flags
+| Flag          | Effect                                                               |
+|---------------+----------------------------------------------------------------------|
+| =DEBUG=1=     | =-O0 -g=, output in =build/debug/= (also the submodules)             |
+| =SANITIZE=1=  | AddressSanitizer + UndefinedBehaviorSanitizer                        |
+| =V=1=         | show full compiler command lines                                     |
+| =GIR=1=       | allow the =gir= target                                               |
+| =SKILLS_LINK=1= | =install-skills= symlinks the skill from this tree instead of copying |
+
+Combine sanitizers with a separate output tree so objects do not mix: =make DEBUG=1 SANITIZE=1 tests=.
+
+* Warnings
+The build uses =-std=gnu89 -Wall -Wextra -Wshadow -Wformat=2 -Wmissing-prototypes -Wstrict-prototypes -Wdeclaration-after-statement -Wundef -Wwrite-strings=. It must stay warning-free; fix the code, never the flags.
+
+* Install layout
+| Path                                   | Contents                          |
+|----------------------------------------+-----------------------------------|
+| =$PREFIX/bin/libresearch=, =libresearchd= | executables                    |
+| =$LIBDIR/libresearch-1.0.{a,so}=        | the library                       |
+| =$INCLUDEDIR/libresearch-1.0/=          | headers (include =<libresearch.h>=) |
+| =$LIBDIR/pkgconfig/libresearch-1.0.pc=  | pkg-config                        |
+| =$LIBDIR/libresearch/modules/=          | built-in modules                  |
+| =$DATADIR/libresearch/default-config.yaml= | the commented example config   |
+| =$DATADIR/doc/libresearch/=             | these documents                   |
+Engines, bangs, schemas, themes and web assets are compiled into the binaries as GResources.
+
+* Adding source files
+Sources are discovered by wildcard: =src/*/*.c= join the library, =clients/web/*.c= the daemon, =tests/test-*.c= become test binaries, =modules/<name>/*.c= build =<name>.so=, =data/engines/*.yaml= become built-in engines. Add the header to =src/libresearch.h= if it is public.

@@ -1170,7 +1170,7 @@ lrs_config_is_set(
 }
 
 /**
- * lrs_config_get_section:
+ * lrs_config_get_section: (skip)
  * @self: a #LrsConfig
  * @section: "engines", "modules" or "lenses"
  *
@@ -1191,7 +1191,7 @@ lrs_config_get_section(
 }
 
 /**
- * lrs_config_get_section_node:
+ * lrs_config_get_section_node: (skip)
  * @self: a #LrsConfig
  * @section: a free-form section name ("bangs" is a list)
  *
@@ -1224,7 +1224,7 @@ get_child_mapping(
 }
 
 /**
- * lrs_config_get_engine_config:
+ * lrs_config_get_engine_config: (skip)
  * @self: a #LrsConfig
  * @engine_id: an engine id
  *
@@ -1240,7 +1240,7 @@ lrs_config_get_engine_config(
 }
 
 /**
- * lrs_config_get_module_config:
+ * lrs_config_get_module_config: (skip)
  * @self: a #LrsConfig
  * @module_name: a module name
  *

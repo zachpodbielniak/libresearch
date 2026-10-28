@@ -1,0 +1,110 @@
+# Writing libresearch engines (YAML)
+
+Engines load from, later replacing earlier by `id`: built-ins (`data/engines/*.yaml`), `~/.config/libresearch/engines/*.yaml`, `plugins.engine_dirs`, modules (`LrsEngineProvider`), inline `engines.<id>` mappings that have a `url`.
+
+## Keys
+
+| Key | Meaning |
+|---|---|
+| `id` | `[A-Za-z0-9_-]`, required |
+| `name`, `description`, `homepage` | identity |
+| `categories` | `web`, `images`, `videos`, `news`, `code` (name or list), required |
+| `format` | `html` (default), `xml` (RSS/Atom), `json` |
+| `url` | request template, must render http(s), required |
+| `method` / `body` / `body_type` | POST support (form encoding by default) |
+| `headers` | header templates |
+| `user_agent` | fixed UA template for APIs that want identification (`"libresearch/{version}"`) |
+| `paging` | `{start: N, step: N}` or `false` |
+| `time_range` / `safesearch` | maps `day/week/month/year`, `off/moderate/strict` to engine values |
+| `vars`, `instance` | variables; an engine whose URL needs an empty one is disabled with a reason |
+| `results` | XPath per result node, or JSON path to the result list (`""` = root, `a.*` = object values) |
+| `fields` | `url` (required), `title`, `snippet`, `thumbnail`, `image`, `published`, `author`, `extra: {name: spec}` |
+| `unwrap` | `[{param: name}]` or `[{regex: "/RU=([^/]+)/"}]` |
+| `block_markers` | captcha/refusal text → `blocked` |
+| `empty_markers` | honest "no results" text → `empty` |
+| `expect_markers` | text every real results page has; 0 results + marker → `parse-mismatch` |
+| `max_results` | 1..100 (default 20) |
+| `enabled`, `weight`, `timeout_ms` | defaults (also overridable in config) |
+| `namespaces` | extra XPath namespaces (`media`, `dc`, `atom`, `content` pre-registered) |
+
+Unknown keys are errors.
+
+## Request placeholders
+
+`{query}` (percent-encoded), `{query_raw}`, `{page}`, `{page0}`, `{offset}` (= start + (page-1)*step), `{limit}`, `{lang}` (`en-US`), `{lang_short}` (`en`), `{region}` (`US`), `{lang_underscore}`, `{time_range}`, `{safesearch}`, `{instance}`, `{var.NAME}`/`{NAME}`, `{version}`.
+
+Filters: `{x|urlencode}`, `underscore`, `strip_html`, `lower`, `trim`, `seconds` (3725 → 1:02:05), `date` (UNIX → YYYY-MM-DD); chain with `|`; `{{`/`}}` are literal braces.
+
+## Field specs
+
+- HTML/XML: XPath relative to the result node; elements give text, `@attr` gives values. `string(...)` and other XPath functions work.
+- JSON: dotted path relative to the result: `owner.login`, `items[0].url`, `tags` (arrays of scalars join with ", ").
+- Template: a string with `{...}` → placeholders are paths/XPaths: `"https://crates.io/crates/{id}"`. `{$lang_short}` etc. reach the request placeholders. A template with a missing part yields nothing.
+- Alternatives: a list, first non-empty wins: `["url", "https://news.ycombinator.com/item?id={objectID}"]`.
+- JSON inside an attribute: `{xpath: "@m", json: purl}`.
+
+Results: URLs resolved against the response URL, unwrapped (your rules + DDG/Yahoo/Bing/Google trackers), must be http(s) or the result is dropped; titles/snippets whitespace-normalized (markup stripped for XML/JSON); snippets ≤600 chars; per-engine duplicate URLs dropped.
+
+## HTML example
+
+```yaml
+id: mojeek
+name: Mojeek
+homepage: https://www.mojeek.com
+categories: [web]
+format: html
+url: "https://www.mojeek.com/search?q={query}&s={offset}"
+paging: { start: 1, step: 10 }
+results: "//ul[contains(@class,'results-standard')]/li"
+fields:
+  url: ".//a[contains(@class,'title')]/@href"
+  title: ".//a[contains(@class,'title')]"
+  snippet: ".//p[contains(@class,'s')]"
+block_markers: ["<title>Captcha</title>"]
+expect_markers: ["results-standard"]
+```
+
+## JSON example
+
+```yaml
+id: github
+name: GitHub
+homepage: https://github.com
+categories: [code]
+format: json
+url: "https://api.github.com/search/repositories?q={query}&page={page}&per_page=15"
+headers: { Accept: "application/vnd.github+json" }
+user_agent: "libresearch/{version}"
+results: items
+fields:
+  url: html_url
+  title: full_name
+  snippet: description
+  author: owner.login
+  extra: { stars: stargazers_count, language: language }
+```
+
+## RSS example
+
+```yaml
+id: bing-news
+categories: [news]
+format: xml
+url: "https://www.bing.com/news/search?q={query}&format=rss&first={offset}"
+paging: { start: 1, step: 10 }
+results: "//item"
+fields: { url: link, title: title, snippet: description, published: pubDate }
+unwrap: [ { param: url } ]
+```
+
+## Workflow
+
+1. Save a real response for a sample query.
+2. Write the YAML (start from `templates/engine.yaml.template`).
+3. `libresearch config check` (definition errors name the key), then `libresearch search -e ID --json 'sample'` and check `engines[0].state` is `ok`.
+4. Built-in engines only: add the capture to `tests/fixtures/engines/`, a parse case in `tests/test-engines.c` (min results, one known URL), `make tests`. The suite fails a built-in without a fixture.
+5. When an engine later reports `parse-mismatch`: capture again, update fixture + selectors; `make test-live` checks every engine against the live web.
+
+## States and health
+
+`blocked` suspends immediately (60 s, doubling to 1 h); `timeout`/`fetch-error`/`parse-mismatch` after 3 in a row; any `ok`/`empty` clears it. `/api/v1/stats` shows it.

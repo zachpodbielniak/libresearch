@@ -1,0 +1,53 @@
+#+title: Security and privacy
+#+description: The SSRF guard, HTTP headers, cookies and CSRF, tokens, and privacy defaults
+#+authors: Zach Podbielniak
+#+categories: libresearch documentation
+#+created: 2026-10-28T00:00:00-04:00
+#+updated: 2026-10-28T00:00:00-04:00
+#+version: 0.1.0
+
+* Threat model
+A public instance takes untrusted queries, untrusted URLs (image proxy, =fetch=) and untrusted engine responses. The goals: no request reaches the operator's internal network, no engine or query text can run script in a visitor's browser, visitors' addresses and queries are not leaked to third parties or logs, and one abusive client cannot exhaust the instance or get it banned by engines. Configuration, modules, script plugins, themes and =config.c= are trusted operator input.
+
+* SSRF guard
+=/proxy=, =/api/v1/fetch= and =libresearch fetch= fetch URLs chosen by the requester. Every hop:
+1. only =http= and =https=; no credentials in the URL; a host is required; at most 4096 bytes.
+2. host names =localhost=, =*.localhost=, =*.local=, =*.internal= are refused; IP literals and every address a name resolves to must be public: not loopback, private (RFC 1918), link-local, CGNAT, "this network", benchmarking, documentation, multicast or reserved space, in IPv4 or IPv6. IPv4-mapped, IPv4-compatible and NAT64 IPv6 forms are checked by their embedded IPv4 address, and numeric host spellings (=2130706433=, =0x7f.1=) are caught after resolution.
+3. for direct connections the *actually connected* peer is checked before any request byte is sent, defeating DNS rebinding between check and connect.
+4. redirects are never followed automatically; each =Location= goes through the same checks, up to =safe_fetch.max_redirects=.
+5. a size cap (=safe_fetch.max_bytes=, checked against =Content-Length= first and while streaming), a deadline (=safe_fetch.timeout_ms=), and for =/proxy= an =image/*= content type.
+=safe_fetch.allow_private: true= disables steps 2-3 for trusted, local-only use (for example a personal YaCy); a public instance ignores it for =/proxy=. Through an outbound proxy, step 3 cannot see the target address; steps 1, 2 and 4 still apply.
+
+Proxied images are served with =Content-Security-Policy: default-src 'none'; sandbox= so even an SVG cannot run script on the instance's origin.
+
+* Untrusted engine content
+- Results must have http(s) URLs; =javascript:=, =data:= and other schemes are dropped, as are non-http thumbnails.
+- Titles and snippets from XML/JSON engines have markup stripped; every renderer escapes text and attribute values; links are emitted only when http(s).
+- Infoboxes carry plain text and validated colours only.
+- Plain CLI output replaces control characters so a result cannot fake extra lines.
+- XML is parsed without network access or external entities.
+
+* HTTP headers
+Every response: =Content-Security-Policy= (=default-src 'none'=; scripts, styles and connections only from the instance; images from the instance and, unless public, https; no frames, no inline script or style, =form-action 'self'=, =base-uri 'none'=), =Referrer-Policy: no-referrer=, =X-Content-Type-Options: nosniff=, =X-Frame-Options: DENY=, a restrictive =Permissions-Policy=, and =Strict-Transport-Security= when =server.public=. Result links carry =rel="noreferrer"=; pages set =<meta name="referrer" content="no-referrer">=.
+
+* Cookies and CSRF
+- =lrs_prefs= (preferences): =HttpOnly=, =SameSite=Lax=, =Path=/=, one year, =Secure= when public. Every value is validated when read; unknown themes or accents fall back to the defaults.
+- =lrs_csrf=: a random 192-bit token, =HttpOnly=, =SameSite=Strict=.
+- Saving settings requires the form token to equal the cookie (constant-time comparison) and, when the browser sends =Origin=, that it names this instance.
+No cookie identifies a visitor or is needed to search.
+
+* API tokens
+=api.tokens= are bearer secrets compared in constant time, redacted from every dump. =api.require_token= gates the whole API and the SearXNG-compatible endpoint; =/api/v1/config= always requires a token. CORS (=api.cors_origins=) only controls which browser origins may read responses; it is not authentication.
+
+* Abuse and engine bans
+Rate limits are token buckets per client address and scope (=rate_limit.*=), always on when =server.public=. =X-Forwarded-For= is trusted only from =server.trusted_proxies=, walked from the right, so clients cannot choose their own key. Engines that start refusing are suspended with exponential backoff instead of being hammered. Engine responses are cached (=cache.ttl_search=) so repeated queries do not reach the engines at all.
+
+* Privacy defaults
+- Query text is not logged (=privacy.log_queries: false=); logs contain engine outcomes and timings.
+- Results link directly to their targets: no redirect through the instance, no click tracking.
+- With the image proxy (always on for public instances) thumbnails and favicons are fetched by the server, so image hosts never see visitors.
+- Engines receive the query, a rotated browser User-Agent and an =Accept-Language=; never visitor addresses, cookies or referrers.
+- Outbound proxies or Tor (=proxy.*=, =proxy.randomize_credentials=) hide the instance's own address from engines.
+
+* Reporting
+Report security problems privately to the maintainer rather than in a public issue.

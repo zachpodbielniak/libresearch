@@ -1,0 +1,32 @@
+# ~/.config/libresearch/engines/ID.yaml -- a libresearch engine definition.
+# Reference: docs/engines.org. Check with `libresearch config check` and
+# `libresearch search -e ID --json 'sample query'`.
+id: ID                          # [A-Za-z0-9_-]
+name: Display Name
+description: One line about the source
+homepage: https://example.org
+categories: [web]               # web, images, videos, news, code
+format: json                    # html | xml | json
+url: "https://api.example.org/search?q={query}&page={page}"
+# paging: { start: 0, step: 10 }   # then use {offset} in the url; or "paging: false"
+# headers: { Accept: application/json }
+# user_agent: "libresearch/{version}"   # for APIs that want identification
+# time_range: { day: d, week: w, month: m, year: y }
+# safesearch: { off: "0", moderate: "1", strict: "2" }
+# instance: ""                  # an empty variable used in url disables the engine until set
+results: items                  # json: path to the list ("" = root); html/xml: XPath per result
+fields:
+  url: link                     # required; relative URLs are resolved
+  title: title
+  snippet: description
+  # thumbnail: image.thumb
+  # published: "{created|date}"
+  # author: owner.name
+  # extra: { stars: stars, version: version }
+# unwrap: [ { param: url } ]    # click-tracker wrappers
+# block_markers: ["captcha"]    # refusal pages
+# empty_markers: ["No results"] # honest empty pages
+# expect_markers: ["results"]   # always on a real results page (detects layout changes)
+# max_results: 20
+# weight: 1.0
+# timeout_ms: 4000

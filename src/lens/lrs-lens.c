@@ -182,7 +182,7 @@ lrs_lens_add_rewrite(
 }
 
 /**
- * lrs_lens_load_mapping:
+ * lrs_lens_load_mapping: (skip)
  * @self: a #LrsLens
  * @mapping: (nullable): a lenses mapping: block (list), boost (map),
  *   rewrite (map)

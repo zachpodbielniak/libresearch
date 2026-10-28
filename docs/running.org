@@ -1,0 +1,124 @@
+#+title: Running libresearch
+#+description: Running locally, hosting publicly, reverse proxies, quadlets and systemd
+#+authors: Zach Podbielniak
+#+categories: libresearch documentation
+#+created: 2026-10-28T00:00:00-04:00
+#+updated: 2026-10-28T00:00:00-04:00
+#+version: 0.1.0
+
+* Local use
+** The CLI, no server needed
+The CLI builds the whole engine stack in-process, so it works without =libresearchd=:
+#+begin_src sh
+libresearch search glib gobject tutorial
+libresearch search -C news -t week linux kernel
+libresearch infobox '2^16 - 1'
+libresearch fetch https://docs.gtk.org/gobject/concepts.html
+#+end_src
+Engine health (suspensions after captchas) lives in the process, so a long-running =libresearchd= is better at avoiding blocked engines than many one-shot CLI runs. Point the CLI at a server with =--server= (or =LIBRESEARCH_SERVER=) to share one.
+
+** The web server
+#+begin_src sh
+libresearchd                       # http://127.0.0.1:8087/
+libresearchd -p 9000               # another port
+libresearchd -s ui.theme=nord      # any configuration key
+libresearchd --check               # validate configuration and exit
+#+end_src
+By default it binds =127.0.0.1= only. Signals:
+| Signal          | Effect                                                                  |
+|-----------------+-------------------------------------------------------------------------|
+| =SIGHUP=        | reload configuration; on error the running configuration is kept         |
+| =SIGINT=, =SIGTERM= | stop cleanly                                                         |
+A reload rebuilds engines, bangs, lenses and themes, and keeps engine health and the cache. Keys marked =[restart]= in the configuration reference (=server.host=, =server.port=, =cache.dir=, plugin settings, rate-limit sizes) are logged and take effect only after a restart.
+
+** As a browser search engine
+Visit the instance and use the browser's "add search engine" option: libresearchd serves =/opensearch.xml= (including suggestions) and links it from every page. Use =https://your-host/search?q=%s= where a template is required.
+
+** systemd user service
+#+begin_src ini
+# ~/.config/systemd/user/libresearchd.service
+[Unit]
+Description=libresearch metasearch
+After=network-online.target
+
+[Service]
+ExecStart=%h/.local/bin/libresearchd
+ExecReload=/bin/kill -HUP $MAINPID
+Restart=on-failure
+
+[Install]
+WantedBy=default.target
+#+end_src
+#+begin_src sh
+systemctl --user daemon-reload && systemctl --user enable --now libresearchd
+#+end_src
+The same unit ships as =data/libresearchd.service=.
+
+* Containers
+** Build
+#+begin_src sh
+make container          # podman build -t localhost/libresearch:<version> -f Containerfile .
+#+end_src
+The =Containerfile= is a two-stage Fedora build (run =git submodule update --init= first); the runtime image contains only the binaries, the modules and runtime libraries, runs as an unprivileged user, and listens on =0.0.0.0:8087= with the hosted-mode defaults in =data/container-config.yaml=. Script plugins are not available in the image (it has no compiler); native modules are.
+
+** Quadlet
+=data/libresearch.container= is a ready Podman quadlet:
+#+begin_src sh
+mkdir -p ~/.config/containers/systemd
+cp data/libresearch.container ~/.config/containers/systemd/
+mkdir -p ~/.config/libresearch && cp data/container-config.yaml ~/.config/libresearch/config.yaml
+systemctl --user daemon-reload && systemctl --user start libresearch
+#+end_src
+It publishes =127.0.0.1:8087=, mounts =~/.config/libresearch= read-only at =/etc/libresearch= and keeps the cache in a named volume. Start from =data/container-config.yaml= (it binds =0.0.0.0= inside the container and enables hosted mode); =data/default-config.yaml= binds loopback, which is unreachable through the published port.
+
+* Hosting publicly
+** Checklist
+1. Run behind a TLS-terminating reverse proxy; keep =server.host: 127.0.0.1= unless the proxy is on another machine.
+2. Set =server.public: true=. This turns on: rate limiting (always), =Secure= cookies, =Strict-Transport-Security=, the image proxy for every visitor, and ignores =safe_fetch.allow_private= for =/proxy=.
+3. Set =server.base_url= (for OpenSearch and absolute links) and =server.trusted_proxies= to the proxy's address so =X-Forwarded-For= and =X-Forwarded-Proto= are honoured; they are ignored from anyone else.
+4. Tune =rate_limit.*= per client address and minute.
+5. Decide on the API: keep it open, require tokens (=api.require_token: true=, =api.tokens=), or turn it off (=api.enabled: false=). =/api/v1/config= always needs a token.
+6. Keep =privacy.log_queries: false= (the default): logs then contain engine outcomes, never query text.
+7. Consider an outbound proxy list (=proxy.list_file=) so engines see several addresses; see [[file:configuration.org][configuration.org]].
+
+** nginx
+#+begin_src nginx
+server {
+    listen 443 ssl http2;
+    server_name search.example.org;
+    # ssl_certificate ...;
+
+    location / {
+        proxy_pass http://127.0.0.1:8087;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_read_timeout 30s;
+    }
+}
+#+end_src
+
+** Caddy
+#+begin_src caddyfile
+search.example.org {
+    reverse_proxy 127.0.0.1:8087
+}
+#+end_src
+Caddy sets the forwarding headers itself.
+
+** Matching configuration
+#+begin_src yaml
+server:
+  public: true
+  base_url: https://search.example.org
+  trusted_proxies: [127.0.0.1/32, "::1/128"]
+rate_limit:
+  search_per_minute: 30
+  api_per_minute: 60
+api:
+  require_token: false
+  cors_origins: []
+#+end_src
+
+* Health checks
+=GET /healthz= answers ={"status":"ok","version":"…"}= and nothing else; use it for container and load-balancer probes. =GET /api/v1/stats= (subject to API auth) reports per-engine health and uptime.

@@ -1,0 +1,63 @@
+#+title: Architecture
+#+description: How a search flows through libresearch, and how the code is organised
+#+authors: Zach Podbielniak
+#+categories: libresearch documentation
+#+created: 2026-10-28T00:00:00-04:00
+#+updated: 2026-10-28T00:00:00-04:00
+#+version: 0.1.0
+
+* Shape
+libresearch is one library with thin surfaces. Every surface (HTML pages, REST API, SearXNG-compatible endpoint, CLI, embedders) builds an =LrsQuery= and calls the same operation, =lrs_search_service_search_async()=. The CLI's =--server= mode calls the REST API, whose JSON it parses back into the same =LrsSearchResponse=, so local and remote runs print identical output.
+
+#+begin_example
+ clients/cli (libresearch)      clients/web (libresearchd)        embedders
+          \                         |  pages / api / proxy             /
+           \                        |                                 /
+            +---------- LrsSearchService (core/) -------------------+
+                         |            |              |
+                    LrsContext    LrsRanker      LrsLens / bangs
+          (config, cache, http, engines, health, infoboxes, modules)
+                         |
+          LrsEngine (abstract) <- LrsDeclarativeEngine (YAML) | C/crispy engines
+#+end_example
+
+* Source layout
+| Directory          | Responsibility                                                              |
+|--------------------+-----------------------------------------------------------------------------|
+| =src/model/=        | boxed values every surface shares: query, result, infobox, status, response |
+| =src/config/=       | the schema table, YAML layering, validation, generated defaults and docs    |
+| =src/net/=          | HTTP client (deadlines, size limits, retries), proxy pool, SSRF guard       |
+| =src/cache/=        | memory LRU in front of an on-disk cache with TTLs and a size budget         |
+| =src/engine/=       | the engine contract, YAML engines, engine health and suspension             |
+| =src/infobox/=      | calculator and the built-in instant answers                                 |
+| =src/interfaces/=   | hook interfaces modules implement                                           |
+| =src/module/=       | module base class, loader/manager, crispy script compiler                   |
+| =src/lens/=, =bang/= | domain rules and bang shortcuts                                            |
+| =src/extract/=      | readable-text extraction for =fetch=                                        |
+| =src/core/=         | composition (context), the search service, ranking, serializers, helpers    |
+| =clients/=          | CLI and web server; no business rules live here                             |
+| =data/=             | engine definitions, bangs, schemas, web assets and themes (GResources)      |
+
+* The search pipeline
+=lrs_search_service_search_async()= in =src/core/lrs-search-service.c=:
+1. *Validate* the query (=lrs_query_validate=): non-empty UTF-8, at most 1024 bytes, page 1..50, limit at most 100, a safe language tag.
+2. *Rewrite*: modules implementing =LrsQueryRewriter= transform the text, in priority order.
+3. *Bangs*: a redirecting bang (=!w=) ends the search with =response->redirect=; a selecting bang (=!img=, =!rs=) changes the category or engines; a lone =!= means "first result" (lucky).
+4. *Select engines*: the category, enabled state (an explicit engine list may name disabled engines), the visitor's exclusions, paging support, and health. Suspended engines are reported as =suspended= and not queried. No eligible engine is an error (=no_engines=).
+5. *Fetch* every engine concurrently, each with its own deadline (=timeout_ms= or =search.timeout_ms=), size cap and retry policy. A fresh cached response is used instead when available.
+6. *Parse and classify*: =ok=, =empty=, =blocked= (captcha, 403/429/503), =timeout=, =fetch-error=, =parse-mismatch= (a results page that no longer matches the selectors). Health is updated; only =ok= / =empty= bodies are cached.
+7. *Infoboxes* run concurrently with the engines (page 1 only).
+8. *Merge* with weighted reciprocal-rank fusion, apply the lens (block, rewrite, boost), run module =LrsResultFilter= hooks, sort, cut to the page size.
+
+Partial failure is normal and visible: every response carries one status per selected engine.
+
+* Ranking
+Each engine contributes =weight / (k + rank)= for every result it returned (=k= is =search.rrf_k=, default 60). Duplicates are found by a normalized URL (scheme dropped, =www.= and mobile =m.= hosts folded, default ports, trailing slashes, fragments and tracking parameters removed, parameters sorted) and merged: the result keeps every engine that returned it, the longer snippet, and missing thumbnails/dates. Pages several engines agree on rise to the top without comparing engines' incomparable raw scores. Ties are broken by the number of agreeing engines, then by first appearance.
+
+* Concurrency and lifetime
+Everything runs on the thread-default GMainContext with GIO async APIs; there are no worker threads. Searches own references to the context, engines and query, so a configuration reload (which builds a new =LrsContext= and swaps it) never disturbs searches in flight. Engine health and the cache carry over across reloads.
+
+Cancellation is end to end: cancelling a search cancels every outstanding engine request, completes the task exactly once with =G_IO_ERROR_CANCELLED=, and does not count against engine health.
+
+* Ownership conventions
+Model values are reference-counted boxed types with public fields (=lrs_*_ref= / =lrs_*_unref=, =g_autoptr= cleanup). Services are GObjects. Public functions carry GObject-Introspection annotations for ownership, nullability and element types; =make GIR=1 gir= produces =Libresearch-1.0.gir=.

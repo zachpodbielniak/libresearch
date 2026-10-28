@@ -1,0 +1,77 @@
+# libresearchd REST API reference
+
+Base: `http://127.0.0.1:8087` by default. OpenAPI 3.1: `GET /api/v1/openapi.yaml`. JSON unless `format=` says otherwise; `Cache-Control: no-store`. Errors: `{"error":{"code","message"}}` with a matching status. Partial engine failure is still 200 — check `engines[].state`.
+
+## Auth, CORS, limits
+
+- `api.require_token: true` → send `Authorization: Bearer TOKEN` (missing 401 + `WWW-Authenticate: Bearer`, wrong 403). Also gates `/search?format=json`.
+- `/api/v1/config` always needs a token (403 if none configured).
+- `api.enabled: false` → API routes 404.
+- `api.cors_origins: [...]` (or `"*"`) → browser origins allowed; preflight `OPTIONS` → 204.
+- Rate limits per client address/minute (`rate_limit.*`, always on when `server.public`) → 429 `rate_limited`, `Retry-After: 60`.
+
+## Endpoints
+
+| Method/path | Purpose |
+|---|---|
+| `GET /api/v1/search` | search (`libresearch.search/1`, same as CLI `--json`) |
+| `GET /api/v1/infobox?q=` | instant answers only |
+| `GET /api/v1/fetch?url=&max_chars=` | readable page text (`libresearch.fetch/1`), SSRF-guarded |
+| `GET /api/v1/autocomplete?q=` | `["q", ["suggestion", ...]]` |
+| `GET /api/v1/engines` | engines (`libresearch.engines/1`) |
+| `GET /api/v1/stats` | engines + live health, `uptime_s`, `version` |
+| `GET /api/v1/bangs` | bangs (`libresearch.bangs/1`) |
+| `GET /api/v1/modules` | modules + load errors |
+| `GET /api/v1/config` | effective config as YAML, secrets redacted (token required) |
+| `GET /api/v1/openapi.yaml` | OpenAPI document |
+| `GET /search?q=&format=json` | SearXNG-compatible JSON (also `csv`, `rss`; `categories`, `pageno`, `language` accepted) |
+| `GET /healthz` | `{"status":"ok","version":"..."}` |
+
+### /api/v1/search parameters
+
+| Param | Values |
+|---|---|
+| `q` (required) | ≤1024 bytes; bangs honoured |
+| `category` | `web` `images` `videos` `news` `code` (`general`, `it` aliases) |
+| `page` | 1..50 |
+| `limit` | 1..100 |
+| `engines` | comma-separated ids |
+| `lang` | e.g. `en-US` |
+| `safesearch` | `off`/`moderate`/`strict` or `0`/`1`/`2` |
+| `time_range` | `any` `day` `week` `month` `year` |
+| `nocache=1`, `infobox=0` | bypass cache, skip infoboxes |
+| `format` | `json` (default) `jsonl` `yaml` `csv` `rss` `plain` |
+| `fields` | result fields to keep |
+
+## Error codes
+
+| HTTP | code | When |
+|---|---|---|
+| 400 | `invalid_argument` | bad/missing parameter, format or field |
+| 400 | `no_engines` | nothing serves that category/engine list |
+| 401 | `unauthorized` | missing token |
+| 403 | `forbidden` | wrong token, origin refused, SSRF guard, wrong media type |
+| 404 | `not_found` | unknown endpoint / API disabled |
+| 413 | `too_large` | fetched body over the limit |
+| 429 | `rate_limited` | over the per-client limit |
+| 502 | `network` `http` `parse` | remote page failed |
+| 504 | `timeout` | remote page too slow |
+
+## Examples
+
+```bash
+S=http://127.0.0.1:8087
+curl -fsS "$S/api/v1/search?q=gobject&limit=3" | jq '.results[] | {url,title,engines}'
+curl -fsS "$S/api/v1/search?q=yaml+parser&category=code&engines=github,crates&fields=url,title"
+curl -fsS "$S/api/v1/search?q=linux&category=news&time_range=week&format=rss"
+curl -fsS "$S/api/v1/fetch?url=https%3A%2F%2Fdocs.gtk.org%2Fgobject%2F&max_chars=4000" | jq -r .text
+curl -fsS "$S/api/v1/infobox?q=100%20usd%20to%20eur" | jq '.infoboxes[0]'
+curl -fsS -H "Authorization: Bearer $LIBRESEARCH_TOKEN" "$S/api/v1/stats" | jq '.engines[] | {id, health}'
+curl -fsS "$S/search?q=gobject&format=json" | jq '.results[0]'      # SearXNG shape
+```
+
+SearXNG-speaking tools (Open WebUI, Perplexica, ...) work by pointing them at the instance root.
+
+## HTML routes
+
+`/` home, `/search` results (`fragment=1` → results body only, used by htmx), `/autocomplete` (htmx), `/settings` (GET form, POST save with CSRF token), `/proxy?url=` (image proxy, `image/*` only), `/opensearch.xml`, `/static/...`, `/favicon.svg`.

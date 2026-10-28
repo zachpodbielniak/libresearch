@@ -1,0 +1,101 @@
+# libresearch CLI reference
+
+`libresearch COMMAND [OPTIONS] [ARGS]` — in-process by default; `--server URL` (or `LIBRESEARCH_SERVER`) talks to a `libresearchd` and prints the identical document. Machine formats print only the document on stdout; diagnostics go to stderr; nothing prompts.
+
+## Global options
+
+| Option | Meaning |
+|---|---|
+| `-c, --config FILE` | use FILE instead of system + user config |
+| `-s, --set KEY=VALUE` | override any config key (repeatable; lists comma separated) |
+| `--server URL` / `--token TOKEN` | remote mode (also `LIBRESEARCH_SERVER`, `LIBRESEARCH_TOKEN`) |
+| `-q` / `-v` | quiet / debug on stderr |
+| `-V`, `--license`, `-h` | version, AGPLv3 text, help (`help COMMAND`, `COMMAND --help`) |
+
+## Output options
+
+| Option | Meaning |
+|---|---|
+| `-f, --format` | `plain` (default), `json`, `jsonl`, `yaml`, `csv`, `rss` |
+| `-j`/`--json`, `--jsonl`, `-y`/`--yaml`, `--plain` | shorthands |
+| `--fields LIST` | `url,title,snippet,engines,score,position,category,thumbnail,image,published,author,extra` |
+
+## Commands
+
+```bash
+libresearch search [opts] QUERY...        # -C category, -e engines, -p page, -n limit,
+                                          # -t any|day|week|month|year, -l lang,
+                                          # --safesearch off|moderate|strict, --no-cache, --no-infobox
+libresearch fetch [-m MAXCHARS] URL       # readable text of a page (SSRF-guarded)
+libresearch infobox QUERY...              # instant answers only
+libresearch engines [-C category]         # ids, state, categories, why disabled
+libresearch bangs                         # !shortcuts
+libresearch modules                       # loaded modules + errors (exit 4 on errors)
+libresearch health                        # engine health (meaningful with --server)
+libresearch config check|dump|defaults|reference|paths
+libresearch schema search|fetch|engines|bangs   # JSON Schema of each document
+```
+
+Categories: `web` (default), `images`, `videos`, `news`, `code`.
+
+## Exit codes
+
+| Code | Meaning |
+|---|---|
+| 0 | results, an infobox, or a bang redirect |
+| 1 | no results |
+| 2 | usage: bad option/command/query, no engine for the category |
+| 3 | every selected engine failed |
+| 4 | configuration or module error |
+| 5 | network, remote server or fetch failure |
+
+In machine formats an error also prints `{"error":{"code","message"}}` on stdout.
+
+## The search document (`libresearch.search/1`)
+
+```json
+{
+  "schema": "libresearch.search/1",
+  "query": {"q": "...", "category": "web", "page": 1, "language": "en-US",
+            "safesearch": "moderate", "time_range": "any", "engines": null},
+  "results": [{"url": "...", "title": "...", "snippet": "...", "engines": ["ddg","bing"],
+               "score": 0.0325, "position": 1, "category": "web", "thumbnail": null,
+               "image": null, "published": null, "author": null, "extra": {"stars": "42"}}],
+  "infoboxes": [{"provider": "calculator", "title": "4", "subtitle": "2+2 =", "body": null,
+                 "url": null, "image": null, "swatch": null, "facts": [{"key":"Steps","value":"2 + 2 = 4"}]}],
+  "engines": [{"id": "ddg", "name": "DuckDuckGo", "state": "ok", "http_status": 200,
+               "results": 10, "elapsed_ms": 412, "cached": false, "message": null}],
+  "suggestions": [], "redirect": null, "elapsed_ms": 640, "created": 1793145600
+}
+```
+
+Engine states: `ok`, `empty`, `blocked`, `timeout`, `fetch-error`, `parse-mismatch`, `suspended`, `cancelled`. `redirect` is set for bangs (`!w x`) and lucky searches (a lone `!`).
+
+## The fetch document (`libresearch.fetch/1`)
+
+`{"schema","url","title","description","content_type","length","truncated","text"}` — text has paragraphs separated by blank lines; navigation, scripts, forms and hidden elements are removed. Private/loopback targets are refused unless `safe_fetch.allow_private`.
+
+## Agent research workflow
+
+1. `libresearch search --jsonl -n 8 --fields url,title,snippet,engines 'QUERY'`
+2. Choose sources: multi-engine agreement first, primary sources (docs, repos, standards) over aggregators.
+3. `libresearch fetch --plain -m 6000 URL` for each chosen source (or `--json` to keep metadata).
+4. Answer with citations to the fetched URLs.
+
+Tips:
+- `-C code` for programming; `-C news -t week` for recent events; `-e github,crates` to restrict.
+- `libresearch infobox` for arithmetic (`'2^16 - 1'`), units (`'10 km to mi'`), currency (`'100 usd to eur'`), colours (`'#ff8800'`), UNIX time (`'unix 1700000000'`), definitions (`'define X'`).
+- Bangs: `!gh`/`!rs`/`!py`/`!js` (code engines inside libresearch), `!img`, `!news`, `!w` (redirect URL only).
+- Exit 3 = this machine is being blocked; retry later or use `--server` to a hosted instance.
+
+## Examples
+
+```bash
+libresearch search glib gobject tutorial
+libresearch search --json -n 5 'rust async runtime comparison' | jq -r '.results[].url'
+libresearch search -C news -t week --jsonl --fields url,title,published 'fedora 44'
+libresearch search -C images --json 'catppuccin wallpaper' | jq -r '.results[].image'
+libresearch fetch --plain https://docs.gtk.org/gobject/concepts.html
+libresearch --server http://127.0.0.1:8087 search -C code 'yaml parser'
+libresearch -s search.timeout_ms=1500 -s engines.brave.enabled=false search q
+```

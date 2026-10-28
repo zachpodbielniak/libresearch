@@ -118,6 +118,7 @@ $(SHARED_LIB): $(LIB_OBJS) $(LIB_RES_OBJ) $(DEP_LIBS)
 	    $(LIB_OBJS) $(LIB_RES_OBJ) \
 	    -Wl,--whole-archive $(YAML_GLIB_LIB) -Wl,--no-whole-archive $(CRISPY_LIB) \
 	    $(LDFLAGS_SAN) $(LDFLAGS_DEPS)
+	$(Q)ln -sf $(LIB_NAME).so $(OUTDIR)/$(LIB_NAME).so.$(VERSION_MAJOR)
 
 $(PC_FILE): libresearch.pc.in config.mk
 	@echo "  GEN     $@"
@@ -227,7 +228,8 @@ gir: $(TYPELIB_FILE)
 
 $(GIR_FILE): $(SHARED_LIB) $(LIB_HDRS)
 	@echo "  GIR     $@"
-	$(Q)LD_LIBRARY_PATH=$(OUTDIR) $(GIR_SCANNER) --quiet --warn-all --warn-error \
+	$(Q)ln -sf $(LIB_NAME).so $(OUTDIR)/$(LIB_NAME).so.$(VERSION_MAJOR)
+	$(Q)LD_LIBRARY_PATH=$(CURDIR)/$(OUTDIR) $(GIR_SCANNER) --quiet --warn-all --warn-error \
 	    --namespace=Libresearch --nsversion=$(API_VERSION) \
 	    --identifier-prefix=Lrs --symbol-prefix=lrs \
 	    --library=research-$(API_VERSION) --library-path=$(OUTDIR) \

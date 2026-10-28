@@ -635,7 +635,7 @@ scalar_member(
 }
 
 /**
- * lrs_engine_configure:
+ * lrs_engine_configure: (skip)
  * @self: a #LrsEngine
  * @config: (nullable): the engines.<id> mapping
  * @error: return location for a #GError
@@ -704,7 +704,7 @@ lrs_engine_configure(
 }
 
 /**
- * lrs_category_mask_from_node:
+ * lrs_category_mask_from_node: (skip)
  * @node: a scalar category name or a list of them
  * @error: return location for a #GError
  *

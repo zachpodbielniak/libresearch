@@ -1,0 +1,133 @@
+#+title: The libresearch CLI
+#+description: Every command, the output contract, exit codes, and using it from LLM agents
+#+authors: Zach Podbielniak
+#+categories: libresearch documentation
+#+created: 2026-10-28T00:00:00-04:00
+#+updated: 2026-10-28T00:00:00-04:00
+#+version: 0.1.0
+
+* Overview
+=libresearch COMMAND [OPTIONS] [ARGS]=. Every command runs in-process by default, building the same engine stack =libresearchd= uses from the same configuration. With =--server URL= (or =LIBRESEARCH_SERVER=) it calls a running =libresearchd= instead and prints exactly what the local run would.
+
+The CLI is designed to be driven by scripts and LLM agents as well as people: machine formats print one document and nothing else on stdout, diagnostics go to stderr, exit codes are stable, and nothing ever prompts.
+
+* Global options
+| Option                  | Meaning                                                                 |
+|-------------------------+-------------------------------------------------------------------------|
+| =-c, --config FILE=     | use FILE instead of the system and user configuration                   |
+| =-s, --set KEY=VALUE=   | override any configuration key; repeatable; lists are comma separated   |
+| =--server URL=          | remote mode against a =libresearchd= (also =LIBRESEARCH_SERVER=)         |
+| =--token TOKEN=         | bearer token for remote mode (also =LIBRESEARCH_TOKEN=)                 |
+| =-q, --quiet=           | only errors on stderr                                                   |
+| =-v, --verbose=         | debug diagnostics on stderr                                             |
+| =-V, --version=         | version and git revision                                                |
+| =--license=             | the license (AGPLv3)                                                     |
+| =-h, --help=            | help; =libresearch help COMMAND= or =COMMAND --help= for a command       |
+
+* Output options
+| Option             | Meaning                                                                  |
+|--------------------+--------------------------------------------------------------------------|
+| =-f, --format F=   | =plain= (default), =json=, =jsonl=, =yaml=, =csv=, =rss=                  |
+| =-j, --json=       | =--format json=: one =libresearch.search/1= document                     |
+| =--jsonl=          | one JSON object per result per line                                      |
+| =-y, --yaml=       | the JSON document as YAML                                                |
+| =--plain=          | compact text: few tokens, still structured                               |
+| =--fields LIST=    | result fields to keep: =url,title,snippet,engines,score,position,category,thumbnail,image,published,author,extra= |
+
+* Commands
+** search QUERY...
+#+begin_src sh
+libresearch search glib gobject tutorial
+libresearch search --json -n 5 'rust async runtime comparison'
+libresearch search -C code -e github,crates 'yaml parser'
+libresearch search -C news -t week --jsonl --fields url,title,published fedora
+libresearch search -C images --json 'catppuccin wallpaper'
+libresearch search '!w Tor network'            # prints "redirect: https://en.wikipedia.org/..."
+libresearch search 'gobject signals !'         # lucky: redirect is the first result
+#+end_src
+| Option                | Meaning                                              |
+|-----------------------+------------------------------------------------------|
+| =-C, --category NAME= | =web= (default), =images=, =videos=, =news=, =code= |
+| =-e, --engines IDS=   | only these engines (=libresearch engines= lists ids); names disabled engines too |
+| =-p, --page N=        | page 1..50                                           |
+| =-n, --limit N=       | at most N results (1..100)                           |
+| =-t, --time-range R=  | =any=, =day=, =week=, =month=, =year=               |
+| =-l, --lang TAG=      | e.g. =en-US=, =de-DE=                                |
+| =--safesearch LEVEL=  | =off=, =moderate=, =strict=                         |
+| =--no-cache=          | always ask the engines                               |
+| =--no-infobox=        | skip instant answers                                 |
+
+** fetch URL
+Fetches a page through the SSRF guard and prints its readable text: title, URL, then paragraphs (navigation, scripts, forms and hidden elements removed).
+#+begin_src sh
+libresearch fetch https://docs.gtk.org/gobject/concepts.html
+libresearch fetch --json -m 4000 https://example.org/article
+#+end_src
+=-m, --max-chars N= caps the text (default =extract.max_chars=). Loopback and private addresses are refused unless =safe_fetch.allow_private= is true.
+
+** infobox QUERY...
+Instant answers only, no engines:
+#+begin_src sh
+libresearch infobox '2^10 + sqrt(144)'
+libresearch infobox 100 usd to eur
+libresearch infobox 10 km to mi
+libresearch infobox '#ff8800'
+libresearch infobox unix 1700000000
+libresearch infobox --json define serendipity
+#+end_src
+
+** engines, bangs, modules, health
+#+begin_src sh
+libresearch engines                      # id, state, categories, name, why disabled
+libresearch engines -C code --json
+libresearch bangs
+libresearch modules                      # loaded modules and load errors (exit 4 on errors)
+libresearch --server http://127.0.0.1:8087 health
+#+end_src
+Health is tracked per process, so =health= is only meaningful against a long-running server.
+
+** config check|dump|defaults|reference|paths
+#+begin_src sh
+libresearch config check                 # validate and build everything; exit 4 on problems
+libresearch config dump                  # effective configuration, secrets redacted
+libresearch config defaults              # the commented example configuration
+libresearch config reference             # the org reference table
+libresearch config paths                 # where configuration, plugins, themes and cache live
+#+end_src
+
+** schema [search|fetch|engines|bangs]
+Prints the JSON Schema of an output document, so tools can validate or discover the format.
+
+* Exit codes
+| Code | Meaning                                                              |
+|------+----------------------------------------------------------------------|
+| 0    | success: results (or an infobox, or a bang redirect)                 |
+| 1    | no results                                                           |
+| 2    | usage: bad option, unknown command, invalid query, no engine for the category |
+| 3    | every selected engine failed (blocked, timed out, errored)           |
+| 4    | configuration or module error                                        |
+| 5    | network, remote server or fetch failure                              |
+
+* Machine output contract
+- JSON, JSONL, YAML and CSV put only the document on stdout. Errors in those formats also print ={"error":{"code","message"}}= on stdout (and the message on stderr), so a caller reading stdout always gets JSON.
+- The search document's =schema= member is =libresearch.search/1=; additions are backwards compatible, breaking changes bump the number.
+- =engines[]= reports every selected engine's outcome (=ok=, =empty=, =blocked=, =timeout=, =fetch-error=, =parse-mismatch=, =suspended=, =cancelled=), so callers can tell "no results" from "nothing answered".
+- =redirect= is set for bangs and lucky searches; no results are returned then.
+
+* For LLM agents
+A dependable research loop:
+1. Search with a structured format and only the fields you need:
+   =libresearch search --jsonl -n 8 --fields url,title,snippet,engines 'QUERY'=
+2. Pick the most relevant URLs (results several engines agree on rank first).
+3. Read them: =libresearch fetch --plain -m 6000 URL= (or =--json= to keep the metadata).
+4. Answer, citing the URLs you read.
+
+Tips:
+- Use =-C code= for programming questions (GitHub, GitLab, Codeberg, crates.io, npm, PyPI, Arch/Fedora packages, Stack Overflow, Hacker News), =-C news -t week= for current events.
+- =libresearch infobox= answers arithmetic, unit and currency conversions and definitions without any engine.
+- Check the exit code: 1 means rephrase, 3 means engines are blocking this machine (try again later or use =--server= to a hosted instance), 2 means fix the arguments.
+- =libresearch schema search= documents every field.
+- Bangs work too: =!gh=, =!rs=, =!py= restrict to code engines; =!w= returns a Wikipedia redirect URL rather than results.
+
+* Environment
+=LIBRESEARCH_CONFIG=, =LIBRESEARCH_SERVER=, =LIBRESEARCH_TOKEN=; see [[file:configuration.org][configuration.org]].

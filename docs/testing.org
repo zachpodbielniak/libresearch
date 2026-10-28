@@ -1,0 +1,61 @@
+#+title: Testing
+#+description: The hermetic test suite, fixtures, golden files, sanitizers and live engine checks
+#+authors: Zach Podbielniak
+#+categories: libresearch documentation
+#+created: 2026-10-28T00:00:00-04:00
+#+updated: 2026-10-28T00:00:00-04:00
+#+version: 0.1.0
+
+* Running
+#+begin_src sh
+make tests                              # build everything needed and run every suite
+make DEBUG=1 SANITIZE=1 tests           # under AddressSanitizer + UndefinedBehaviorSanitizer
+make test-valgrind                      # under valgrind
+make test-live                          # opt-in: every enabled engine against the live web
+build/release/tests/test-web -p /web/auth        # one test case
+build/release/tests/test-engines -l               # list cases
+#+end_src
+Each suite's output is kept in =build/<type>/tests/<suite>.log=. =make tests= depends on the CLI, the built-in modules and the test modules, so the CLI and plugin tests can never pass by skipping a missing artifact.
+
+* Principles
+- *Hermetic*: no test touches the network. Engines are pointed at =LrsTestServer=, a SoupServer on =127.0.0.1= with an ephemeral port, serving canned responses (literal or fixture files), optionally delayed, counting hits.
+- *Isolated*: =lrs_test_init()= gives every test case its own =HOME= and =XDG_*= directories (=G_TEST_OPTION_ISOLATE_DIRS=), clears =LIBRESEARCH_*= variables, and selects GIO's dummy proxy resolver.
+- *Real code paths*: the web tests run the shipping routes and middleware over real HTTP; the CLI tests run the built binary as a subprocess, including =--server= mode against an in-process =libresearchd=.
+- *Failure transitions are exercised*, not just success: timeouts with a stalled server, cancellation with outstanding requests, blocked engines being suspended, rejected configuration layers leaving state untouched, broken modules being skipped.
+
+* Suites
+| Suite           | Covers                                                                         |
+|-----------------+--------------------------------------------------------------------------------|
+| =test-core=     | URL normalization and unwrapping, text cleanup, templates, JSON paths, models, enums |
+| =test-config=   | defaults, layering, every validation error, atomic layers, file precedence, setters, redaction, restart diff, generated-file drift |
+| =test-cache=    | round trip, disk persistence, expiry, LRU, corrupt entries, namespace safety, sweep budget |
+| =test-net=      | IP classification (v4/v6/mapped/NAT64), client resolution, proxy pool, HTTP limits/deadlines/cancellation, peer guard, retries, the SSRF guard |
+| =test-engines=  | every built-in definition loads; every engine parses its real captured response; blocked, empty, layout-changed and malformed pages; hostile values; definition errors; request building; overrides; live mode |
+| =test-features= | calculator (values, errors, nesting, steps, threads), local infoboxes, matching, rank fusion, lenses, bangs, health/suspension with a fake clock |
+| =test-search=   | the search service end to end: merging, partial failure, all failed, suspension, cache, cancellation, bangs, lucky, errors, limits, explicit engines |
+| =test-modules=  | dependency order, cycles, missing/disabled dependencies, priorities incl. =G_MININT=/=G_MAXINT=, real =.so= loading, duplicate/ABI/missing-entry refusal, activation failure, directory scans, a crispy script plugin, context integration |
+| =test-output=   | every output format against golden files, JSON round trip, field selection, error documents, page extraction (boilerplate, charset, plain text, truncation) |
+| =test-web=      | security headers, escaping, fragments, redirects, API formats and errors, SearXNG shape, introspection, fetch policy, auth, CORS, rate limits, CSRF and cookie flags, proxy refusal, static assets, reload |
+| =test-cli=      | help/version/license, usage errors, config commands, infobox, search formats and exit codes, fetch, listings, =--server= mode |
+
+* Fixtures
+=tests/fixtures/engines/= holds responses captured from the real services (and a few synthetic ones: hostile values, a layout change, a truncated body). =tests/fixtures/pages/= holds extraction inputs. Captures must not contain anything identifying: the Startpage challenge page, for example, had its echoed client address replaced with a documentation address (=203.0.113.7=).
+
+** Refreshing an engine fixture
+1. Capture the engine's response for a representative query: render the engine's =url= template by hand (the placeholders are listed in [[file:engines.org][engines.org]]) and save the body.
+2. Replace =tests/fixtures/engines/<id>.<ext>=; scrub addresses, cookies or tokens it echoes.
+3. Adjust =data/engines/<id>.yaml= until =build/release/tests/test-engines -p /engines/parse/<id>= passes.
+4. Update the parse case in =tests/test-engines.c= if the expected URL changed.
+
+* Golden files
+=tests/golden/= pins the JSON, JSONL, YAML, CSV, RSS, plain and SearXNG renderings of a fixed response, because tools and agents depend on them. After an intentional format change:
+#+begin_src sh
+LRS_UPDATE_GOLDEN=1 build/release/tests/test-output -p /serialize/golden
+git diff tests/golden/        # review before committing
+#+end_src
+
+* Live engine checks
+=make test-live= (=LRS_TEST_LIVE=1=) searches every enabled engine for real and prints one line per engine with its state, result count and latency. =blocked= and =timeout= depend on the network and are reported only; =parse-mismatch= or =fetch-error= fail the run because they mean the selectors or URL are out of date. Run it periodically, not in CI.
+
+* Adding tests
+Create =tests/test-<area>.c= with a =main= calling =lrs_test_init()=; the Makefile builds and runs it automatically. Test helpers live in =tests/support/lrs-test-support.{h,c}=. Tests that deliberately provoke logged warnings call =lrs_test_allow_warnings()= (criticals stay fatal). Use =lrs_test_wait()= to finish async operations on the default main context, where the fixture server also runs; the synchronous search helper uses a private context and cannot reach an in-process server.

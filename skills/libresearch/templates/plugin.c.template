@@ -1,0 +1,113 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* NAME.c - a libresearch module: works as a .so or as a crispy script plugin */
+
+#include <libresearch.h>
+#include <string.h>
+
+/*
+ * Replace "example"/"Example"/EXAMPLE with your module name. Keep the hooks
+ * you need and delete the rest (and their G_IMPLEMENT_INTERFACE lines).
+ *   - infobox: answers "example QUERY" with a reversed string
+ *   - result filter: drops results whose title contains a configured word
+ * Configuration: modules.example.enabled, modules.example.drop_word
+ */
+
+#define EXAMPLE_TYPE_MODULE (example_module_get_type())
+G_DECLARE_FINAL_TYPE(ExampleModule, example_module, EXAMPLE, MODULE, LrsModule)
+
+struct _ExampleModule
+{
+	LrsModule  parent_instance;
+	gchar     *drop_word;    /* from modules.example.drop_word */
+};
+
+static void example_infobox_init(LrsInfoboxProviderInterface *iface);
+static void example_filter_init(LrsResultFilterInterface *iface);
+
+G_DEFINE_FINAL_TYPE_WITH_CODE(ExampleModule, example_module, LRS_TYPE_MODULE,
+	G_IMPLEMENT_INTERFACE(LRS_TYPE_INFOBOX_PROVIDER, example_infobox_init)
+	G_IMPLEMENT_INTERFACE(LRS_TYPE_RESULT_FILTER, example_filter_init))
+
+/* infobox: matches() must be cheap; compute() is local and synchronous */
+static const gchar *example_get_id(LrsInfoboxProvider *p) { (void)p; return "example"; }
+
+static gboolean
+example_matches(LrsInfoboxProvider *p, LrsQuery *query)
+{
+	(void)p;
+	return g_str_has_prefix(query->text, "example ");
+}
+
+static LrsInfobox *
+example_compute(LrsInfoboxProvider *p, LrsQuery *query, GError **error)
+{
+	g_autofree gchar *reversed = g_utf8_strreverse(query->text + 8, -1);
+	LrsInfobox *box = lrs_infobox_new("example", reversed);
+
+	(void)p;
+	(void)error;
+	box->subtitle = g_strdup("reversed");
+	return box;
+}
+
+static void
+example_infobox_init(LrsInfoboxProviderInterface *iface)
+{
+	iface->get_id = example_get_id;
+	iface->matches = example_matches;
+	iface->compute = example_compute;
+}
+
+/* result filter: edits the merged results in place */
+static void
+example_filter(LrsResultFilter *f, LrsQuery *query, GPtrArray *results)
+{
+	ExampleModule *self = EXAMPLE_MODULE(f);
+	guint i;
+
+	(void)query;
+	for (i = 0; self->drop_word != NULL && i < results->len; ) {
+		LrsResult *r = g_ptr_array_index(results, i);
+
+		if (strstr(r->title, self->drop_word) != NULL)
+			g_ptr_array_remove_index(results, i);
+		else
+			i++;
+	}
+}
+
+static void example_filter_init(LrsResultFilterInterface *iface) { iface->filter = example_filter; }
+
+static gboolean
+example_configure(LrsModule *module, YamlMapping *config, GError **error)
+{
+	ExampleModule *self = EXAMPLE_MODULE(module);
+
+	(void)error;
+	g_clear_pointer(&self->drop_word, g_free);
+	if (config != NULL)
+		self->drop_word = g_strdup(yaml_mapping_get_string_member(config, "drop_word"));
+	return TRUE;
+}
+
+static void
+example_finalize(GObject *object)
+{
+	g_free(EXAMPLE_MODULE(object)->drop_word);
+	G_OBJECT_CLASS(example_module_parent_class)->finalize(object);
+}
+
+static void
+example_module_class_init(ExampleModuleClass *klass)
+{
+	G_OBJECT_CLASS(klass)->finalize = example_finalize;
+	LRS_MODULE_CLASS(klass)->configure = example_configure;
+}
+
+static void
+example_module_init(ExampleModule *self)
+{
+	lrs_module_set_info(LRS_MODULE(self), "example", "What this module does", "1.0");
+}
+
+LRS_MODULE_DEFINE_ENTRY(EXAMPLE_TYPE_MODULE)

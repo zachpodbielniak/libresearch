@@ -1,0 +1,61 @@
+#+title: Bangs and lenses
+#+description: Query shortcuts and per-domain block, boost and rewrite rules
+#+authors: Zach Podbielniak
+#+categories: libresearch documentation
+#+created: 2026-10-28T00:00:00-04:00
+#+updated: 2026-10-28T00:00:00-04:00
+#+version: 0.1.0
+
+* Bangs
+A bang is a =!trigger= anywhere in the query (=!w Tor= or =Tor !w=). The first known bang is removed from the query; unknown =!words= are left alone as ordinary text.
+
+** Two kinds
+- *Redirecting* bangs have a =url=; the search ends with a redirect there (=303= in the web UI, =redirect= in JSON, =redirect: URL= in plain CLI output). ={query}= is the rest of the query, percent-encoded; ={query_raw}= is unencoded.
+- *Selecting* bangs set a =category= and/or =engines= and the search runs inside libresearch.
+A lone =!= in the query means "lucky": the search runs and the redirect is the first result.
+
+** Built in
+=libresearch bangs= (or =/api/v1/bangs=) lists them all. Highlights:
+| Bang                    | Does                                     |
+|-------------------------+------------------------------------------|
+| =!w=, =!wt=             | Wikipedia, Wiktionary                     |
+| =!aw=, =!man=, =!aur=   | ArchWiki, man pages, AUR                  |
+| =!gh=, =!gl=, =!cb=     | GitHub, GitLab, Codeberg (redirect)       |
+| =!so=, =!mdn=, =!arxiv= | Stack Overflow, MDN, arXiv                |
+| =!img=/=!i=, =!vid=/=!v=, =!news=/=!n=, =!code=/=!c= | search a category |
+| =!ghr=, =!rs=, =!py=, =!js=, =!pkg= | GitHub repos, crates, PyPI, npm, Arch+Fedora packages, inside libresearch |
+| =!wiki=                 | Wikipedia articles inside libresearch     |
+| =!ddg=, =!sp=, =!b=, =!g= | hand the query to another engine        |
+
+** Your own
+#+begin_src yaml
+bangs:
+  - trigger: hm                     # [A-Za-z0-9._-], 1-32 characters, case-insensitive
+    name: Hyacinth Macaw issues
+    url: "https://gitlab.com/search?search={query}&project_id=12345"
+  - trigger: rs
+    name: Rust only
+    category: code
+    engines: [crates, github]
+#+end_src
+A configured trigger replaces the built-in one. A bang needs a =url=, a =category= or =engines=; urls must render http(s).
+
+* Lenses
+A lens reshapes results by domain after merging. Rules match a domain and all its subdomains (=example.org= matches =docs.example.org=, not =notexample.org=).
+#+begin_src yaml
+lenses:
+  block: [pinterest.com, quora.com]       # never shown
+  boost:                                  # multiply the score; 0 < factor <= 10
+    wikipedia.org: 1.5
+    en.wikipedia.org: 2                   # the most specific rule wins
+    archlinux.org: 1.3
+  rewrite:                                # replace the host (exact or www. match only)
+    reddit.com: old.reddit.com
+    twitter.com: nitter.example.org
+    x.com: nitter.example.org
+#+end_src
+- Blocks apply to the instance; visitors add their own on =/settings= (stored in their cookie, at most 64 domains). Personal blocks never affect other visitors.
+- Boost factors below 1 demote.
+- Rewrites change the link, so a rewritten result dedups against other copies of the new host.
+- Entries are normalized: =*.Example.org=, =www.example.org= and =https://example.org/= all mean =example.org=.
+Module =LrsResultFilter= hooks run after the lens for anything a domain rule cannot express.

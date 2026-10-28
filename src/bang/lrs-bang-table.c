@@ -107,7 +107,7 @@ trigger_is_valid(
 }
 
 /**
- * lrs_bang_table_load_sequence:
+ * lrs_bang_table_load_sequence: (skip)
  * @self: a #LrsBangTable
  * @bangs: a list of {trigger, name, url | category/engines} mappings
  * @source: name for diagnostics

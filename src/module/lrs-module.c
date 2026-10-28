@@ -365,7 +365,7 @@ lrs_module_is_active(
 }
 
 /**
- * lrs_module_configure:
+ * lrs_module_configure: (skip)
  * @self: a #LrsModule
  * @config: (nullable): the modules.<name> mapping
  * @error: return location for a #GError

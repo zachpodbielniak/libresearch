@@ -1,0 +1,134 @@
+#+title: REST API
+#+description: Every libresearchd endpoint, its parameters, documents, errors, auth and limits
+#+authors: Zach Podbielniak
+#+categories: libresearch documentation
+#+created: 2026-10-28T00:00:00-04:00
+#+updated: 2026-10-28T00:00:00-04:00
+#+version: 0.1.0
+
+* Overview
+=libresearchd= serves a versioned REST API under =/api/v1=, a SearXNG-compatible endpoint at =/search?format=json=, and the HTML interface. The machine-readable description is =GET /api/v1/openapi.yaml= (OpenAPI 3.1).
+
+- Responses are JSON unless =format= says otherwise; =Cache-Control: no-store=.
+- Errors always use one envelope with a matching HTTP status:
+  #+begin_src json
+  {"error": {"code": "invalid_argument", "message": "page must be an integer between 1 and 50"}}
+  #+end_src
+- Partial engine failure is still =200=: inspect =engines[].state=.
+
+* Authentication, CORS, rate limits
+| Setting                  | Effect                                                                       |
+|--------------------------+------------------------------------------------------------------------------|
+| =api.enabled: false=     | every API route answers =404 not_found=                                       |
+| =api.require_token: true=| API routes need =Authorization: Bearer TOKEN= with a token from =api.tokens=; missing → =401= (with =WWW-Authenticate: Bearer=), wrong → =403= |
+| =/api/v1/config=         | always needs a valid token; =403= if no tokens are configured                |
+| =api.cors_origins=       | origins allowed to call the API from browsers (="*"= for any); preflights get =204= |
+| =rate_limit.*=           | per client address and minute; =429 rate_limited= with =Retry-After: 60=      |
+The SearXNG-compatible endpoint counts as API for all of these. Client addresses come from the socket, or from =X-Forwarded-For= only when the peer is in =server.trusted_proxies=.
+
+* Error codes
+| HTTP | code                  | When                                                    |
+|------+-----------------------+---------------------------------------------------------|
+| 400  | =invalid_argument=    | missing/invalid parameter, bad format or field name      |
+| 400  | =no_engines=          | no enabled engine serves the category/engine list        |
+| 401  | =unauthorized=        | missing bearer token                                    |
+| 403  | =forbidden=           | wrong token, disallowed origin, SSRF guard, wrong media type |
+| 404  | =not_found=           | unknown endpoint or API disabled                         |
+| 413  | =too_large=           | a fetched body exceeded the limit                        |
+| 429  | =rate_limited=        | over the per-client limit                                |
+| 502  | =network=, =http=, =parse= | the remote page failed                              |
+| 504  | =timeout=             | the remote page did not answer in time                   |
+
+* Endpoints
+** GET /api/v1/search
+| Parameter     | Values                                                        |
+|---------------+---------------------------------------------------------------|
+| =q= (required)| query text, at most 1024 bytes; bangs honoured                 |
+| =category=    | =web=, =images=, =videos=, =news=, =code= (=general=, =it= aliases) |
+| =page=        | 1..50                                                         |
+| =limit=       | 1..100                                                        |
+| =engines=     | comma-separated engine ids                                    |
+| =lang=        | language tag, e.g. =en-US=                                    |
+| =safesearch=  | =off=/=moderate=/=strict= or =0=/=1=/=2=                      |
+| =time_range=  | =any=, =day=, =week=, =month=, =year=                         |
+| =nocache=     | =1= to bypass cached engine responses                          |
+| =infobox=     | =0= to skip instant answers                                    |
+| =format=      | =json= (default), =jsonl=, =yaml=, =csv=, =rss=, =plain=       |
+| =fields=      | result fields to keep                                          |
+#+begin_src sh
+curl 'http://127.0.0.1:8087/api/v1/search?q=gobject&limit=3'
+curl 'http://127.0.0.1:8087/api/v1/search?q=yaml+parser&category=code&engines=github,crates&fields=url,title'
+curl 'http://127.0.0.1:8087/api/v1/search?q=fedora&category=news&time_range=week&format=rss'
+curl -H 'Authorization: Bearer TOKEN' 'https://search.example.org/api/v1/search?q=x'
+#+end_src
+The document (=libresearch.search/1=, also =libresearch schema search=):
+#+begin_src json
+{
+  "schema": "libresearch.search/1",
+  "query": {"q": "gobject", "category": "web", "page": 1, "language": "en-US",
+            "safesearch": "moderate", "time_range": "any", "engines": null},
+  "results": [
+    {"url": "https://docs.gtk.org/gobject/", "title": "GObject – 2.0", "snippet": "…",
+     "engines": ["ddg", "bing"], "score": 0.032522, "position": 1, "category": "web",
+     "thumbnail": null, "image": null, "published": null, "author": null, "extra": {}}
+  ],
+  "infoboxes": [
+    {"provider": "wikipedia", "title": "GObject", "subtitle": "…", "body": "…",
+     "url": "https://en.wikipedia.org/wiki/GObject", "image": null, "swatch": null, "facts": []}
+  ],
+  "engines": [
+    {"id": "ddg", "name": "DuckDuckGo", "state": "ok", "http_status": 200, "results": 10,
+     "elapsed_ms": 412, "cached": false, "message": null}
+  ],
+  "suggestions": [],
+  "redirect": null,
+  "elapsed_ms": 640,
+  "created": 1793145600
+}
+#+end_src
+=extra= carries engine-specific facts as strings (=stars=, =language=, =version=, =downloads=, =duration=, =views=, =license=, =points=, …).
+
+** GET /api/v1/infobox?q=
+Instant answers only; the same document with empty =results= and =engines=.
+
+** GET /api/v1/fetch?url=&max_chars=
+The readable text of a page, SSRF-guarded (=libresearch.fetch/1=):
+#+begin_src json
+{"schema": "libresearch.fetch/1", "url": "https://…", "title": "…", "description": "…",
+ "content_type": "text/html; charset=utf-8", "length": 5321, "truncated": false, "text": "…"}
+#+end_src
+=max_chars= is 100..1000000 (default =extract.max_chars=).
+
+** GET /api/v1/autocomplete?q=
+OpenSearch suggestions: =["query", ["suggestion", …]]= from =search.autocomplete=.
+
+** GET /api/v1/engines, /api/v1/stats
+=libresearch.engines/1=: id, name, description, homepage, categories, enabled, disabled_reason, weight, paging, source. =/stats= adds per-engine =health= (attempts, success rate, average latency, suspension, last state and error), =uptime_s= and =version=.
+
+** GET /api/v1/bangs, /api/v1/modules, /api/v1/config, /api/v1/openapi.yaml
+Bangs (=libresearch.bangs/1=), loaded modules with errors, the effective configuration as redacted YAML (token required), and the OpenAPI description.
+
+* SearXNG compatibility
+=GET /search?q=…&format=json= (also =csv=, =rss=) answers in SearXNG's shape, so tools written for SearXNG (Open WebUI, Perplexica and friends) work with libresearch unchanged:
+#+begin_src json
+{"query": "gobject", "number_of_results": 20,
+ "results": [{"url": "…", "title": "…", "content": "…", "engine": "ddg", "engines": ["ddg"],
+              "positions": [1], "score": 0.03, "category": "general", "parsed_url": ["docs.gtk.org"]}],
+ "answers": [], "corrections": [], "infoboxes": [], "suggestions": [],
+ "unresponsive_engines": [["startpage", "blocked"]]}
+#+end_src
+It accepts SearXNG's parameter names too: =categories=, =pageno=, =language=. Disable it with =api.searxng_compat: false=. Point a SearXNG-speaking client at =http(s)://your-host/=.
+
+Another libresearch (or SearXNG) instance can also be used as an engine; see the =searxng= engine in [[file:engines.org][engines.org]].
+
+* HTML endpoints
+| Path              | What                                                           |
+|-------------------+----------------------------------------------------------------|
+| =/=               | home                                                           |
+| =/search=         | results; =fragment=1= returns only the results body (htmx)     |
+| =/autocomplete=   | suggestion list fragment (htmx)                               |
+| =/settings=       | preferences (GET form, POST save with CSRF token)              |
+| =/proxy?url== | image proxy (SSRF-guarded, =image/*= only)                 |
+| =/opensearch.xml= | browser search-engine description                              |
+| =/static/…=       | stylesheet, themes, scripts                                    |
+| =/healthz=        | liveness                                                       |

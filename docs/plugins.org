@@ -1,0 +1,110 @@
+#+title: Plugins and modules
+#+description: GModule modules and crispy C script plugins: the contract, hooks, lifecycle and loading
+#+authors: Zach Podbielniak
+#+categories: libresearch documentation
+#+created: 2026-10-28T00:00:00-04:00
+#+updated: 2026-10-28T00:00:00-04:00
+#+version: 0.1.0
+
+* Overview
+A module is an =LrsModule= subclass that also implements one or more hook interfaces. It is delivered either as
+- a *native module*: a shared object (=.so=) built against the installed headers, or
+- a *script plugin*: a plain C file that crispy compiles (and caches) when libresearch starts.
+Both export the same two symbols, so the same source works as either. The design follows gowl's module system.
+
+Modules are trusted code running with the process's privileges. They are not sandboxed.
+
+* Where modules are found
+In order; a module name may only be loaded once (the first wins, later ones are reported as duplicates):
+1. the development tree's =build/<type>/modules/= when running from a build, otherwise =$LIBDIR/libresearch/modules/=
+2. =$XDG_CONFIG_HOME/libresearch/plugins/= (=.so= and =.c=)
+3. each directory in =plugins.dirs=
+=plugins.enabled: false= (or =-s plugins.enabled=false=) loads none. =libresearch modules= lists what loaded, what is active and every error.
+
+* The contract
+#+begin_src c
+#include <libresearch.h>
+
+#define MY_TYPE_MODULE (my_module_get_type())
+G_DECLARE_FINAL_TYPE(MyModule, my_module, MY, MODULE, LrsModule)
+
+struct _MyModule { LrsModule parent_instance; };
+
+static void my_rewriter_init(LrsQueryRewriterInterface *iface);
+
+G_DEFINE_FINAL_TYPE_WITH_CODE(MyModule, my_module, LRS_TYPE_MODULE,
+	G_IMPLEMENT_INTERFACE(LRS_TYPE_QUERY_REWRITER, my_rewriter_init))
+
+/* hook implementations ... */
+
+static void
+my_module_class_init(MyModuleClass *klass)
+{
+	/* optional: LRS_MODULE_CLASS(klass)->configure / activate / deactivate */
+}
+
+static void
+my_module_init(MyModule *self)
+{
+	lrs_module_set_info(LRS_MODULE(self), "my-module", "What it does", "1.0");
+	/* optional: lrs_module_set_priority(), lrs_module_set_dependencies() */
+}
+
+LRS_MODULE_DEFINE_ENTRY(MY_TYPE_MODULE)
+#+end_src
+=LRS_MODULE_DEFINE_ENTRY= exports =libresearch_module_abi()= (checked against =LRS_MODULE_ABI_VERSION=; a mismatch is refused with "rebuild it") and =libresearch_module_register()= (returning the GType). =skills/libresearch/templates/plugin.c.template= is a complete starting point; =modules/infobox-hash/= is a real built-in module.
+
+* Lifecycle
+| Phase      | What happens                                                                 |
+|------------+------------------------------------------------------------------------------|
+| load       | =.c= files compile with crispy; the =.so= is opened, the ABI checked, the module made resident, the type registered and instantiated; duplicate names refused |
+| enable     | =modules.<name>.enabled: false= skips a module (default: enabled)            |
+| order      | dependencies first (=lrs_module_set_dependencies=); a missing or disabled dependency, or a cycle, is reported by name and those modules are skipped |
+| configure  | =configure(self, YamlMapping *config)= receives =modules.<name>=; returning =FALSE= with an error refuses the configuration |
+| activate   | =activate(self, LrsContext *context)=; failure leaves the module inactive and skips its dependents |
+| dispatch   | hooks of active modules run in ascending =priority= (default 100); ties keep load order |
+| deactivate | reverse activation order, when the context that activated them is released (shutdown, or after a reload once in-flight searches finish) |
+Loading or activation errors never stop libresearch; they appear in =libresearch modules=, =/api/v1/modules=, =config check= and the log.
+
+Code is never unloaded: modules register static GTypes, so they stay resident. On =SIGHUP= a new context re-activates modules; an *edited* script plugin produces a new object whose type name already exists, so restart =libresearchd= to pick up code changes (configuration changes apply on reload).
+
+* Hook interfaces
+| Interface            | Reduction  | Method                                         | Use it to                                   |
+|----------------------+------------+------------------------------------------------+---------------------------------------------|
+| =LrsEngineProvider=  | collector  | =GPtrArray *get_engines(self)=                 | add engines written in C (same id replaces) |
+| =LrsInfoboxProvider= | collector  | =matches=, =compute= or =fetch_async/finish=   | add instant answers                          |
+| =LrsQueryRewriter=   | transform  | =gchar *rewrite(self, LrsQuery *query)=        | rewrite query text before bangs/engines; return NULL to leave it |
+| =LrsResultFilter=    | transform  | =void filter(self, LrsQuery *q, GPtrArray *r)= | drop, edit, re-score or annotate merged results |
+| =LrsThemeProvider=   | collector  | =GHashTable *get_themes(self)=                 | add web themes (name → CSS)                  |
+Collectors gather every active module's contribution; transforms run in priority order, each seeing the previous result.
+
+** Infobox providers
+=matches()= must be cheap and synchronous. Local answers implement =compute()=; anything using the network implements =fetch_async()= / =fetch_finish()= and receives the shared =LrsHttpClient= (deadlines, proxies) and =LrsCache= (may be NULL). Returning NULL without an error means "no answer". Infobox text is plain text: renderers escape it, so providers cannot inject markup.
+
+** Engine providers
+Subclass =LrsEngine= and implement =build_message=, =parse= and optionally =classify= and =configure=, or build an =LrsDeclarativeEngine= from YAML text as =tests/modules/test-module.c= does. Engines from modules are configured by =engines.<id>= like any other.
+
+* Building a native module
+Out of tree, against an installed libresearch:
+#+begin_src sh
+gcc -std=gnu89 -shared -fPIC -o my-module.so my-module.c $(pkg-config --cflags libresearch-1.0)
+cp my-module.so ~/.config/libresearch/plugins/
+#+end_src
+Do not link the library itself: modules resolve =lrs_*= symbols from the host (=libresearch= and =libresearchd= are linked with =-rdynamic=). In tree, drop the source into =modules/<name>/= and =make modules=.
+
+* Script plugins (crispy)
+Put =my-module.c= in =~/.config/libresearch/plugins/=. On start libresearch compiles it with gcc through crispy, caching the object under =$XDG_CACHE_HOME/libresearch/plugins/= keyed by the source, the flags and the compiler version, so later starts reuse it. Compiler errors are reported with the file name. The include flags are, in order: =LIBRESEARCH_PLUGIN_CFLAGS=, the development tree's flags when running from a build, then =pkg-config --cflags libresearch-1.0=. gcc must be installed where libresearch runs.
+
+* Configuration
+#+begin_src yaml
+modules:
+  infobox-hash:
+    enabled: true
+    uppercase: true
+  my-module:
+    enabled: false
+#+end_src
+Keys under a module are the module's own; only =enabled= is interpreted by libresearch.
+
+* The C configuration script
+=config.c= is not a module: it runs once while the configuration is built and can only set configuration keys. See [[file:configuration.org][configuration.org]].

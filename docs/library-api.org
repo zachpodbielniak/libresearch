@@ -1,0 +1,98 @@
+#+title: Library API
+#+description: Embedding libresearch-1.0 in C (and through GObject introspection)
+#+authors: Zach Podbielniak
+#+categories: libresearch documentation
+#+created: 2026-10-28T00:00:00-04:00
+#+updated: 2026-10-28T00:00:00-04:00
+#+version: 0.1.0
+
+* Overview
+=libresearch-1.0= is the whole engine: the CLI and the web server are thin clients of it. Include only =<libresearch.h>=, link with =pkg-config --cflags --libs libresearch-1.0=. Everything is GLib/GObject; asynchronous operations follow the GIO =_async= / =_finish= convention on the thread-default main context. Public symbols carry GObject-Introspection annotations; =make GIR=1 gir= builds =Libresearch-1.0.gir= / =.typelib=.
+
+* Searching
+#+begin_src c
+#include <libresearch.h>
+
+static void
+on_done(
+	GObject       *source,
+	GAsyncResult  *result,
+	gpointer       user_data
+){
+	g_autoptr(GError) error = NULL;
+	g_autoptr(LrsSearchResponse) response = NULL;
+	guint i;
+
+	response = lrs_search_service_search_finish(LRS_SEARCH_SERVICE(source), result, &error);
+	if (response == NULL) {
+		g_printerr("search failed: %s\n", error->message);
+	} else {
+		for (i = 0; i < response->results->len; i++) {
+			LrsResult *r = g_ptr_array_index(response->results, i);
+
+			g_print("%s\n  %s\n", r->title, r->url);
+		}
+	}
+	g_main_loop_quit(user_data);
+}
+
+int
+main(void)
+{
+	g_autoptr(GError) error = NULL;
+	g_autoptr(LrsConfig) config = lrs_context_load_config(NULL, NULL, &error);   /* files + config.c */
+	g_autoptr(LrsContext) context = NULL;
+	g_autoptr(LrsSearchService) service = NULL;
+	g_autoptr(LrsQuery) query = lrs_query_new("gobject signals");
+	g_autoptr(GMainLoop) loop = g_main_loop_new(NULL, FALSE);
+
+	context = lrs_context_new(config, NULL, LRS_CONTEXT_NONE, &error);
+	service = lrs_search_service_new(context);
+	query->category = LRS_CATEGORY_CODE;
+	query->limit = 10;
+	lrs_search_service_search_async(service, query, NULL, NULL, on_done, loop);
+	g_main_loop_run(loop);
+	return 0;
+}
+#+end_src
+=lrs_search_service_search_sync()= runs a search on a private main context for programs without a loop (do not call it from a callback of the loop it would block).
+
+* Main types
+| Type                  | Kind            | Role                                                        |
+|-----------------------+-----------------+-------------------------------------------------------------|
+| =LrsConfig=           | GObject         | schema-validated layered configuration; typed getters/setters by key path |
+| =LrsContext=          | GObject         | composition root: config, cache, HTTP client, engines, health, bangs, lens, infobox providers, modules |
+| =LrsSearchService=    | GObject         | the search operation                                         |
+| =LrsQuery=            | boxed (refcount) | text, category, page, limit, language, safesearch, time range, engine lists, flags |
+| =LrsSearchResponse=   | boxed (refcount) | results, infoboxes, per-engine statuses, suggestions, redirect, timing |
+| =LrsResult=, =LrsInfobox=, =LrsEngineStatus= | boxed | the parts of a response                       |
+| =LrsEngine=           | abstract GObject | the engine contract (=build_message=, =parse=, =classify=, =configure=) |
+| =LrsDeclarativeEngine=| GObject         | YAML-defined engines                                         |
+| =LrsEngineHealth=     | GObject         | statistics and suspension                                    |
+| =LrsHttpClient=, =LrsProxyPool= | GObject | outbound HTTP with deadlines, limits, retries, proxies       |
+| =LrsCache=            | GObject         | memory + disk cache                                          |
+| =LrsLens=, =LrsBangTable= | GObject     | domain rules, bang shortcuts                                 |
+| =LrsModule=, =LrsModuleManager= | GObject | modules and dispatch                                        |
+| =LrsExtractResult=    | boxed           | a fetched page's readable text                               |
+
+* Useful entry points
+| Function                                      | Does                                              |
+|-----------------------------------------------+---------------------------------------------------|
+| =lrs_context_load_config(path, overrides, &e)= | the full configuration layering                  |
+| =lrs_context_new(config, previous, flags, &e)= | build services (=previous= keeps health/cache on reload) |
+| =lrs_context_list_engines=, =_get_engine=, =_add_engine= | engines                              |
+| =lrs_context_fetch_async= / =_finish=         | SSRF-guarded fetch + extraction                   |
+| =lrs_context_autocomplete_async= / =_finish=  | suggestions                                       |
+| =lrs_search_service_select_engines=           | which engines a query would use                   |
+| =lrs_serialize_response(resp, format, fields, url)= | JSON/JSONL/YAML/CSV/RSS/plain                |
+| =lrs_search_response_to_json= / =_from_json=  | the =libresearch.search/1= document               |
+| =lrs_search_response_to_searxng_json=         | SearXNG shape                                     |
+| =lrs_declarative_engine_new_from_data(yaml, …)= | build an engine from YAML text                 |
+| =lrs_calculator_evaluate(expr, &value, &steps, &e)= | the calculator                             |
+| =lrs_url_normalize=, =lrs_url_unwrap_known=   | URL helpers                                       |
+
+* Errors
+Library errors use the =LRS_ERROR= domain with =LrsError= codes (=lrs_error_code_to_string()= gives the stable API names). Cancellation is =G_IO_ERROR_CANCELLED=. =g_return_*= guards catch programming errors only; untrusted input is validated with real errors (=lrs_query_validate=, configuration loading, engine definitions).
+
+* Threading
+Objects are not thread-safe for concurrent mutation; use one context per main context. The calculator, URL and text helpers, the cache, the proxy pool and engine health are safe to call from any thread.

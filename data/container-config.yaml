@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Defaults baked into the container image (/etc/libresearch/config.yaml).
+# Mount your own file over it, or set LIBRESEARCH_CONFIG.
+server:
+  host: 0.0.0.0
+  port: 8087
+  public: true
+  trusted_proxies: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 127.0.0.1/32, "::1/128"]
+cache:
+  dir: /var/cache/libresearch

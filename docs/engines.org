@@ -1,0 +1,149 @@
+#+title: Engines
+#+description: The built-in engines, the YAML engine format, overrides, health, and the fixture workflow
+#+authors: Zach Podbielniak
+#+categories: libresearch documentation
+#+created: 2026-10-28T00:00:00-04:00
+#+updated: 2026-10-28T00:00:00-04:00
+#+version: 0.1.0
+
+* Overview
+An engine turns a query into one HTTP request and a response into results. Almost every engine is *declarative*: a YAML file naming a URL template and the XPath (HTML/XML) or JSON paths that find each result's fields. New engines need no C. Engines that need code are =LrsEngine= subclasses contributed by a module ([[file:plugins.org][plugins.org]]).
+
+Engines are loaded, later replacing earlier ones with the same id, from:
+1. built-in definitions (=data/engines/*.yaml=, compiled into the binary)
+2. =$XDG_CONFIG_HOME/libresearch/engines/*.yaml= and =plugins.engine_dirs=
+3. modules implementing =LrsEngineProvider=
+4. inline definitions under =engines.<id>= in the configuration (a mapping with a =url=)
+
+=libresearch engines= lists them with their state and the reason when unavailable.
+
+* Built-in engines
+| id                  | category      | source                                    | notes                                  |
+|---------------------+---------------+-------------------------------------------+----------------------------------------|
+| =ddg=               | web           | DuckDuckGo lite (HTML)                    |                                        |
+| =brave=             | web           | Brave Search (HTML)                       | rate limits aggressively               |
+| =bing=              | web           | Bing (HTML)                               | click-trackers unwrapped               |
+| =mojeek=            | web           | Mojeek (HTML)                             | may answer with a JS challenge         |
+| =startpage=         | web           | Startpage (HTML)                          | may answer with a challenge            |
+| =wikipedia=         | web           | MediaWiki search API                      | follows =lang=                         |
+| =yahoo=             | web           | Yahoo (HTML)                              | disabled: often refuses automated clients |
+| =yacy=              | web           | YaCy RSS                                  | disabled; set =instance=               |
+| =searxng=           | web           | SearXNG/libresearch JSON API              | needs =instance=                       |
+| =bing-images=       | images        | Bing images (HTML + embedded JSON)        |                                        |
+| =openverse=         | images        | Openverse API                             | openly licensed                        |
+| =wikimedia-commons= | images        | Wikimedia Commons API                     |                                        |
+| =sepiasearch=       | videos        | PeerTube via SepiaSearch                  |                                        |
+| =invidious=         | videos        | YouTube via an Invidious API              | needs =instance=                       |
+| =bing-news=         | news          | Bing News RSS                             |                                        |
+| =google-news=       | news          | Google News RSS                           | links are news.google.com redirects    |
+| =hackernews=        | news, code    | Algolia HN API                            |                                        |
+| =github=            | code          | GitHub repository search API              | 10 unauthenticated requests/minute     |
+| =gitlab=            | code          | GitLab.com projects API                   |                                        |
+| =codeberg=          | code          | Forgejo API (any Forgejo/Gitea via =instance=) |                                   |
+| =crates=            | code          | crates.io API                             |                                        |
+| =npm=               | code          | npm registry search                       |                                        |
+| =pypi=              | code          | PyPI JSON (exact package name)            | PyPI search itself is JS-gated         |
+| =archlinux=         | code          | Arch Linux package search JSON            |                                        |
+| =fedora=            | code          | src.fedoraproject.org projects API        |                                        |
+| =stackoverflow=     | code          | Stack Exchange API                        |                                        |
+
+* Overriding an engine
+#+begin_src yaml
+engines:
+  ddg:
+    weight: 1.5          # rank-fusion weight, 0..100 (1 = neutral)
+    timeout_ms: 3000     # per-engine deadline
+  startpage:
+    enabled: false
+  invidious:
+    instance: https://invidious.example.org
+    vars:
+      link_host: https://invidious.example.org   # link to the instance instead of YouTube
+  codeberg:
+    instance: https://git.example.org            # your own Forgejo
+    max_results: 10
+#+end_src
+Override keys: =enabled=, =weight=, =timeout_ms=, =instance=, =vars=, =max_results=, =user_agent=. Anything else is an error, so typos surface in =config check=.
+
+* The YAML format
+** A complete example
+#+begin_src yaml
+id: mojeek                         # [A-Za-z0-9_-]; the key in config and output
+name: Mojeek
+description: Mojeek's independent web index
+homepage: https://www.mojeek.com
+categories: [web]                  # web, images, videos, news, code
+format: html                       # html (default) | xml (RSS/Atom) | json
+method: GET                        # or POST with body: "q={query}"
+url: "https://www.mojeek.com/search?q={query}&s={offset}"
+paging: { start: 1, step: 10 }     # {offset} = start + (page - 1) * step; "paging: false" = page 1 only
+headers:
+  Referer: "https://www.mojeek.com/"
+results: "//ul[contains(@class,'results-standard')]/li"
+fields:
+  url: ".//a[contains(@class,'title')]/@href"
+  title: ".//a[contains(@class,'title')]"
+  snippet: ".//p[contains(@class,'s')]"
+block_markers: ["<title>Captcha</title>", "403 - Forbidden"]
+empty_markers: ["No pages found matching"]
+expect_markers: ["results-standard"]
+#+end_src
+
+** Keys
+| Key                         | Meaning                                                                 |
+|-----------------------------+-------------------------------------------------------------------------|
+| =id=, =name=, =description=, =homepage= | identity                                                    |
+| =categories=                | one name or a list                                                      |
+| =format=                    | =html=, =xml=, =json=                                                   |
+| =method=, =body=, =body_type= | POST requests; =body_type= defaults to form encoding                 |
+| =url=                       | request template (placeholders below); must render an http(s) URL      |
+| =headers=                   | header templates                                                        |
+| =user_agent=                | fixed User-Agent template (APIs that want identification); otherwise a browser UA is rotated |
+| =paging=                    | ={start, step}= or =false=                                              |
+| =time_range=, =safesearch=  | maps from =day/week/month/year= and =off/moderate/strict= to the engine's values |
+| =vars=, =instance=          | free variables; =instance= is shorthand for =vars.instance=. A URL needing an empty variable disables the engine with a reason |
+| =results=                   | XPath selecting one node per result, or a JSON path to the result list  |
+| =fields=                    | =url= (required), =title=, =snippet=, =thumbnail=, =image=, =published=, =author=, =extra= |
+| =unwrap=                    | redirect unwrapping: =[ {param: name} ]= or =[ {regex: "/RU=([^/]+)/"} ]= |
+| =block_markers=             | text meaning "we were refused" (captcha)                                 |
+| =empty_markers=             | text meaning an honest "no results"                                     |
+| =expect_markers=            | text every real results page contains; zero results plus a marker = =parse-mismatch= |
+| =max_results=               | 1..100 (default 20)                                                     |
+| =enabled=, =weight=, =timeout_ms= | defaults for the overridable keys                                  |
+
+** Request placeholders
+| Placeholder        | Value                                                       |
+|--------------------+-------------------------------------------------------------|
+| ={query}=          | the query, percent-encoded                                   |
+| ={query_raw}=      | the query as typed                                           |
+| ={page}=, ={page0}= | 1-based and 0-based page                                   |
+| ={offset}=         | =paging.start + (page - 1) * paging.step=                   |
+| ={limit}=          | =max_results=                                               |
+| ={lang}=, ={lang_short}=, ={region}=, ={lang_underscore}= | =en-US=, =en=, =US=, =en_US= |
+| ={time_range}=, ={safesearch}= | mapped values (empty when unmapped)              |
+| ={instance}=, ={var.NAME}= / ={NAME}= | variables                                 |
+| ={version}=        | the libresearch version                                      |
+Filters chain with =|=: =urlencode=, =underscore=, =strip_html=, =lower=, =trim=, =seconds= (=3725= → =1:02:05=), =date= (UNIX time → =YYYY-MM-DD=). ={{= and =}}= are literal braces.
+
+** Field specifications
+- *HTML/XML*: an XPath relative to the result node. Element nodes give their text; attributes (=@href=) their value. RSS namespaces =media=, =dc=, =atom=, =content= are pre-registered; add others with =namespaces: {prefix: uri}=.
+- *JSON*: a dotted path relative to the result object: =a.b=, =items[0].name=, =list[-1]=. A path naming an array of scalars joins them with =", "=. For =results=, =*= selects every member of an object (=query.pages.*=); a path naming an array selects its elements; =""= is the root.
+- *Templates*: a string with ={...}= placeholders is a template whose names are paths (JSON) or XPaths (HTML): ="https://crates.io/crates/{id}"=. A template with a missing part yields no value. ={$name}= reaches the query placeholders above: ="https://{$lang_short}.wikipedia.org/wiki/{title|underscore|urlencode}"=.
+- *Alternatives*: a list; the first non-empty value wins: =["url", "https://news.ycombinator.com/item?id={objectID}"]=.
+- *JSON inside HTML*: ={xpath: "@m", json: purl}= parses an attribute as JSON and takes a path from it.
+
+** What every result gets
+URLs are resolved against the response URL, unwrapped (your =unwrap= rules, then the known DuckDuckGo, Yahoo, Bing and Google trackers) and must be http(s), otherwise the result is dropped. Titles and snippets are whitespace-normalized; for XML/JSON engines markup is stripped and entities decoded. Snippets are cut at 600 characters. A missing title becomes the URL's display form. Duplicate URLs within one engine are dropped. Thumbnails and images must be http(s) too.
+
+* Health and suspension
+Every attempt is recorded per engine. =blocked= (captcha, 403, 429, 503) suspends the engine immediately for =health.suspend_base_s= (60 s), doubling on each repeat up to =health.suspend_max_s= (1 h). =timeout=, =fetch-error= and =parse-mismatch= suspend after =health.failures_before_suspend= (3) in a row. Any =ok= or =empty= answer clears it. Suspended engines appear in responses as =suspended= with the time remaining; =/api/v1/stats= and =libresearch --server … health= show the numbers.
+
+* Writing a new engine
+1. Capture a real response: save the page or API answer for a sample query.
+2. Write =~/.config/libresearch/engines/NAME.yaml= (or add it to =data/engines/= for a built-in).
+3. Try it: =libresearch search -e NAME --json 'sample query'=; =libresearch config check= reports definition errors with the key at fault.
+4. For a built-in engine: put the capture in =tests/fixtures/engines/=, add a parse case to =tests/test-engines.c= (expected count and one known URL), run =make tests=. The suite refuses a built-in engine without a fixture.
+5. Add a =block_markers= entry for the engine's captcha page and an =expect_markers= string so layout changes show up as =parse-mismatch= instead of silently returning nothing.
+
+* When an engine breaks
+=make test-live= queries every enabled engine and prints a table; a =parse-mismatch= or =fetch-error= fails it. To fix an engine: capture the new page, replace its fixture, adjust the selectors until =make tests= passes, commit both. See [[file:testing.org][testing.org]].

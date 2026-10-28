@@ -44,6 +44,14 @@ typedef struct
 	gint64           last_used;
 } LrsEngineStats;
 
+GType lrs_engine_stats_get_type(void) G_GNUC_CONST;
+#define LRS_TYPE_ENGINE_STATS (lrs_engine_stats_get_type())
+
+LrsEngineStats *
+lrs_engine_stats_copy(
+	const LrsEngineStats  *stats
+);
+
 void
 lrs_engine_stats_free(
 	LrsEngineStats  *stats

@@ -1,0 +1,59 @@
+# Troubleshooting libresearch
+
+## First commands
+
+```bash
+libresearch config check                          # config + engines + modules; exit 4 on problems
+libresearch -v search --json -n 3 test | jq '.engines'
+libresearch --server "$S" health                  # live engine health of a server
+curl -fsS "$S/api/v1/modules" | jq .errors
+```
+
+## Engine states
+
+| State | Meaning | Action |
+|---|---|---|
+| `blocked` | captcha/403/429/503 | rate-limited; suspended with backoff. Use `proxy.*`/Tor, a long-running server, or disable the engine |
+| `timeout` | too slow | raise `search.timeout_ms` or `engines.ID.timeout_ms`; check proxy |
+| `fetch-error` | transport/HTTP error | read `message` |
+| `parse-mismatch` | page no longer matches selectors | engine markup changed: refresh fixture + YAML |
+| `suspended` | skipped after failures | wait (message has seconds left) or restart |
+| `empty` | no results | rephrase |
+
+## Exit codes / API errors
+
+- Exit 3 / all engines failed: this address is being refused. API engines (wikipedia, github, crates, npm, archlinux, ...) rarely block; scraped ones (brave, startpage, mojeek, bing) do.
+- Exit 2 / `no_engines`: the category/engine list has no enabled engine; `libresearch engines -C CATEGORY`. Engines needing `instance` (invidious, searxng, yacy) say so.
+- 401/403 from the API: `api.require_token` is on; send `Authorization: Bearer TOKEN`. `/api/v1/config` always needs one.
+- 429: per-client rate limit; behind a proxy set `server.trusted_proxies` or everyone shares one bucket.
+- 403 `forbidden` from fetch/proxy: the SSRF guard refused a private/loopback target or a non-image type. Only for trusted local use: `safe_fetch.allow_private: true`.
+
+## Configuration errors
+
+Messages name file and key (`unknown key 'server.prot'`, `must be an integer between ...`, `must be one of ...`). A layer with an error is ignored entirely. `libresearch config paths` shows which files are read; `-c FILE` replaces system and user files.
+
+## Modules
+
+| Error | Cause |
+|---|---|
+| `missing libresearch_module_abi()` | not built with `LRS_MODULE_DEFINE_ENTRY` |
+| `rebuild it` | built for another module ABI |
+| `compilation failed` | script plugin C error (gcc output included) |
+| `no C compiler available` | gcc missing where script plugins run (e.g. the container image) |
+| `already loaded from` | duplicate module in two directories |
+| `requires module ... not installed/disabled`, `dependency cycle` | dependency problem |
+Plugin code edits need a restart.
+
+## Web server
+
+| Symptom | Check |
+|---|---|
+| `cannot listen` | port in use / bad address |
+| images missing | proxy refused (private target, non-image) or CSP when `ui.image_proxy` is off on a public instance |
+| settings "Not saved" | expired CSRF cookie, blocked cookies, or cross-origin POST |
+| OpenSearch links use http | set `server.base_url` or trust the proxy for `X-Forwarded-Proto` |
+| reload had no effect | key needs restart (logged), or the new config was invalid (logged; old one kept) |
+
+## Build
+
+`Missing pkg-config module 'X'` → install its Fedora `-devel` package. `deps/... missing` → `git submodule update --init`. Stale behaviour after a submodule bump → `make deps`. Any warning is a bug.

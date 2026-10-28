@@ -1,0 +1,51 @@
+#+title: Themes
+#+description: The built-in themes, accents, and writing your own
+#+authors: Zach Podbielniak
+#+categories: libresearch documentation
+#+created: 2026-10-28T00:00:00-04:00
+#+updated: 2026-10-28T00:00:00-04:00
+#+version: 0.1.0
+
+* Overview
+A theme is a set of colour values; the layout (=data/web/main.css=) only ever uses those values. The page carries the visitor's choice as =<html data-theme="NAME" data-accent="ACCENT">=, set on the server from the preferences cookie, so there is no flash of the wrong theme and no script is needed.
+
+The default is *Catppuccin Mocha* with the *mauve* accent (=ui.theme=, =ui.accent=). Visitors change both on =/settings=, with a live preview.
+
+* Built-in themes
+| Theme                  | Scheme | Notes                                       |
+|------------------------+--------+---------------------------------------------|
+| =catppuccin-mocha=     | dark   | the default                                 |
+| =catppuccin-macchiato= | dark   |                                             |
+| =catppuccin-frappe=    | dark   |                                             |
+| =catppuccin-latte=     | light  |                                             |
+| =system=               | both   | Latte, or Mocha when the OS prefers dark    |
+| =dark=, =light=        |        | neutral greys                               |
+| =gruvbox=, =nord=, =tokyo-night= | dark | the palettes mapped onto the same roles |
+
+* Accents
+The fourteen Catppuccin accent names: =rosewater=, =flamingo=, =pink=, =mauve=, =red=, =maroon=, =peach=, =yellow=, =green=, =teal=, =sky=, =sapphire=, =blue=, =lavender=. =--accent= becomes the chosen role of the active theme, so an accent looks right in every theme.
+
+* The palette contract
+A theme defines 26 roles (the Catppuccin role names) inside one selector:
+#+begin_src css
+:root[data-theme="my-theme"] {
+	--rosewater: #f5e0dc; --flamingo: #f2cdcd; --pink: #f5c2e7; --mauve: #cba6f7;
+	--red: #f38ba8; --maroon: #eba0ac; --peach: #fab387; --yellow: #f9e2af;
+	--green: #a6e3a1; --teal: #94e2d5; --sky: #89dceb; --sapphire: #74c7ec;
+	--blue: #89b4fa; --lavender: #b4befe;
+	--text: #cdd6f4; --subtext1: #bac2de; --subtext0: #a6adc8;
+	--overlay2: #9399b2; --overlay1: #7f849c; --overlay0: #6c7086;
+	--surface2: #585b70; --surface1: #45475a; --surface0: #313244;
+	--base: #1e1e2e; --mantle: #181825; --crust: #11111b;
+	color-scheme: dark;
+}
+#+end_src
+How the layout uses them: =base= page, =mantle= bars and cards, =surface0/1= inputs and borders, =text= / =subtext*= / =overlay*= text in decreasing emphasis, =blue= result links, =lavender= visited links, =green= / =peach= / =red= / =yellow= engine states, =crust= text on accent buttons.
+
+* Adding a theme
+- *As the operator*: drop =NAME.css= into =~/.config/libresearch/themes/= (names are =[a-z0-9-]=). It appears in settings after a restart or =SIGHUP=, and can be the default with =ui.theme: NAME=.
+- *From a module*: implement =LrsThemeProvider= and return name → CSS ([[file:plugins.org][plugins.org]]).
+- *Built in*: add =data/web/themes/NAME.css= and rebuild.
+Later sources replace earlier ones of the same name (built in, then modules, then the user directory). All themes are concatenated into =/static/themes.css=.
+
+Theme CSS is trusted operator input served from your own origin; the Content-Security-Policy forbids inline styles but allows the instance's own stylesheets.

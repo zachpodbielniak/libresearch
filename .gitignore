@@ -9,3 +9,4 @@ trees/
 *.pc
 /data/libresearch-resources.c
 /data/libresearch-resources.h
+tmp-introspect*/

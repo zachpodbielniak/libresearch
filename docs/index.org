@@ -1,0 +1,45 @@
+#+title: libresearch
+#+description: Overview and map of the libresearch documentation
+#+authors: Zach Podbielniak
+#+categories: libresearch documentation
+#+created: 2026-10-28T00:00:00-04:00
+#+updated: 2026-10-28T00:00:00-04:00
+#+version: 0.1.0
+
+* What libresearch is
+libresearch is a private metasearch engine written in C on GLib/GObject. It asks many search engines at once, merges and ranks their answers, adds instant answers (calculator, conversions, Wikipedia, dictionary), and serves the result three ways: a web interface, a REST API, and a command-line tool built to be driven by scripts and LLM agents. It runs on a laptop for one person or on a server for many.
+
+It is in the spirit of omnisearch, rebuilt as a reusable library (=libresearch-1.0=) with a declarative engine format, real ranking, engine health tracking, plugins, and themes (Catppuccin Mocha by default).
+
+* The pieces
+| Component        | What it is                                                         | Doc                     |
+|------------------+--------------------------------------------------------------------+-------------------------|
+| =libresearch-1.0= | the library: config, engines, search service, infoboxes, modules | [[file:library-api.org][library-api.org]] |
+| =libresearch=     | the CLI, for people and agents (local or =--server=)              | [[file:cli.org][cli.org]]                 |
+| =libresearchd=    | the web UI and REST API server                                    | [[file:running.org][running.org]], [[file:api.org][api.org]] |
+| engines          | 26 YAML-defined engines across web, images, videos, news, code    | [[file:engines.org][engines.org]]             |
+| modules          | GModule =.so= modules and crispy C script plugins                 | [[file:plugins.org][plugins.org]]             |
+
+* Reading order
+1. [[file:building.org][building.org]]: dependencies (Fedora packages), submodules, make targets.
+2. [[file:running.org][running.org]]: running locally, hosting publicly, reverse proxies, quadlets, systemd.
+3. [[file:configuration.org][configuration.org]]: how configuration is layered and validated; [[file:config-reference.org][config-reference.org]] lists every key.
+4. [[file:cli.org][cli.org]] and [[file:api.org][api.org]]: the two machine interfaces.
+5. [[file:engines.org][engines.org]], [[file:plugins.org][plugins.org]], [[file:themes.org][themes.org]], [[file:bangs-and-lenses.org][bangs-and-lenses.org]]: extending and shaping results.
+6. [[file:architecture.org][architecture.org]]: how a search flows through the code.
+7. [[file:security.org][security.org]]: SSRF guard, headers, cookies, tokens, privacy defaults.
+8. [[file:testing.org][testing.org]]: the test suite and fixture workflow.
+9. [[file:troubleshooting.org][troubleshooting.org]]: when engines fail or plugins will not load.
+
+* Thirty-second tour
+#+begin_src sh
+git clone --recurse-submodules <repo> libresearch && cd libresearch
+make -j8 && make tests
+./build/release/libresearch search glib gobject tutorial
+./build/release/libresearch search --json -n 5 'rust async runtime'
+./build/release/libresearchd            # http://127.0.0.1:8087/
+curl 'http://127.0.0.1:8087/api/v1/search?q=gobject&limit=3'
+#+end_src
+
+* License
+AGPL-3.0-or-later. The vendored =htmx.min.js= (2.0.4) is BSD-0-Clause.

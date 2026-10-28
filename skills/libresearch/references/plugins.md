@@ -1,0 +1,107 @@
+# libresearch plugins and modules
+
+A module is an `LrsModule` subclass implementing hook interfaces, delivered as a native `.so` or as a `.c` script plugin compiled by crispy at startup. Both export the same entry points via `LRS_MODULE_DEFINE_ENTRY(TYPE)`. Modules are trusted code (no sandbox).
+
+## Where they load from
+
+1. the build tree's `build/<type>/modules/` (when running from a build) or `$LIBDIR/libresearch/modules/`
+2. `~/.config/libresearch/plugins/` (`.so` and `.c`)
+3. each `plugins.dirs` entry
+
+A module name loads once; later copies are reported as duplicates. `plugins.enabled: false` loads none. `libresearch modules` / `/api/v1/modules` list modules and every error.
+
+## Lifecycle
+
+| Phase | Behaviour |
+|---|---|
+| load | `.c` compiled (cached by source+flags+compiler); ABI checked (`libresearch_module_abi()` must equal `LRS_MODULE_ABI_VERSION`); made resident; type registered and instantiated |
+| enable | `modules.<name>.enabled: false` skips it (default enabled) |
+| order | dependencies first; missing/disabled dependency or a cycle → skipped with a named error |
+| configure | `configure(self, YamlMapping *config)` gets `modules.<name>`; return FALSE + GError to refuse |
+| activate | `activate(self, LrsContext *context)`; failure → inactive, dependents skipped |
+| dispatch | ascending `priority` (default 100); ties keep load order |
+| deactivate | reverse order when the owning context is released |
+
+Errors never stop libresearch. Code is never unloaded: restart after editing plugin code (SIGHUP reloads configuration only).
+
+## Hooks
+
+| Interface | Reduction | Method |
+|---|---|---|
+| `LrsEngineProvider` | collector | `GPtrArray *get_engines(self)` — new `LrsEngine`s (same id replaces) |
+| `LrsInfoboxProvider` | collector | `get_id`, `matches` (cheap, sync), `compute` (local) or `fetch_async`/`fetch_finish` (network; gets shared `LrsHttpClient` and `LrsCache`, cache may be NULL) |
+| `LrsQueryRewriter` | transform | `gchar *rewrite(self, LrsQuery *q)` — new text or NULL |
+| `LrsResultFilter` | transform | `void filter(self, LrsQuery *q, GPtrArray *results)` — edit in place after merge + lens |
+| `LrsThemeProvider` | collector | `GHashTable *get_themes(self)` — name → CSS |
+
+Infobox content is plain text (renderers escape it). Results added by a filter need an http(s) URL, a title and engines.
+
+## Minimal module
+
+```c
+#include <libresearch.h>
+
+#define SHOUT_TYPE (shout_get_type())
+G_DECLARE_FINAL_TYPE(Shout, shout, SHOUT, MODULE, LrsModule)
+struct _Shout { LrsModule parent_instance; };
+
+static void shout_rewriter_init(LrsQueryRewriterInterface *iface);
+G_DEFINE_FINAL_TYPE_WITH_CODE(Shout, shout, LRS_TYPE_MODULE,
+	G_IMPLEMENT_INTERFACE(LRS_TYPE_QUERY_REWRITER, shout_rewriter_init))
+
+static gchar *
+shout_rewrite(LrsQueryRewriter *self, LrsQuery *query)
+{
+	(void)self;
+	return g_ascii_strup(query->text, -1);
+}
+
+static void shout_rewriter_init(LrsQueryRewriterInterface *iface) { iface->rewrite = shout_rewrite; }
+static void shout_class_init(ShoutClass *klass) { (void)klass; }
+static void
+shout_init(Shout *self)
+{
+	lrs_module_set_info(LRS_MODULE(self), "shout", "Uppercases queries", "1.0");
+}
+
+LRS_MODULE_DEFINE_ENTRY(SHOUT_TYPE)
+```
+
+Full template with configure/activate and every hook: `templates/plugin.c.template`. A real one: `modules/infobox-hash/infobox-hash.c` in the source tree.
+
+## Installing
+
+```bash
+# script plugin (needs gcc at runtime)
+cp shout.c ~/.config/libresearch/plugins/
+libresearch modules
+
+# native module, against an installed libresearch (do not link the library: symbols come from the host)
+gcc -std=gnu89 -shared -fPIC -o shout.so shout.c $(pkg-config --cflags libresearch-1.0)
+cp shout.so ~/.config/libresearch/plugins/
+
+# in the source tree
+mkdir modules/shout && cp shout.c modules/shout/ && make modules
+```
+
+Script plugin include flags: `LIBRESEARCH_PLUGIN_CFLAGS`, else the build tree's flags, else `pkg-config --cflags libresearch-1.0`. Compiled objects are cached in `~/.cache/libresearch/plugins/`.
+
+## Configuration
+
+```yaml
+modules:
+  shout:
+    enabled: true
+    priority_note: "any keys here are passed to configure()"
+```
+
+## Common errors
+
+| Message | Fix |
+|---|---|
+| `missing libresearch_module_abi()` | add `LRS_MODULE_DEFINE_ENTRY(TYPE)` |
+| `built for module ABI N ... rebuild it` | recompile against this version |
+| `compilation failed: ...` | fix the C; gcc output follows |
+| `already loaded from ...` | remove the duplicate copy |
+| `requires module 'x', which is not installed` | install/enable the dependency |
+| `'x' failed: ...` | `configure`/`activate` refused; read the message |

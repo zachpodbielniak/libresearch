@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# systemd user unit for libresearchd: install to ~/.config/systemd/user/
+[Unit]
+Description=libresearch metasearch (web UI and REST API)
+Documentation=file:///usr/local/share/doc/libresearch/running.org
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=%h/.local/bin/libresearchd
+ExecReload=/bin/kill -HUP $MAINPID
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=default.target

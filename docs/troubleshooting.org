@@ -1,0 +1,67 @@
+#+title: Troubleshooting
+#+description: Diagnosing failing engines, configuration errors, plugins and the web server
+#+authors: Zach Podbielniak
+#+categories: libresearch documentation
+#+created: 2026-10-28T00:00:00-04:00
+#+updated: 2026-10-28T00:00:00-04:00
+#+version: 0.1.0
+
+* Start here
+#+begin_src sh
+libresearch config check                         # configuration, engines, modules
+libresearch -v search --json -n 3 test | head    # per-engine states, debug log on stderr
+libresearch --server http://127.0.0.1:8087 health # live engine health of a server
+#+end_src
+Every search reports each engine's state in =engines[]= (JSON) or the =!= lines (plain output) and the engine list on the results page.
+
+* Engine states
+| State            | Meaning                                         | What to do                                          |
+|------------------+-------------------------------------------------+-----------------------------------------------------|
+| =blocked=        | captcha, 403, 429 or 503                        | the engine is rate-limiting this address; it is suspended with backoff. Use outbound proxies/Tor (=proxy.*=), lower traffic, or disable it |
+| =timeout=        | no answer within the deadline                   | raise =search.timeout_ms= or =engines.<id>.timeout_ms=; check connectivity/proxy |
+| =fetch-error=    | transport error or unexpected HTTP status        | the message has the details (DNS, TLS, HTTP 500, ...) |
+| =parse-mismatch= | a results page that the selectors no longer match | the engine changed its markup; see "When an engine breaks" in [[file:engines.org][engines.org]] |
+| =suspended=      | skipped after recent failures                   | wait (the message says how long) or restart the process to clear |
+| =empty=          | honest "no results"                             | rephrase                                             |
+
+* "every engine failed" / exit code 3
+Usually the machine's address is being refused by the scraped engines. Check =health=; API-based engines (Wikipedia, GitHub, crates.io, ...) rarely block. Options: configure =proxy.list_file= or Tor with =proxy.randomize_credentials=, keep a long-running =libresearchd= (health and caching avoid re-asking blocked engines) and point CLIs at it with =--server=, or disable the blocking engines.
+
+* "no enabled engine serves the 'X' category" / exit code 2
+An explicit =--engines= list names engines that do not serve the category, or every engine for it is disabled. =libresearch engines -C X= shows what serves it; engines needing an =instance= say so.
+
+* Configuration errors
+Messages name the file and key: =config.yaml: unknown key 'server.prot'=, =search.timeout_ms must be an integer between 250 and 60000, not 'fast'=. A rejected layer changes nothing. =libresearch config paths= shows which files are read; an explicit =-c= replaces the system and user files.
+
+* Modules and plugins
+=libresearch modules= lists loaded modules and every error:
+| Error                                         | Cause                                              |
+|-----------------------------------------------+----------------------------------------------------|
+| =missing libresearch_module_abi()=            | not a libresearch module, or built without =LRS_MODULE_DEFINE_ENTRY= |
+| =built for module ABI N ... rebuild it=       | compiled against another libresearch version       |
+| =a module named 'x' is already loaded=        | the same module in two directories                 |
+| =compilation failed: ...=                     | a script plugin does not compile (gcc output follows) |
+| =no C compiler available=                     | gcc is missing where script plugins run            |
+| =requires module 'y', which is not installed/disabled= | a dependency is absent or =enabled: false= |
+| =dependency cycle involving 'x'=              | modules depend on each other                       |
+| ='x' failed: ...=                             | =configure= or =activate= refused                  |
+Edited script plugins need a restart (reload cannot replace already-registered code).
+
+* Web server
+| Symptom                                | Check                                                         |
+|----------------------------------------+---------------------------------------------------------------|
+| =cannot listen on ...=                 | the port is taken or the address does not exist               |
+| images missing                          | the image proxy refuses private targets and non-image types; the browser console shows CSP refusals if =ui.image_proxy= is off on a public instance |
+| every visitor shares one rate limit    | =server.trusted_proxies= must include the reverse proxy so =X-Forwarded-For= is used |
+| settings "Not saved"                   | the CSRF cookie expired, cookies are blocked, or the form was posted from another origin |
+| HTTPS links in OpenSearch are http      | set =server.base_url=, or trust the proxy so =X-Forwarded-Proto= is honoured |
+| API returns 401/403                    | =api.require_token= is on; send =Authorization: Bearer TOKEN= |
+Run =libresearchd -v= for debug logs; =SIGHUP= reload failures are logged and leave the old configuration running.
+
+* Build
+| Symptom                                        | Fix                                                      |
+|------------------------------------------------+----------------------------------------------------------|
+| =Missing pkg-config module 'X'=                | install the Fedora package from [[file:building.org][building.org]] |
+| =deps/... missing: run 'git submodule update --init'= | fetch the submodules                              |
+| stale behaviour after a submodule bump          | =make deps= then rebuild                                 |
+| any compiler warning                            | a bug: the build must be warning-free                    |

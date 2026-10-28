@@ -15,6 +15,8 @@
  * - OK or EMPTY resets the consecutive count and the backoff exponent.
  */
 
+G_DEFINE_BOXED_TYPE(LrsEngineStats, lrs_engine_stats, lrs_engine_stats_copy, lrs_engine_stats_free)
+
 typedef struct
 {
 	LrsEngineStats stats;
@@ -99,9 +101,9 @@ lrs_engine_health_new(
 }
 
 /**
- * lrs_engine_health_set_clock:
+ * lrs_engine_health_set_clock: (skip)
  * @self: a #LrsEngineHealth
- * @now_func: (nullable) (scope forever): returns UNIX seconds; %NULL restores
+ * @now_func: (nullable): returns UNIX seconds; %NULL restores
  *   the real clock
  *
  * Replaces the clock, for tests.
@@ -286,6 +288,26 @@ lrs_engine_health_get_stats(
 	}
 	copy->engine_id = g_strdup(engine_id);
 	g_mutex_unlock(&self->lock);
+	return copy;
+}
+
+/**
+ * lrs_engine_stats_copy:
+ * @stats: a snapshot
+ *
+ * Returns: (transfer full): a copy
+ */
+LrsEngineStats *
+lrs_engine_stats_copy(
+	const LrsEngineStats  *stats
+){
+	LrsEngineStats *copy;
+
+	g_return_val_if_fail(stats != NULL, NULL);
+	copy = g_new0(LrsEngineStats, 1);
+	*copy = *stats;
+	copy->engine_id = g_strdup(stats->engine_id);
+	copy->last_error = g_strdup(stats->last_error);
 	return copy;
 }
 

@@ -1,0 +1,4 @@
+build/
+trees/
+deps/*/build/
+.git/
