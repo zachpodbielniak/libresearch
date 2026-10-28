@@ -181,7 +181,7 @@ $(OUTDIR)/tests/test-%: $(OBJDIR)/tests/test-%.o $(TEST_SUPPORT_OBJS) $(WEB_LIB_
 # `make tests` builds and runs the hermetic suite. It depends on the
 # modules, the test module and the CLI so the plugin and CLI tests can
 # never pass by skipping a missing artifact.
-tests: $(TEST_BINS) $(TEST_MODULE_SOS) $(MODULE_SOS) $(CLI_BIN)
+tests: $(TEST_BINS) $(TEST_MODULE_SOS) $(MODULE_SOS) $(CLI_BIN) $(WEB_BIN)
 	@pass=0; fail=0; failed=""; \
 	for t in $(TEST_BINS); do \
 		if LRS_TEST_LIVE=0 $$t $(TEST_ARGS) > $$t.log 2>&1; then \

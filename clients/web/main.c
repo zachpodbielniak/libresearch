@@ -15,6 +15,8 @@ static gboolean opt_check = FALSE;
 static gboolean opt_verbose = FALSE;
 static gboolean opt_version = FALSE;
 static gboolean opt_license = FALSE;
+static gboolean opt_systemd = FALSE;
+static gboolean opt_system = FALSE;
 
 static GOptionEntry entries[] = {
 	{ "config", 'c', 0, G_OPTION_ARG_FILENAME, &opt_config,
@@ -28,6 +30,10 @@ static GOptionEntry entries[] = {
 	{ "verbose", 'v', 0, G_OPTION_ARG_NONE, &opt_verbose, "Log debug messages", NULL },
 	{ "version", 'V', 0, G_OPTION_ARG_NONE, &opt_version, "Print the version and exit", NULL },
 	{ "license", 0, 0, G_OPTION_ARG_NONE, &opt_license, "Print the license (AGPLv3) and exit", NULL },
+	{ "generate-systemd-service", 0, 0, G_OPTION_ARG_NONE, &opt_systemd,
+	  "Print a systemd unit running this binary with the given options, and exit", NULL },
+	{ "system", 0, 0, G_OPTION_ARG_NONE, &opt_system,
+	  "With --generate-systemd-service: a system-wide unit instead of a user unit", NULL },
 	{ NULL }
 };
 
@@ -56,6 +62,45 @@ on_reload(
 	return G_SOURCE_CONTINUE;
 }
 
+/*
+ * --generate-systemd-service: the unit runs this binary with the options
+ * that were given next to the flag, so the service starts the same way.
+ * The config path is made absolute because systemd has no working
+ * directory of ours. Nothing is loaded or started.
+ */
+static gint
+print_systemd_unit(
+	const gchar  *argv0
+){
+	g_autoptr(GPtrArray) args = g_ptr_array_new_with_free_func(g_free);
+	g_autofree gchar *exe = web_systemd_exe_path(argv0);
+	g_autofree gchar *unit = NULL;
+	guint i;
+
+	if (opt_config != NULL) {
+		g_ptr_array_add(args, g_strdup("--config"));
+		g_ptr_array_add(args, g_canonicalize_filename(opt_config, NULL));
+	}
+	if (opt_host != NULL) {
+		g_ptr_array_add(args, g_strdup("--host"));
+		g_ptr_array_add(args, g_strdup(opt_host));
+	}
+	if (opt_port > 0) {
+		g_ptr_array_add(args, g_strdup("--port"));
+		g_ptr_array_add(args, g_strdup_printf("%d", opt_port));
+	}
+	for (i = 0; opt_sets != NULL && opt_sets[i] != NULL; i++) {
+		g_ptr_array_add(args, g_strdup("--set"));
+		g_ptr_array_add(args, g_strdup(opt_sets[i]));
+	}
+	if (opt_verbose)
+		g_ptr_array_add(args, g_strdup("--verbose"));
+	g_ptr_array_add(args, NULL);
+	unit = web_systemd_unit(exe, (const gchar * const *)args->pdata, opt_system);
+	fputs(unit, stdout);
+	return 0;
+}
+
 int
 main(
 	int     argc,
@@ -78,6 +123,8 @@ main(
 		"  libresearchd -p 9000 -s ui.theme=catppuccin-latte\n"
 		"  libresearchd -c /etc/libresearch/config.yaml -H 0.0.0.0\n"
 		"  libresearchd --check                          # validate and exit\n"
+		"  libresearchd --generate-systemd-service > ~/.config/systemd/user/libresearchd.service\n"
+		"  libresearchd --generate-systemd-service --system -c /etc/libresearch/config.yaml\n"
 		"  curl 'http://127.0.0.1:8087/api/v1/search?q=gobject'\n");
 	if (!g_option_context_parse(ctx, &argc, &argv, &error)) {
 		g_printerr("libresearchd: %s\n", error->message);
@@ -95,6 +142,12 @@ main(
 		        "There is NO WARRANTY, to the extent permitted by law.\n");
 		return 0;
 	}
+	if (opt_system && !opt_systemd) {
+		g_printerr("libresearchd: --system only applies to --generate-systemd-service\n");
+		return 2;
+	}
+	if (opt_systemd)
+		return print_systemd_unit(argv[0]);
 	if (opt_verbose)
 		g_setenv("G_MESSAGES_DEBUG", "all", TRUE);
 
