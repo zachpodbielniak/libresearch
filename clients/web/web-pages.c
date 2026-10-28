@@ -39,8 +39,17 @@ static const gchar *logo_svg =
 /* Shell                                                                    */
 /* ------------------------------------------------------------------------ */
 
-static void
-page_open(
+/**
+ * web_page_open:
+ * @out: the page being built
+ * @app: the application
+ * @prefs: the visitor's preferences (theme, accent)
+ * @title: the page title, or "" for the site name alone
+ *
+ * Appends the document head and opens the body.
+ */
+void
+web_page_open(
 	GString       *out,
 	WebApp        *app,
 	WebPrefs      *prefs,
@@ -68,12 +77,20 @@ page_open(
 		theme, accent, page_title, page_title[0] != '\0' ? " \xe2\x80\x94 " : "", site, site);
 }
 
-static void
-page_close(
+/**
+ * web_page_close:
+ * @out: the page being built
+ *
+ * Appends the footer (with the help, settings and API links) and closes
+ * the document.
+ */
+void
+web_page_close(
 	GString  *out
 ){
 	g_string_append(out,
 		"<footer>libresearch " LRS_VERSION " \xc2\xb7 "
+		"<a href=\"/help\">help</a> \xc2\xb7 "
 		"<a href=\"/settings\">settings</a> \xc2\xb7 "
 		"<a href=\"/api/v1/openapi.yaml\">API</a> \xc2\xb7 "
 		"free software (AGPL-3.0-or-later) \xc2\xb7 no tracking</footer>\n"
@@ -109,8 +126,17 @@ search_form(
 		lrs_category_to_string(category));
 }
 
-static void
-topbar(
+/**
+ * web_page_topbar:
+ * @out: the page being built
+ * @prefs: the visitor's preferences
+ * @value: (nullable): text for the search box
+ * @category: the category the form submits
+ *
+ * Appends the top bar: brand, search form and the help/settings links.
+ */
+void
+web_page_topbar(
 	GString      *out,
 	WebPrefs     *prefs,
 	const gchar  *value,
@@ -119,7 +145,7 @@ topbar(
 	g_string_append_printf(out, "<header class=\"topbar\"><a class=\"brand\" href=\"/\">%s"
 	                       "<span>libre<span class=\"dot\">search</span></span></a>", logo_svg);
 	search_form(out, prefs, value, category, FALSE);
-	g_string_append(out, "<nav class=\"toplinks\"><a href=\"/settings\">Settings</a></nav></header>\n");
+	g_string_append(out, "<nav class=\"toplinks\"><a href=\"/help\">Help</a><a href=\"/settings\">Settings</a></nav></header>\n");
 }
 
 static void
@@ -144,8 +170,15 @@ category_tabs(
 	g_string_append(out, "</nav>\n");
 }
 
-static HtmxResponse *
-html_response(
+/**
+ * web_html_response:
+ * @out: a complete page
+ * @status: the HTTP status
+ *
+ * Returns: (transfer full): an uncached text/html response for @out
+ */
+HtmxResponse *
+web_html_response(
 	GString  *out,
 	guint     status
 ){
@@ -177,12 +210,12 @@ web_render_error_page(
 	g_autofree gchar *escaped = web_escape(message);
 	g_autofree gchar *escaped_title = web_escape(title);
 
-	page_open(out, app, prefs, title);
-	topbar(out, prefs, NULL, prefs->category);
+	web_page_open(out, app, prefs, title);
+	web_page_topbar(out, prefs, NULL, prefs->category);
 	g_string_append_printf(out, "<main class=\"page\"><section><div class=\"notice error\">"
 	                       "<strong>%s</strong><br>%s</div><p><a href=\"/\">Back to search</a></p>"
 	                       "</section></main>\n", escaped_title, escaped);
-	page_close(out);
+	web_page_close(out);
 	return g_string_free(out, FALSE);
 }
 
@@ -201,17 +234,18 @@ handle_home(
 	g_autoptr(GString) out = g_string_new(NULL);
 
 	(void)params;
-	page_open(out, app, prefs, "");
+	web_page_open(out, app, prefs, "");
 	g_string_append_printf(out, "<main class=\"home\"><a class=\"brand\" href=\"/\">%s"
 	                       "<span>libre<span class=\"dot\">search</span></span></a>", logo_svg);
 	search_form(out, prefs, NULL, prefs->category, TRUE);
 	g_string_append(out,
 		"<p class=\"hint\">Private metasearch. Try <code>!w</code>, <code>!gh</code> or "
 		"<code>!img</code> bangs, <code>2^16</code>, <code>10 km to mi</code> or "
-		"<code>define ephemeral</code>. Press <code>/</code> to search.</p>"
+		"<code>define ephemeral</code>. Press <code>/</code> to search. "
+		"<a href=\"/help\">How to use libresearch \xe2\x86\x92</a></p>"
 		"</main>\n");
-	page_close(out);
-	return html_response(out, 200);
+	web_page_close(out);
+	return web_html_response(out, 200);
 }
 
 /* ------------------------------------------------------------------------ */
@@ -464,8 +498,8 @@ render_results_page(
 	LrsQuery *query = response->query;
 	guint i;
 
-	page_open(out, app, prefs, query->text);
-	topbar(out, prefs, query->text, query->category);
+	web_page_open(out, app, prefs, query->text);
+	web_page_topbar(out, prefs, query->text, query->category);
 	category_tabs(out, query->text, query->category);
 	g_string_append(out, "<main class=\"page\"><section class=\"results\" id=\"results\">");
 	if (lrs_search_response_all_failed(response))
@@ -481,7 +515,7 @@ render_results_page(
 		render_infobox(out, g_ptr_array_index(response->infoboxes, i), prefs);
 	render_engine_status(out, response);
 	g_string_append(out, "</aside></main>\n");
-	page_close(out);
+	web_page_close(out);
 	return g_string_free(out, FALSE);
 }
 
@@ -576,7 +610,7 @@ handle_search(
 		g_autofree gchar *html = web_render_error_page(app, prefs, "Invalid search", error->message);
 		g_autoptr(GString) out = g_string_new(html);
 
-		return html_response(out, 400);
+		return web_html_response(out, 400);
 	}
 	lens = web_lens_for(app, prefs);
 	job = g_new0(PageJob, 1);
@@ -750,8 +784,8 @@ handle_settings(
 	(void)params;
 	csrf = existing != NULL && strlen(existing) == 48 ? g_strdup(existing) : random_token();
 
-	page_open(out, app, prefs, "Settings");
-	topbar(out, prefs, NULL, prefs->category);
+	web_page_open(out, app, prefs, "Settings");
+	web_page_topbar(out, prefs, NULL, prefs->category);
 	g_string_append(out, "<main class=\"settings\"><h1>Settings</h1>");
 	if (g_strcmp0(htmx_request_get_query_param(request, "saved"), "1") == 0)
 		g_string_append(out, "<div class=\"notice\">Saved. Preferences live in a cookie on this "
@@ -821,9 +855,9 @@ handle_settings(
 	                       blocked_escaped);
 	g_string_append(out, "<button class=\"button primary\" type=\"submit\">Save</button> "
 	                     "<a class=\"button\" href=\"/\">Cancel</a></form></main>\n");
-	page_close(out);
+	web_page_close(out);
 
-	response = html_response(out, 200);
+	response = web_html_response(out, 200);
 	if (existing == NULL || g_strcmp0(existing, csrf) != 0) {
 		g_autofree gchar *header = cookie_header(app, CSRF_COOKIE, csrf, 86400 * 7,
 		                                         HTMX_COOKIE_SAME_SITE_STRICT);
@@ -876,7 +910,7 @@ handle_settings_save(
 			"The form expired or came from another site. Reload the settings page and try again.");
 		g_autoptr(GString) out = g_string_new(html);
 
-		return html_response(out, 403);
+		return web_html_response(out, 403);
 	}
 
 	if ((v = htmx_request_get_form_value(request, "theme")) != NULL && web_theme_exists(app, v)) {

@@ -74,4 +74,4 @@ SearXNG-speaking tools (Open WebUI, Perplexica, ...) work by pointing them at th
 
 ## HTML routes
 
-`/` home, `/search` results (`fragment=1` → results body only, used by htmx), `/autocomplete` (htmx), `/settings` (GET form, POST save with CSRF token), `/proxy?url=` (image proxy, `image/*` only), `/opensearch.xml`, `/static/...`, `/favicon.svg`.
+`/` home, `/search` results (`fragment=1` → results body only, used by htmx), `/autocomplete` (htmx), `/help` (user guide rendered from the live instance: bangs, engines, answers, themes), `/settings` (GET form, POST save with CSRF token), `/proxy?url=` (image proxy, `image/*` only), `/opensearch.xml`, `/static/...`, `/favicon.svg`.

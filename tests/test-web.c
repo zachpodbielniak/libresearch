@@ -148,6 +148,49 @@ test_home_and_security_headers(
 }
 
 static void
+test_help_page(
+	Fixture        *f,
+	gconstpointer   data
+){
+	g_autofree gchar *body = NULL;
+	g_autofree gchar *home = NULL;
+	g_autoptr(SoupMessageHeaders) headers = NULL;
+	const gchar *p;
+
+	(void)data;
+	g_assert_cmpuint(get(f, "/help", NULL, &body, &headers), ==, 200);
+	g_assert_cmpstr(header(headers, "Content-Type"), ==, "text/html; charset=utf-8");
+	g_assert_nonnull(strstr(body, "<title>Help"));
+	/* every section is in the table of contents */
+	g_assert_nonnull(strstr(body, "href=\"#bangs\""));
+	g_assert_nonnull(strstr(body, "id=\"configure\""));
+	/* built-in bangs from both groups, and the operator's own, escaped */
+	g_assert_nonnull(strstr(body, "<code class=\"bang\">!w</code>"));
+	g_assert_nonnull(strstr(body, "<code class=\"bang\">!img</code>"));
+	g_assert_nonnull(strstr(body, "<code class=\"bang\">!zz</code><span class=\"bang-name\">Zed &lt;b&gt;&amp; co</span>"));
+	g_assert_nonnull(strstr(body, "<small>zz.example</small>"));
+	g_assert_null(strstr(body, "Zed <b>"));
+	/* the configured engine is listed under its categories */
+	g_assert_nonnull(strstr(body, "<code>fake</code>"));
+	/* themes, instant-answer examples link to real searches */
+	g_assert_nonnull(strstr(body, "<li class=\"current\">catppuccin-mocha</li>"));
+	g_assert_nonnull(strstr(body, "href=\"/search?q=10%20km%20to%20mi\""));
+	g_assert_nonnull(strstr(body, "Queries are not logged"));
+	/* the instance's own URL in the API examples */
+	g_assert_nonnull(strstr(body, f->base));
+	/* help is linked from the footer and the top bar */
+	g_assert_nonnull(strstr(body, "<a href=\"/help\">help</a>"));
+	g_assert_nonnull(strstr(body, "<a href=\"/help\">Help</a>"));
+	/* CSP: no inline scripts or style attributes */
+	for (p = strstr(body, "<script"); p != NULL; p = strstr(p + 1, "<script"))
+		g_assert_true(g_str_has_prefix(p, "<script src="));
+	g_assert_null(strstr(body, " style="));
+
+	g_assert_cmpuint(get(f, "/", NULL, &home, NULL), ==, 200);
+	g_assert_nonnull(strstr(home, "<a href=\"/help\">help</a>"));
+}
+
+static void
 test_search_page_escaping(
 	Fixture        *f,
 	gconstpointer   data
@@ -666,6 +709,10 @@ main(
 ){
 	lrs_test_init(&argc, &argv);
 	g_test_add("/web/home-headers", Fixture, NULL, fixture_setup, test_home_and_security_headers, fixture_teardown);
+	g_test_add("/web/help", Fixture,
+	           "bangs:\n  - { trigger: zz, name: \"Zed <b>& co\", url: \"https://zz.example/?q={query}\" }\n"
+	           "privacy:\n  log_queries: false\n",
+	           fixture_setup, test_help_page, fixture_teardown);
 	g_test_add("/web/search-escaping", Fixture, NULL, fixture_setup, test_search_page_escaping, fixture_teardown);
 	g_test_add("/web/search-redirects", Fixture, NULL, fixture_setup, test_search_redirects_and_errors,
 	           fixture_teardown);

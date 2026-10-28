@@ -35,6 +35,8 @@ A reload rebuilds engines, bangs, lenses and themes, and keeps engine health and
 ** As a browser search engine
 Visit the instance and use the browser's "add search engine" option: libresearchd serves =/opensearch.xml= (including suggestions) and links it from every page. Use =https://your-host/search?q=%s= where a template is required.
 
+Every page links =/help= (top bar and footer): a guide for visitors covering searching, categories, every bang, instant answers, settings, privacy, the API/CLI and running an instance. It is rendered from the running instance, so it lists that instance's actual bangs (including =bangs:= from the configuration), enabled engines, themes and module-provided answers, and uses its own base URL in examples.
+
 ** systemd service
 =libresearchd --generate-systemd-service= prints a unit file on stdout and exits. The unit runs the absolute path of the binary that generated it, with the options given alongside the flag (=--config= made absolute, =--host=, =--port=, every =--set=, =--verbose=), so the service starts exactly like that command line. A header comment says where to install the file and how to enable it. Nothing is loaded or started.
 
