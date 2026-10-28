@@ -16,6 +16,8 @@ A public instance takes untrusted queries, untrusted URLs (image proxy, =fetch=)
 3. for direct connections the *actually connected* peer is checked before any request byte is sent, defeating DNS rebinding between check and connect.
 4. redirects are never followed automatically; each =Location= goes through the same checks, up to =safe_fetch.max_redirects=.
 5. a size cap (=safe_fetch.max_bytes=, checked against =Content-Length= first and while streaming), a deadline (=safe_fetch.timeout_ms=), and for =/proxy= an =image/*= content type.
+Archived copies (=fetch --archive=, =archive=fallback=) go through the same guard twice: the availability API request, then the snapshot. Only the snapshot timestamp is read from the availability answer (14 digits, validated); the snapshot URL is rebuilt from =archive.wayback_url= and the URL originally requested, so a hostile or spoofed answer cannot point the fetch elsewhere. Result-page archive links are plain outbound links, built only for http(s) results and escaped like every other attribute.
+
 =safe_fetch.allow_private: true= disables steps 2-3 for trusted, local-only use (for example a personal YaCy); a public instance ignores it for =/proxy=. Through an outbound proxy, step 3 cannot see the target address; steps 1, 2 and 4 still apply.
 
 Proxied images are served with =Content-Security-Policy: default-src 'none'; sandbox= so even an SVG cannot run script on the instance's origin.

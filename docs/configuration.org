@@ -54,6 +54,7 @@ The authoritative list with types, ranges and defaults is [[file:config-referenc
 | =ui=          | instance title, default theme and accent, new tab, infinite scroll, image proxy   |
 | =safe_fetch=  | limits and private-address policy for =/proxy= and =fetch=                       |
 | =extract=     | longest text returned by =fetch=                                                 |
+| =archive=     | archive links on results (Wayback Machine, archive.today), and where =fetch --archive= reads snapshots |
 | =privacy=     | whether query text is logged (off)                                               |
 | =plugins=     | modules on/off, extra module and engine directories, the =config.c= script       |
 | =engines=     | per-engine overrides and inline engine definitions ([[file:engines.org][engines.org]]) |

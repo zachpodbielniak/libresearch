@@ -3,15 +3,17 @@
   "$id": "libresearch.fetch/1",
   "title": "libresearch fetched page",
   "type": "object",
-  "required": ["schema", "url", "title", "description", "content_type", "length", "truncated", "text"],
+  "required": ["schema", "url", "title", "description", "content_type", "length", "truncated", "archive_url", "archived_at", "text"],
   "properties": {
     "schema": { "const": "libresearch.fetch/1" },
-    "url": { "type": "string", "description": "final URL after redirects" },
+    "url": { "type": "string", "description": "final URL after redirects (the requested URL for an archived copy)" },
     "title": { "type": ["string", "null"] },
     "description": { "type": ["string", "null"] },
     "content_type": { "type": ["string", "null"] },
     "length": { "type": "integer", "description": "characters in text" },
     "truncated": { "type": "boolean" },
+    "archive_url": { "type": ["string", "null"], "description": "Wayback Machine snapshot the text was read from (fetch with archive fallback); null for the live page" },
+    "archived_at": { "type": ["string", "null"], "description": "when that snapshot was taken, ISO 8601 UTC" },
     "text": { "type": "string", "description": "readable text, paragraphs separated by blank lines" }
   }
 }

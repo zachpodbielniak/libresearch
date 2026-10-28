@@ -73,6 +73,8 @@ lrs_extract_result_unref(
 	g_free(self->description);
 	g_free(self->text);
 	g_free(self->content_type);
+	g_free(self->archive_url);
+	g_free(self->archived_at);
 	g_free(self);
 }
 
@@ -361,6 +363,16 @@ lrs_extract_result_to_json(
 	json_builder_add_int_value(b, self->length);
 	json_builder_set_member_name(b, "truncated");
 	json_builder_add_boolean_value(b, self->truncated);
+	json_builder_set_member_name(b, "archive_url");
+	if (self->archive_url != NULL)
+		json_builder_add_string_value(b, self->archive_url);
+	else
+		json_builder_add_null_value(b);
+	json_builder_set_member_name(b, "archived_at");
+	if (self->archived_at != NULL)
+		json_builder_add_string_value(b, self->archived_at);
+	else
+		json_builder_add_null_value(b);
 	json_builder_set_member_name(b, "text");
 	json_builder_add_string_value(b, self->text);
 	json_builder_end_object(b);

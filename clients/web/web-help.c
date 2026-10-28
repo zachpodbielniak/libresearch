@@ -314,7 +314,7 @@ section_tips(
 ){
 	open_section(out, "tips", "Search tips", NULL);
 	g_string_append(out,
-		"<div class=\"cards two\">"
+		"<div class=\"cards\">"
 		"<div class=\"card\"><h3>Engine operators</h3><p>Your query is passed to every engine as typed, so "
 		"the operators most engines understand work here too: <code>\"exact phrase\"</code>, "
 		"<code>-exclude</code>, <code>site:example.org</code>. Support varies by engine.</p></div>"
@@ -324,6 +324,9 @@ section_tips(
 		"<div class=\"card\"><h3>Few or no results?</h3><p>Check the engines box: if engines are "
 		"<span class=\"state-blocked\">blocked</span> they are rate-limiting this server, and results "
 		"will return when they recover. Otherwise try fewer or different words.</p></div>"
+		"<div class=\"card\"><h3>Dead or changed page?</h3><p>Use the <em>archived: Wayback \xc2\xb7 "
+		"archive.today</em> links under a result to open its newest saved copy. Turn them off in "
+		"<a href=\"/settings\">settings</a> if you never need them.</p></div>"
 		"<div class=\"card\"><h3>Hide sites you dislike</h3><p>Add domains under <em>Blocked sites</em> in "
 		"<a href=\"/settings\">settings</a>; subdomains are included.</p></div>"
 		"</div>");
@@ -397,10 +400,11 @@ section_tools(
 	g_autofree gchar *curl1 = g_strdup_printf("curl '%s/api/v1/search?q=gobject&limit=5'", base);
 	g_autofree gchar *curl2 = g_strdup_printf(
 		"curl '%s/api/v1/search?q=yaml+parser&category=code&fields=url,title'\n"
-		"curl '%s/api/v1/fetch?url=https%%3A%%2F%%2Fexample.org'", base, base);
+		"curl '%s/api/v1/fetch?url=https%%3A%%2F%%2Fexample.org&archive=fallback'", base, base);
 	g_autofree gchar *cli = g_strdup_printf(
 		"libresearch --server %s search --json 'rust async runtime'\n"
-		"libresearch --server %s fetch --plain https://example.org/article", base, base);
+		"libresearch --server %s fetch --plain https://example.org/article\n"
+		"libresearch --server %s fetch --archive https://example.org/gone   # Wayback copy if dead", base, base, base);
 	g_autofree gchar *base_escaped = web_escape(base);
 
 	open_section(out, "tools", "Browser, API &amp; CLI", NULL);

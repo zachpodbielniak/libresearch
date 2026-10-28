@@ -182,6 +182,9 @@ nav.tabs a:hover { color: var(--text); text-decoration: none; }
 	color: var(--overlay2);
 	font-size: 0.8rem;
 }
+.result .archive { margin-left: auto; color: var(--overlay1); }
+.result .archive a { color: var(--overlay2); }
+.result .archive a:hover, .result .archive a:focus-visible { color: var(--accent); }
 .result .engines span {
 	display: inline-block;
 	padding: 0 0.4rem;

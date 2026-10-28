@@ -57,6 +57,10 @@
 | =safe_fetch.max_redirects= | int 0..20 | =5= | no | Redirects followed (each hop is re-validated) |
 | =safe_fetch.allow_private= | bool | =false= | no | Allow fetching loopback/private/link-local addresses (never on a public instance) |
 | =extract.max_chars= | int 500..1000000 | =20000= | no | Longest readable text returned by fetch |
+| =archive.links= | bool | =true= | no | Show Wayback Machine and archive.today links under each result (visitors can turn them off) |
+| =archive.wayback_url= | string | =https://web.archive.org= | no | Wayback Machine base URL, for result links and the archived copies fetch reads; empty disables both |
+| =archive.today_url= | string | =https://archive.ph= | no | archive.today base URL for result links; empty hides that link |
+| =archive.availability_url= | string | =https://archive.org/wayback/available= | no | Wayback availability API fetch asks for the newest snapshot of a page |
 | =privacy.log_queries= | bool | =false= | no | Log query text (off by default; only engine outcomes are logged) |
 | =plugins.enabled= | bool | =true= | yes | Load GModule modules and crispy script plugins |
 | =plugins.dirs= | list | =""= | yes | Extra directories searched for .so modules and .c script plugins |

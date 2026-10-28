@@ -44,6 +44,7 @@ libresearch is a private metasearch engine written in C on GLib/GObject. It quer
    - Instant answers need no engines: `libresearch infobox '2^16'`, `'10 km to mi'`, `'100 usd to eur'`, `'define ephemeral'`.
    - Use the exit code: 0 results, 1 none (rephrase), 2 usage (fix arguments), 3 every engine failed (engines are blocking this address: retry later or use `--server`), 4 configuration, 5 network/remote/fetch failure.
    - Cite the URLs you actually fetched. Never present unfetched snippets as quotes.
+   - A dead link (exit 5, HTTP 404/410, timeout): retry with `libresearch fetch --archive URL` to read the Wayback Machine copy, and cite its `archive_url` (shown under the title in plain output).
 
 3. **Over HTTP**, use the REST API ([references/api.md](references/api.md)):
    ```bash

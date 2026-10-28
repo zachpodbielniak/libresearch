@@ -218,6 +218,90 @@ lrs_url_display(
 	return g_string_free(g_steal_pointer(&out), FALSE);
 }
 
+/*
+ * The archived page's address: http(s) only, without its fragment (archives
+ * key snapshots by the URL a browser would request).
+ */
+static gchar *
+archivable_url(
+	const gchar  *base,
+	const gchar  *url
+){
+	const gchar *hash;
+
+	if (base == NULL || base[0] == '\0' || url == NULL || !lrs_url_is_http(url))
+		return NULL;
+	hash = strchr(url, '#');
+	return hash != NULL ? g_strndup(url, (gsize)(hash - url)) : g_strdup(url);
+}
+
+/* @base without trailing slashes. */
+static gchar *
+trimmed_base(
+	const gchar  *base
+){
+	gchar *out = g_strdup(base);
+	gsize len = strlen(out);
+
+	while (len > 0 && out[len - 1] == '/')
+		out[--len] = '\0';
+	return out;
+}
+
+/**
+ * lrs_url_wayback:
+ * @base: (nullable): the Wayback Machine, e.g. "https://web.archive.org"
+ * @url: the page
+ * @timestamp: (nullable): a snapshot time (YYYYMMDDhhmmss, possibly
+ *   shortened, optionally with a modifier such as "id_"), or %NULL for the
+ *   newest snapshot
+ *
+ * Builds a Wayback Machine link, "@base/web/[@timestamp/]@url".
+ *
+ * Returns: (transfer full) (nullable): the link, or %NULL when @base is
+ *   empty or @url is not http(s)
+ */
+gchar *
+lrs_url_wayback(
+	const gchar  *base,
+	const gchar  *url,
+	const gchar  *timestamp
+){
+	g_autofree gchar *page = archivable_url(base, url);
+	g_autofree gchar *root = NULL;
+
+	if (page == NULL)
+		return NULL;
+	root = trimmed_base(base);
+	if (timestamp != NULL && timestamp[0] != '\0')
+		return g_strdup_printf("%s/web/%s/%s", root, timestamp, page);
+	return g_strdup_printf("%s/web/%s", root, page);
+}
+
+/**
+ * lrs_url_archive_today:
+ * @base: (nullable): archive.today, e.g. "https://archive.ph"
+ * @url: the page
+ *
+ * Builds an archive.today link to the newest snapshot, "@base/newest/@url".
+ *
+ * Returns: (transfer full) (nullable): the link, or %NULL when @base is
+ *   empty or @url is not http(s)
+ */
+gchar *
+lrs_url_archive_today(
+	const gchar  *base,
+	const gchar  *url
+){
+	g_autofree gchar *page = archivable_url(base, url);
+	g_autofree gchar *root = NULL;
+
+	if (page == NULL)
+		return NULL;
+	root = trimmed_base(base);
+	return g_strdup_printf("%s/newest/%s", root, page);
+}
+
 /**
  * lrs_url_resolve:
  * @base: (nullable): the absolute URL a document was fetched from

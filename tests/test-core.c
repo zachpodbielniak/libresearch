@@ -65,6 +65,40 @@ test_url_unwrap(void)
 }
 
 static void
+test_url_archive(void)
+{
+	g_autofree gchar *newest = lrs_url_wayback("https://web.archive.org/", "https://example.org/a?b=1#frag", NULL);
+	g_autofree gchar *dated = lrs_url_wayback("https://web.archive.org", "http://example.org/", "20200102030405id_");
+	g_autofree gchar *today = lrs_url_archive_today("https://archive.ph", "https://example.org/a?b=1");
+
+	g_assert_cmpstr(newest, ==, "https://web.archive.org/web/https://example.org/a?b=1");
+	g_assert_cmpstr(dated, ==, "https://web.archive.org/web/20200102030405id_/http://example.org/");
+	g_assert_cmpstr(today, ==, "https://archive.ph/newest/https://example.org/a?b=1");
+	g_assert_null(lrs_url_wayback("", "https://example.org/", NULL));
+	g_assert_null(lrs_url_wayback(NULL, "https://example.org/", NULL));
+	g_assert_null(lrs_url_archive_today("https://archive.ph", "javascript:alert(1)"));
+	g_assert_null(lrs_url_archive_today("https://archive.ph", "ftp://example.org/"));
+}
+
+static void
+test_fetch_archive_names(void)
+{
+	LrsFetchArchive mode = LRS_FETCH_ARCHIVE_ONLY;
+
+	g_assert_true(lrs_fetch_archive_from_string("fallback", &mode));
+	g_assert_cmpint(mode, ==, LRS_FETCH_ARCHIVE_FALLBACK);
+	g_assert_true(lrs_fetch_archive_from_string("only", &mode));
+	g_assert_cmpint(mode, ==, LRS_FETCH_ARCHIVE_ONLY);
+	g_assert_true(lrs_fetch_archive_from_string("0", &mode));
+	g_assert_cmpint(mode, ==, LRS_FETCH_ARCHIVE_NEVER);
+	g_assert_true(lrs_fetch_archive_from_string("true", &mode));
+	g_assert_cmpint(mode, ==, LRS_FETCH_ARCHIVE_FALLBACK);
+	g_assert_false(lrs_fetch_archive_from_string("sometimes", &mode));
+	g_assert_false(lrs_fetch_archive_from_string(NULL, &mode));
+	g_assert_cmpstr(lrs_fetch_archive_to_string(LRS_FETCH_ARCHIVE_ONLY), ==, "only");
+}
+
+static void
 test_url_misc(void)
 {
 	g_autofree gchar *display = lrs_url_display("https://www.example.org/docs/api/v1/thing?x=1");
@@ -355,6 +389,8 @@ main(
 	g_test_add_func("/url/normalize", test_url_normalize);
 	g_test_add_func("/url/unwrap", test_url_unwrap);
 	g_test_add_func("/url/misc", test_url_misc);
+	g_test_add_func("/url/archive", test_url_archive);
+	g_test_add_func("/types/fetch-archive", test_fetch_archive_names);
 	g_test_add_func("/text/cleanup", test_text);
 	g_test_add_func("/template/render", test_template);
 	g_test_add_func("/json-path/select", test_json_path);

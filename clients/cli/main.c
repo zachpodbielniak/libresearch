@@ -77,6 +77,8 @@ typedef struct
 	gboolean    no_infobox;
 	/* fetch */
 	gint        max_chars;
+	gboolean    archive;
+	gboolean    archive_only;
 } Options;
 
 static Options opt = { 0 };
@@ -128,6 +130,10 @@ static GOptionEntry search_entries[] = {
 static GOptionEntry fetch_entries[] = {
 	{ "max-chars", 'm', 0, G_OPTION_ARG_INT, &opt.max_chars,
 	  "Maximum characters of text (default extract.max_chars)", "N" },
+	{ "archive", 'a', 0, G_OPTION_ARG_NONE, &opt.archive,
+	  "If the page is gone or unreachable, read its newest Wayback Machine copy", NULL },
+	{ "archive-only", 0, 0, G_OPTION_ARG_NONE, &opt.archive_only,
+	  "Read the newest Wayback Machine copy instead of the live page", NULL },
 	{ NULL }
 };
 
@@ -150,7 +156,8 @@ static const Command commands[] = {
 	  "  libresearch search '!w Tor network'            # bang: prints the redirect\n" },
 	{ "fetch", "URL", "Fetch a page and print its readable text (SSRF-guarded)", FALSE, TRUE,
 	  "  libresearch fetch https://docs.gtk.org/gobject/concepts.html\n"
-	  "  libresearch fetch --json -m 4000 https://example.org/article\n" },
+	  "  libresearch fetch --json -m 4000 https://example.org/article\n"
+	  "  libresearch fetch --archive https://example.org/dead-link   # Wayback copy if gone\n" },
 	{ "infobox", "QUERY...", "Compute only the instant answers for a query", FALSE, FALSE,
 	  "  libresearch infobox '2^10 + sqrt(144)'\n"
 	  "  libresearch infobox 100 usd to eur\n"
@@ -214,7 +221,7 @@ general_help(void)
 		"  libresearch infobox '3 ft to cm'\n"
 		"  libresearch --server http://127.0.0.1:8087 search -C news linux\n"
 		"\nFor agents: search with --json (or --jsonl --fields url,title,snippet), then\n"
-		"`libresearch fetch --plain URL` to read a result; cite the URLs.\n"
+		"`libresearch fetch --plain URL` to read a result (--archive for dead links); cite the URLs.\n"
 		"Exit codes: 0 results, 1 no results, 2 usage, 3 all engines failed,\n"
 		"4 configuration error, 5 network/remote failure.\n"
 		"\nRun `libresearch help COMMAND` for command options.\n");
@@ -642,6 +649,8 @@ cmd_fetch(
 
 		append_param(params, "url", url);
 		append_param(params, "max_chars", max);
+		if (opt.archive || opt.archive_only)
+			append_param(params, "archive", opt.archive_only ? "only" : "fallback");
 		path = g_strdup_printf("/api/v1/fetch?%s", params->str);
 		doc = remote_get(path, &error);
 		if (doc == NULL)
@@ -668,7 +677,10 @@ cmd_fetch(
 
 			waiter.loop = g_main_loop_new(main_context, FALSE);
 			waiter.result = NULL;
-			lrs_context_fetch_async(context, url, NULL, on_waited, &waiter);
+			lrs_context_fetch_archive_async(context, url,
+			                                opt.archive_only ? LRS_FETCH_ARCHIVE_ONLY :
+			                                opt.archive ? LRS_FETCH_ARCHIVE_FALLBACK : LRS_FETCH_ARCHIVE_NEVER,
+			                                NULL, on_waited, &waiter);
 			waiter_run(&waiter);
 			page = lrs_context_fetch_finish(context, waiter.result, &error);
 			g_object_unref(waiter.result);
@@ -691,6 +703,12 @@ cmd_fetch(
 		g_print("# %s\n%s%s\n\n", title != NULL ? title : "(untitled)",
 		        json_object_get_string_member(o, "url"),
 		        json_object_get_boolean_member(o, "truncated") ? " (truncated)" : "");
+		/* say plainly when the text is an archived copy, and which one */
+		if (json_object_has_member(o, "archive_url") && !json_object_get_null_member(o, "archive_url"))
+			g_print("(archived copy from %s: %s)\n\n",
+			        json_object_get_null_member(o, "archived_at") ? "an unknown date" :
+			        json_object_get_string_member(o, "archived_at"),
+			        json_object_get_string_member(o, "archive_url"));
 		print_text(json_object_get_string_member(o, "text"));
 	}
 	return EXIT_OK;

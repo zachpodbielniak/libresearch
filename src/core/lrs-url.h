@@ -28,6 +28,19 @@ lrs_url_get_host(
 );
 
 gchar *
+lrs_url_wayback(
+	const gchar  *base,
+	const gchar  *url,
+	const gchar  *timestamp
+);
+
+gchar *
+lrs_url_archive_today(
+	const gchar  *base,
+	const gchar  *url
+);
+
+gchar *
 lrs_url_display(
 	const gchar  *url
 );

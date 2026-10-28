@@ -334,9 +334,42 @@ render_engine_status(
 	g_string_append(out, "</ul></details>\n");
 }
 
+/*
+ * Links to archived copies of a result, for pages that are gone, changed or
+ * paywalled: the Wayback Machine's newest snapshot and archive.today's.
+ * Either base URL can be emptied in the configuration to drop its link.
+ */
+static void
+render_archive_links(
+	GString      *out,
+	WebApp       *app,
+	const gchar  *url,
+	const gchar  *target
+){
+	LrsConfig *config = web_app_config(app);
+	g_autofree gchar *wayback = lrs_url_wayback(lrs_config_get_string(config, "archive.wayback_url"), url, NULL);
+	g_autofree gchar *today = lrs_url_archive_today(lrs_config_get_string(config, "archive.today_url"), url);
+	g_autofree gchar *wayback_href = wayback != NULL ? web_safe_url(wayback) : NULL;
+	g_autofree gchar *today_href = today != NULL ? web_safe_url(today) : NULL;
+
+	if (wayback_href == NULL && today_href == NULL)
+		return;
+	g_string_append(out, "<span class=\"archive\">archived:");
+	if (wayback_href != NULL)
+		g_string_append_printf(out, " <a href=\"%s\" rel=\"noreferrer\"%s title=\"Newest Wayback Machine snapshot\">"
+		                       "Wayback</a>", wayback_href, target);
+	if (wayback_href != NULL && today_href != NULL)
+		g_string_append(out, " \xc2\xb7");
+	if (today_href != NULL)
+		g_string_append_printf(out, " <a href=\"%s\" rel=\"noreferrer\"%s title=\"Newest archive.today snapshot\">"
+		                       "archive.today</a>", today_href, target);
+	g_string_append(out, "</span>");
+}
+
 static void
 render_result(
 	GString     *out,
+	WebApp      *app,
 	LrsResult   *result,
 	WebPrefs    *prefs
 ){
@@ -404,6 +437,8 @@ render_result(
 		v = web_escape(value);
 		g_string_append_printf(out, "<span>%s: %s</span>", k, v);
 	}
+	if (prefs->archive_links)
+		render_archive_links(out, app, result->url, target);
 	g_string_append(out, "</div>");
 	if (media)
 		g_string_append(out, "</div>");
@@ -447,6 +482,7 @@ page_link(
 static void
 render_results_body(
 	GString            *out,
+	WebApp             *app,
 	LrsSearchResponse  *response,
 	WebPrefs           *prefs
 ){
@@ -460,7 +496,7 @@ render_results_body(
 		if (images)
 			render_image(out, g_ptr_array_index(response->results, i), prefs);
 		else
-			render_result(out, g_ptr_array_index(response->results, i), prefs);
+			render_result(out, app, g_ptr_array_index(response->results, i), prefs);
 	}
 	if (images)
 		g_string_append(out, "</div>");
@@ -509,7 +545,7 @@ render_results_page(
 		g_string_append(out, "<div class=\"notice\">No results.</div>");
 	g_string_append_printf(out, "<p class=\"meta\">%u results \xc2\xb7 page %u</p>",
 	                       response->results->len, query->page);
-	render_results_body(out, response, prefs);
+	render_results_body(out, app, response, prefs);
 	g_string_append(out, "</section><aside>");
 	for (i = 0; i < response->infoboxes->len; i++)
 		render_infobox(out, g_ptr_array_index(response->infoboxes, i), prefs);
@@ -564,7 +600,7 @@ on_search_page(
 	if (job->fragment) {
 		g_autoptr(GString) out = g_string_new(NULL);
 
-		render_results_body(out, response, job->prefs);
+		render_results_body(out, job->app, response, job->prefs);
 		html = g_string_free(g_steal_pointer(&out), FALSE);
 	} else {
 		html = render_results_page(job->app, job->prefs, response);
@@ -823,6 +859,7 @@ handle_settings(
 	checkbox(out, "tab", "Open results in a new tab", prefs->new_tab);
 	checkbox(out, "inf", "Load more results while scrolling", prefs->infinite);
 	checkbox(out, "ac", "Search suggestions", prefs->autocomplete);
+	checkbox(out, "arc", "Archive links on results (Wayback Machine, archive.today)", prefs->archive_links);
 	if (!lrs_config_get_bool(web_app_config(app), "server.public"))
 		checkbox(out, "px", "Load images through this server", prefs->image_proxy);
 	g_string_append(out, "</div></fieldset>");
@@ -933,6 +970,7 @@ handle_settings_save(
 	prefs->infinite = htmx_request_get_form_value(request, "inf") != NULL;
 	prefs->autocomplete = htmx_request_get_form_value(request, "ac") != NULL;
 	prefs->image_proxy = htmx_request_get_form_value(request, "px") != NULL;
+	prefs->archive_links = htmx_request_get_form_value(request, "arc") != NULL;
 
 	if (htmx_request_get_form_value(request, "engines_present") != NULL) {
 		engines = lrs_context_list_engines(app->context);

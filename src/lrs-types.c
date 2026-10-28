@@ -15,6 +15,11 @@ G_DEFINE_ENUM_TYPE(LrsSafesearch, lrs_safesearch,
 	G_DEFINE_ENUM_VALUE(LRS_SAFESEARCH_MODERATE, "moderate"),
 	G_DEFINE_ENUM_VALUE(LRS_SAFESEARCH_STRICT, "strict"))
 
+G_DEFINE_ENUM_TYPE(LrsFetchArchive, lrs_fetch_archive,
+	G_DEFINE_ENUM_VALUE(LRS_FETCH_ARCHIVE_NEVER, "never"),
+	G_DEFINE_ENUM_VALUE(LRS_FETCH_ARCHIVE_FALLBACK, "fallback"),
+	G_DEFINE_ENUM_VALUE(LRS_FETCH_ARCHIVE_ONLY, "only"))
+
 G_DEFINE_ENUM_TYPE(LrsTimeRange, lrs_time_range,
 	G_DEFINE_ENUM_VALUE(LRS_TIME_RANGE_ANY, "any"),
 	G_DEFINE_ENUM_VALUE(LRS_TIME_RANGE_DAY, "day"),
@@ -173,6 +178,50 @@ lrs_safesearch_from_string(
 	if (!enum_from_nick(LRS_TYPE_SAFESEARCH, text, &value))
 		return FALSE;
 	*out_level = (LrsSafesearch)value;
+	return TRUE;
+}
+
+/**
+ * lrs_fetch_archive_to_string:
+ * @mode: a #LrsFetchArchive
+ *
+ * Returns: (transfer none): the canonical name
+ */
+const gchar *
+lrs_fetch_archive_to_string(
+	LrsFetchArchive  mode
+){
+	return enum_to_nick(LRS_TYPE_FETCH_ARCHIVE, (gint)mode);
+}
+
+/**
+ * lrs_fetch_archive_from_string:
+ * @text: (nullable): "never", "fallback" or "only"; "1"/"true"/"yes" mean
+ *   fallback and "0"/"false"/"no" mean never
+ * @out_mode: (out): the parsed mode
+ *
+ * Returns: %TRUE if @text named a mode
+ */
+gboolean
+lrs_fetch_archive_from_string(
+	const gchar      *text,
+	LrsFetchArchive  *out_mode
+){
+	gint value;
+
+	if (text != NULL && (g_strcmp0(text, "1") == 0 || g_ascii_strcasecmp(text, "true") == 0 ||
+	                     g_ascii_strcasecmp(text, "yes") == 0)) {
+		*out_mode = LRS_FETCH_ARCHIVE_FALLBACK;
+		return TRUE;
+	}
+	if (text != NULL && (g_strcmp0(text, "0") == 0 || g_ascii_strcasecmp(text, "false") == 0 ||
+	                     g_ascii_strcasecmp(text, "no") == 0)) {
+		*out_mode = LRS_FETCH_ARCHIVE_NEVER;
+		return TRUE;
+	}
+	if (!enum_from_nick(LRS_TYPE_FETCH_ARCHIVE, text, &value))
+		return FALSE;
+	*out_mode = (LrsFetchArchive)value;
 	return TRUE;
 }
 
