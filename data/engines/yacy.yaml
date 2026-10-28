@@ -1,0 +1,17 @@
+# YaCy, a peer-to-peer search engine. Point "instance" at your own peer.
+id: yacy
+name: YaCy
+description: YaCy peer-to-peer search
+homepage: https://yacy.net
+categories: [web]
+enabled: false
+format: xml
+url: "{instance}/yacysearch.rss?query={query}&maximumRecords=10&startRecord={offset}&resource=global&nav=none"
+instance: "http://127.0.0.1:8090"
+paging: { start: 0, step: 10 }
+results: "//item"
+fields:
+  url: "link"
+  title: "title"
+  snippet: "description"
+  published: "pubDate"

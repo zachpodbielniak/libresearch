@@ -1,0 +1,21 @@
+# SepiaSearch: federated PeerTube video search.
+id: sepiasearch
+name: PeerTube (SepiaSearch)
+description: Videos across PeerTube instances
+homepage: https://sepiasearch.org
+categories: [videos]
+format: json
+url: "https://sepiasearch.org/api/v1/search/videos?search={query}&start={offset}&count=15&sort=-match"
+paging: { start: 0, step: 15 }
+user_agent: "libresearch/{version} (metasearch)"
+results: "data"
+fields:
+  url: "url"
+  title: "name"
+  snippet: "description"
+  thumbnail: "thumbnailUrl"
+  published: "publishedAt"
+  author: ["channel.displayName", "account.displayName"]
+  extra:
+    duration: "{duration|seconds}"
+    views: "views"

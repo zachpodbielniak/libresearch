@@ -1,0 +1,17 @@
+# GitLab.com project search.
+id: gitlab
+name: GitLab
+description: GitLab.com projects
+homepage: https://gitlab.com
+categories: [code]
+format: json
+url: "https://gitlab.com/api/v4/projects?search={query}&page={page}&per_page=15&order_by=star_count&simple=true"
+user_agent: "libresearch/{version}"
+results: ""
+fields:
+  url: "web_url"
+  title: "name_with_namespace"
+  snippet: "description"
+  published: "last_activity_at"
+  extra:
+    stars: "star_count"

@@ -1,0 +1,1180 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* main.c - libresearch: the command-line interface (for people and agents) */
+
+#include <libresearch.h>
+#include <locale.h>
+#include <stdio.h>
+#include <string.h>
+
+/*
+ * libresearch COMMAND [OPTIONS] [ARGS]
+ *
+ * Every command runs in-process by default (building an LrsContext from
+ * the configuration) or, with --server / LIBRESEARCH_SERVER, against a
+ * libresearchd instance's REST API. Both paths produce the same documents:
+ * remote search JSON is parsed back into an LrsSearchResponse and rendered
+ * by the same serializer.
+ *
+ * Contract for scripts and LLM agents (docs/cli.org):
+ *   - machine formats (json, jsonl, yaml, csv) put only the document on
+ *     stdout; diagnostics go to stderr; nothing ever prompts
+ *   - exit codes: 0 results, 1 no results, 2 usage, 3 every engine
+ *     failed, 4 configuration, 5 network/remote/fetch failure
+ */
+
+#define EXIT_OK          (0)
+#define EXIT_NO_RESULTS  (1)
+#define EXIT_USAGE       (2)
+#define EXIT_ALL_FAILED  (3)
+#define EXIT_CONFIG      (4)
+#define EXIT_NETWORK     (5)
+
+static const gchar *license_text =
+	"libresearch - a GLib/GObject metasearch engine\n"
+	"Copyright (C) 2026 Zach Podbielniak\n\n"
+	"This program is free software: you can redistribute it and/or modify\n"
+	"it under the terms of the GNU Affero General Public License as published\n"
+	"by the Free Software Foundation, either version 3 of the License, or\n"
+	"(at your option) any later version.\n\n"
+	"This program is distributed in the hope that it will be useful,\n"
+	"but WITHOUT ANY WARRANTY; without even the implied warranty of\n"
+	"MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the\n"
+	"GNU Affero General Public License for more details.\n\n"
+	"You should have received a copy of the GNU Affero General Public License\n"
+	"along with this program.  If not, see <https://www.gnu.org/licenses/>.\n";
+
+/* ------------------------------------------------------------------------ */
+/* Options                                                                  */
+/* ------------------------------------------------------------------------ */
+
+typedef struct
+{
+	/* global */
+	gchar      *config_path;
+	gchar     **sets;
+	gchar      *server;
+	gchar      *token;
+	gboolean    version;
+	gboolean    license;
+	gboolean    quiet;
+	gboolean    verbose;
+	/* output */
+	gchar      *format;
+	gboolean    as_json;
+	gboolean    as_jsonl;
+	gboolean    as_yaml;
+	gboolean    as_plain;
+	gchar      *fields;
+	/* search */
+	gchar      *category;
+	gchar      *engines;
+	gint        page;
+	gint        limit;
+	gchar      *time_range;
+	gchar      *language;
+	gchar      *safesearch;
+	gboolean    no_cache;
+	gboolean    no_infobox;
+	/* fetch */
+	gint        max_chars;
+} Options;
+
+static Options opt = { 0 };
+
+static GOptionEntry global_entries[] = {
+	{ "config", 'c', 0, G_OPTION_ARG_FILENAME, &opt.config_path,
+	  "Use FILE instead of the system and user configuration", "FILE" },
+	{ "set", 's', 0, G_OPTION_ARG_STRING_ARRAY, &opt.sets,
+	  "Override a configuration key (repeatable), e.g. -s search.timeout_ms=2000", "KEY=VALUE" },
+	{ "server", 0, 0, G_OPTION_ARG_STRING, &opt.server,
+	  "Use a remote libresearchd instead of searching in-process (or LIBRESEARCH_SERVER)", "URL" },
+	{ "token", 0, 0, G_OPTION_ARG_STRING, &opt.token,
+	  "Bearer token for --server (or LIBRESEARCH_TOKEN)", "TOKEN" },
+	{ "quiet", 'q', 0, G_OPTION_ARG_NONE, &opt.quiet, "Only print errors on stderr", NULL },
+	{ "verbose", 'v', 0, G_OPTION_ARG_NONE, &opt.verbose, "Print debug diagnostics on stderr", NULL },
+	{ "version", 'V', 0, G_OPTION_ARG_NONE, &opt.version, "Print the version and exit", NULL },
+	{ "license", 0, 0, G_OPTION_ARG_NONE, &opt.license, "Print the license (AGPLv3) and exit", NULL },
+	{ NULL }
+};
+
+static GOptionEntry output_entries[] = {
+	{ "format", 'f', 0, G_OPTION_ARG_STRING, &opt.format,
+	  "Output format: plain, json, jsonl, yaml, csv, rss (default plain)", "FORMAT" },
+	{ "json", 'j', 0, G_OPTION_ARG_NONE, &opt.as_json, "Shorthand for --format json", NULL },
+	{ "jsonl", 0, 0, G_OPTION_ARG_NONE, &opt.as_jsonl, "Shorthand for --format jsonl", NULL },
+	{ "yaml", 'y', 0, G_OPTION_ARG_NONE, &opt.as_yaml, "Shorthand for --format yaml", NULL },
+	{ "plain", 0, 0, G_OPTION_ARG_NONE, &opt.as_plain, "Shorthand for --format plain", NULL },
+	{ "fields", 0, 0, G_OPTION_ARG_STRING, &opt.fields,
+	  "Result fields to include, e.g. url,title,snippet", "LIST" },
+	{ NULL }
+};
+
+static GOptionEntry search_entries[] = {
+	{ "category", 'C', 0, G_OPTION_ARG_STRING, &opt.category,
+	  "web, images, videos, news or code", "NAME" },
+	{ "engines", 'e', 0, G_OPTION_ARG_STRING, &opt.engines,
+	  "Only these engines, comma separated (see `libresearch engines`)", "IDS" },
+	{ "page", 'p', 0, G_OPTION_ARG_INT, &opt.page, "Page number (1-50)", "N" },
+	{ "limit", 'n', 0, G_OPTION_ARG_INT, &opt.limit, "Maximum results (1-100)", "N" },
+	{ "time-range", 't', 0, G_OPTION_ARG_STRING, &opt.time_range,
+	  "any, day, week, month or year", "RANGE" },
+	{ "lang", 'l', 0, G_OPTION_ARG_STRING, &opt.language, "Language tag, e.g. en-US", "TAG" },
+	{ "safesearch", 0, 0, G_OPTION_ARG_STRING, &opt.safesearch, "off, moderate or strict", "LEVEL" },
+	{ "no-cache", 0, 0, G_OPTION_ARG_NONE, &opt.no_cache, "Ignore cached engine responses", NULL },
+	{ "no-infobox", 0, 0, G_OPTION_ARG_NONE, &opt.no_infobox, "Skip instant answers", NULL },
+	{ NULL }
+};
+
+static GOptionEntry fetch_entries[] = {
+	{ "max-chars", 'm', 0, G_OPTION_ARG_INT, &opt.max_chars,
+	  "Maximum characters of text (default extract.max_chars)", "N" },
+	{ NULL }
+};
+
+typedef struct
+{
+	const gchar  *name;
+	const gchar  *args;
+	const gchar  *summary;
+	gboolean      search_opts;
+	gboolean      fetch_opts;
+	const gchar  *examples;
+} Command;
+
+static const Command commands[] = {
+	{ "search", "QUERY...", "Search the web, images, videos, news or code", TRUE, FALSE,
+	  "  libresearch search glib gobject tutorial\n"
+	  "  libresearch search --json -n 5 'rust async runtime comparison'\n"
+	  "  libresearch search -C code -e github,crates 'yaml parser'\n"
+	  "  libresearch search -C news -t week --jsonl --fields url,title,published fedora\n"
+	  "  libresearch search '!w Tor network'            # bang: prints the redirect\n" },
+	{ "fetch", "URL", "Fetch a page and print its readable text (SSRF-guarded)", FALSE, TRUE,
+	  "  libresearch fetch https://docs.gtk.org/gobject/concepts.html\n"
+	  "  libresearch fetch --json -m 4000 https://example.org/article\n" },
+	{ "infobox", "QUERY...", "Compute only the instant answers for a query", FALSE, FALSE,
+	  "  libresearch infobox '2^10 + sqrt(144)'\n"
+	  "  libresearch infobox 100 usd to eur\n"
+	  "  libresearch infobox --json define serendipity\n" },
+	{ "engines", "", "List engines, their categories and state", TRUE, FALSE,
+	  "  libresearch engines\n"
+	  "  libresearch engines -C code --json\n" },
+	{ "bangs", "", "List the !bang shortcuts", FALSE, FALSE,
+	  "  libresearch bangs\n"
+	  "  libresearch bangs --json\n" },
+	{ "modules", "", "List loaded modules and script plugins, and load errors", FALSE, FALSE,
+	  "  libresearch modules\n" },
+	{ "health", "", "Show engine health (meaningful with --server)", FALSE, FALSE,
+	  "  libresearch --server http://127.0.0.1:8087 health --json\n" },
+	{ "config", "check|dump|defaults|reference|paths", "Validate or print the configuration", FALSE, FALSE,
+	  "  libresearch config check\n"
+	  "  libresearch -s server.port=9000 config dump\n"
+	  "  libresearch config defaults > ~/.config/libresearch/config.yaml\n" },
+	{ "schema", "[search|fetch|engines|bangs]", "Print the JSON schema of an output document", FALSE, FALSE,
+	  "  libresearch schema search\n" },
+	{ "help", "[COMMAND]", "Show help for a command", FALSE, FALSE,
+	  "  libresearch help search\n" },
+	{ NULL, NULL, NULL, FALSE, FALSE, NULL }
+};
+
+static const Command *
+find_command(
+	const gchar  *name
+){
+	guint i;
+
+	for (i = 0; commands[i].name != NULL; i++) {
+		if (g_strcmp0(commands[i].name, name) == 0)
+			return &commands[i];
+	}
+	return NULL;
+}
+
+static gchar *
+general_help(void)
+{
+	GString *out = g_string_new("Usage:\n  libresearch [OPTIONS] COMMAND [ARGS]\n\nCommands:\n");
+	guint i;
+
+	for (i = 0; commands[i].name != NULL; i++)
+		g_string_append_printf(out, "  %-9s %s\n", commands[i].name, commands[i].summary);
+	g_string_append(out,
+		"\nGlobal options:\n"
+		"  -c, --config FILE     use FILE instead of the system and user configuration\n"
+		"  -s, --set KEY=VALUE   override a configuration key (repeatable)\n"
+		"  --server URL          talk to a libresearchd instead of searching in-process\n"
+		"  --token TOKEN         bearer token for --server\n"
+		"  -q, --quiet           only print errors\n"
+		"  -v, --verbose         print debug diagnostics\n"
+		"  -V, --version         print the version\n"
+		"  --license             print the license (AGPLv3)\n"
+		"\nExamples:\n"
+		"  libresearch search glib gobject tutorial\n"
+		"  libresearch search --json -n 5 'best practices for libsoup3 async'\n"
+		"  libresearch fetch --plain https://docs.gtk.org/glib/\n"
+		"  libresearch infobox '3 ft to cm'\n"
+		"  libresearch --server http://127.0.0.1:8087 search -C news linux\n"
+		"\nFor agents: search with --json (or --jsonl --fields url,title,snippet), then\n"
+		"`libresearch fetch --plain URL` to read a result; cite the URLs.\n"
+		"Exit codes: 0 results, 1 no results, 2 usage, 3 all engines failed,\n"
+		"4 configuration error, 5 network/remote failure.\n"
+		"\nRun `libresearch help COMMAND` for command options.\n");
+	return g_string_free(out, FALSE);
+}
+
+/* ------------------------------------------------------------------------ */
+/* Helpers                                                                  */
+/* ------------------------------------------------------------------------ */
+
+static LrsOutputFormat output_format = LRS_OUTPUT_FORMAT_PLAIN;
+static gchar **field_list = NULL;
+
+static gboolean
+is_machine_format(void)
+{
+	return output_format != LRS_OUTPUT_FORMAT_PLAIN && output_format != LRS_OUTPUT_FORMAT_RSS;
+}
+
+static void
+print_text(
+	const gchar  *text
+){
+	fputs(text, stdout);
+	if (text[0] != '\0' && text[strlen(text) - 1] != '\n')
+		fputc('\n', stdout);
+	fflush(stdout);
+}
+
+/* Prints a JSON node in the selected machine format (json or yaml). */
+static void
+print_document(
+	JsonNode  *node
+){
+	g_autofree gchar *text = NULL;
+
+	if (output_format == LRS_OUTPUT_FORMAT_YAML)
+		text = lrs_json_to_yaml(node);
+	else
+		text = lrs_json_to_string(node, TRUE);
+	print_text(text);
+}
+
+/* Reports an error: always on stderr; also as a JSON document on stdout in
+ * machine formats so an agent reading stdout sees why it got nothing. */
+static gint
+report_error(
+	const GError  *error,
+	gint           code
+){
+	g_printerr("libresearch: %s\n", error->message);
+	if (is_machine_format() && output_format != LRS_OUTPUT_FORMAT_CSV) {
+		g_autoptr(JsonNode) node = lrs_error_to_json(error);
+
+		print_document(node);
+	}
+	return code;
+}
+
+static gint
+exit_code_for(
+	const GError  *error
+){
+	if (error->domain != LRS_ERROR)
+		return EXIT_NETWORK;
+	switch ((LrsError)error->code) {
+	case LRS_ERROR_CONFIG:
+	case LRS_ERROR_MODULE:
+		return EXIT_CONFIG;
+	case LRS_ERROR_INVALID_ARGUMENT:
+	case LRS_ERROR_NO_ENGINES:
+		return EXIT_USAGE;
+	case LRS_ERROR_ALL_ENGINES_FAILED:
+		return EXIT_ALL_FAILED;
+	default:
+		return EXIT_NETWORK;
+	}
+}
+
+static void
+log_handler(
+	const gchar     *domain,
+	GLogLevelFlags   level,
+	const gchar     *message,
+	gpointer         user_data
+){
+	(void)user_data;
+	if (opt.quiet && !(level & (G_LOG_LEVEL_ERROR | G_LOG_LEVEL_CRITICAL)))
+		return;
+	if (!opt.verbose && (level & (G_LOG_LEVEL_DEBUG | G_LOG_LEVEL_INFO | G_LOG_LEVEL_MESSAGE)))
+		return;
+	g_printerr("libresearch: %s%s%s\n", domain != NULL ? domain : "", domain != NULL ? ": " : "",
+	           message);
+}
+
+static gchar *
+join_args(
+	gint     argc,
+	gchar  **argv,
+	gint     first
+){
+	GString *out = g_string_new(NULL);
+	gint i;
+
+	for (i = first; i < argc; i++) {
+		if (out->len > 0)
+			g_string_append_c(out, ' ');
+		g_string_append(out, argv[i]);
+	}
+	return g_string_free(out, FALSE);
+}
+
+/* ------------------------------------------------------------------------ */
+/* Remote mode                                                              */
+/* ------------------------------------------------------------------------ */
+
+static const gchar *
+remote_server(void)
+{
+	const gchar *env;
+
+	if (opt.server != NULL && opt.server[0] != '\0')
+		return opt.server;
+	env = g_getenv("LIBRESEARCH_SERVER");
+	return env != NULL && env[0] != '\0' ? env : NULL;
+}
+
+/* GETs an API path from the server and parses the JSON body. API errors
+ * ({"error": ...}) become GErrors with the server's message. */
+static JsonNode *
+remote_get(
+	const gchar  *path_and_query,
+	GError      **error
+){
+	g_autoptr(SoupSession) session = soup_session_new_with_options("timeout", 60, NULL);
+	g_autoptr(SoupMessage) message = NULL;
+	g_autoptr(GBytes) body = NULL;
+	g_autoptr(JsonParser) parser = NULL;
+	g_autofree gchar *url = NULL;
+	const gchar *server = remote_server();
+	const gchar *token = opt.token != NULL ? opt.token : g_getenv("LIBRESEARCH_TOKEN");
+	JsonNode *root;
+	gsize len;
+
+	url = g_strconcat(server, g_str_has_suffix(server, "/") ? path_and_query + 1 : path_and_query, NULL);
+	message = soup_message_new("GET", url);
+	if (message == NULL) {
+		g_set_error(error, LRS_ERROR, LRS_ERROR_INVALID_ARGUMENT, "invalid server URL '%s'", server);
+		return NULL;
+	}
+	soup_message_headers_replace(soup_message_get_request_headers(message), "Accept", "application/json");
+	if (token != NULL && token[0] != '\0') {
+		g_autofree gchar *auth = g_strconcat("Bearer ", token, NULL);
+
+		soup_message_headers_replace(soup_message_get_request_headers(message), "Authorization", auth);
+	}
+	body = soup_session_send_and_read(session, message, NULL, error);
+	if (body == NULL)
+		return NULL;
+	parser = json_parser_new();
+	if (!json_parser_load_from_data(parser, g_bytes_get_data(body, &len), (gssize)len, NULL)) {
+		g_set_error(error, LRS_ERROR, LRS_ERROR_HTTP, "%s answered HTTP %u without JSON",
+		            server, soup_message_get_status(message));
+		return NULL;
+	}
+	root = json_parser_get_root(parser);
+	if (JSON_NODE_HOLDS_OBJECT(root) && json_object_has_member(json_node_get_object(root), "error")) {
+		JsonObject *err = json_object_get_object_member(json_node_get_object(root), "error");
+		const gchar *code = err != NULL ? json_object_get_string_member_with_default(err, "code", "") : "";
+		const gchar *msg = err != NULL ? json_object_get_string_member_with_default(err, "message", "") : "";
+		gint lrs_code = LRS_ERROR_HTTP;
+
+		if (g_strcmp0(code, "invalid_argument") == 0)
+			lrs_code = LRS_ERROR_INVALID_ARGUMENT;
+		else if (g_strcmp0(code, "no_engines") == 0)
+			lrs_code = LRS_ERROR_NO_ENGINES;
+		else if (g_strcmp0(code, "forbidden") == 0)
+			lrs_code = LRS_ERROR_FORBIDDEN;
+		g_set_error(error, LRS_ERROR, lrs_code, "server: %s", msg);
+		return NULL;
+	}
+	if (!SOUP_STATUS_IS_SUCCESSFUL(soup_message_get_status(message))) {
+		g_set_error(error, LRS_ERROR, LRS_ERROR_HTTP, "%s answered HTTP %u", server,
+		            soup_message_get_status(message));
+		return NULL;
+	}
+	return json_node_copy(root);
+}
+
+static void
+append_param(
+	GString      *query,
+	const gchar  *name,
+	const gchar  *value
+){
+	g_autofree gchar *escaped = NULL;
+
+	if (value == NULL || value[0] == '\0')
+		return;
+	escaped = g_uri_escape_string(value, NULL, FALSE);
+	g_string_append_printf(query, "%s%s=%s", query->len > 0 ? "&" : "", name, escaped);
+}
+
+/* ------------------------------------------------------------------------ */
+/* Waiting for one async operation on a private main context               */
+/* ------------------------------------------------------------------------ */
+
+typedef struct
+{
+	GMainLoop     *loop;
+	GAsyncResult  *result;
+} Waiter;
+
+static void
+on_waited(
+	GObject       *source,
+	GAsyncResult  *result,
+	gpointer       user_data
+){
+	Waiter *waiter = user_data;
+
+	(void)source;
+	waiter->result = g_object_ref(result);
+	g_main_loop_quit(waiter->loop);
+}
+
+/* Spins @waiter's loop until the callback stored a result. */
+static void
+waiter_run(
+	Waiter  *waiter
+){
+	if (waiter->result == NULL)
+		g_main_loop_run(waiter->loop);
+}
+
+/* ------------------------------------------------------------------------ */
+/* In-process context                                                       */
+/* ------------------------------------------------------------------------ */
+
+static LrsContext *
+build_context(
+	gint  *out_code
+){
+	g_autoptr(GError) error = NULL;
+	g_autoptr(LrsConfig) config = NULL;
+	LrsContext *context;
+
+	config = lrs_context_load_config(opt.config_path, (const gchar * const *)opt.sets, &error);
+	if (config == NULL) {
+		*out_code = report_error(error, EXIT_CONFIG);
+		return NULL;
+	}
+	context = lrs_context_new(config, NULL, LRS_CONTEXT_NONE, &error);
+	if (context == NULL) {
+		*out_code = report_error(error, EXIT_CONFIG);
+		return NULL;
+	}
+	return context;
+}
+
+/* ------------------------------------------------------------------------ */
+/* Commands                                                                 */
+/* ------------------------------------------------------------------------ */
+
+static gint
+cmd_search(
+	const gchar  *text,
+	gboolean      infobox_only
+){
+	g_autoptr(LrsSearchResponse) response = NULL;
+	g_autoptr(GError) error = NULL;
+	g_autofree gchar *rendered = NULL;
+
+	if (text == NULL || text[0] == '\0') {
+		g_printerr("libresearch: %s needs a query (try `libresearch help %s`)\n",
+		           infobox_only ? "infobox" : "search", infobox_only ? "infobox" : "search");
+		return EXIT_USAGE;
+	}
+
+	if (remote_server() != NULL) {
+		g_autoptr(GString) params = g_string_new(NULL);
+		g_autoptr(JsonNode) doc = NULL;
+		g_autofree gchar *path = NULL;
+		g_autofree gchar *page = opt.page > 0 ? g_strdup_printf("%d", opt.page) : NULL;
+		g_autofree gchar *limit = opt.limit > 0 ? g_strdup_printf("%d", opt.limit) : NULL;
+
+		append_param(params, "q", text);
+		if (!infobox_only) {
+			append_param(params, "category", opt.category);
+			append_param(params, "engines", opt.engines);
+			append_param(params, "page", page);
+			append_param(params, "limit", limit);
+			append_param(params, "time_range", opt.time_range);
+			append_param(params, "safesearch", opt.safesearch);
+			append_param(params, "infobox", opt.no_infobox ? "0" : NULL);
+			append_param(params, "nocache", opt.no_cache ? "1" : NULL);
+		}
+		append_param(params, "lang", opt.language);
+		path = g_strdup_printf("/api/v1/%s?%s", infobox_only ? "infobox" : "search", params->str);
+		doc = remote_get(path, &error);
+		if (doc == NULL)
+			return report_error(error, exit_code_for(error));
+		response = lrs_search_response_from_json(doc, &error);
+		if (response == NULL)
+			return report_error(error, EXIT_NETWORK);
+	} else {
+		g_autoptr(LrsContext) context = NULL;
+		g_autoptr(LrsSearchService) service = NULL;
+		g_autoptr(LrsQuery) query = NULL;
+		LrsConfig *config;
+		gint code = 0;
+
+		context = build_context(&code);
+		if (context == NULL)
+			return code;
+		config = lrs_context_get_config(context);
+		query = lrs_query_new(text);
+		if (!lrs_category_from_string(opt.category != NULL ? opt.category :
+		                              lrs_config_get_string(config, "search.default_category"),
+		                              &query->category)) {
+			g_printerr("libresearch: unknown category '%s'\n", opt.category);
+			return EXIT_USAGE;
+		}
+		if (opt.engines != NULL) {
+			g_auto(GStrv) ids = g_strsplit(opt.engines, ",", -1);
+
+			lrs_query_set_engines(query, (const gchar * const *)ids);
+		}
+		query->page = opt.page > 0 ? (guint)opt.page : 1;
+		query->limit = opt.limit > 0 ? (guint)opt.limit : 0;
+		if (opt.page < 0 || opt.limit < 0) {
+			g_printerr("libresearch: --page and --limit must be positive\n");
+			return EXIT_USAGE;
+		}
+		if (opt.time_range != NULL && !lrs_time_range_from_string(opt.time_range, &query->time_range)) {
+			g_printerr("libresearch: unknown time range '%s'\n", opt.time_range);
+			return EXIT_USAGE;
+		}
+		if (!lrs_safesearch_from_string(opt.safesearch != NULL ? opt.safesearch :
+		                                lrs_config_get_string(config, "search.safesearch"),
+		                                &query->safesearch)) {
+			g_printerr("libresearch: unknown safesearch level '%s'\n", opt.safesearch);
+			return EXIT_USAGE;
+		}
+		lrs_query_set_language(query, opt.language);
+		query->no_cache = opt.no_cache;
+		query->infoboxes = !opt.no_infobox;
+
+		if (infobox_only) {
+			/* infoboxes need no engine: answer from the providers directly */
+			GPtrArray *providers = lrs_context_get_infobox_providers(context);
+			g_autoptr(GMainContext) main_context = g_main_context_new();
+			guint i;
+
+			g_main_context_push_thread_default(main_context);
+			response = lrs_search_response_new(query);
+			for (i = 0; i < providers->len; i++) {
+				LrsInfoboxProvider *provider = g_ptr_array_index(providers, i);
+				g_autoptr(GError) box_error = NULL;
+				Waiter waiter;
+				LrsInfobox *box;
+
+				if (!lrs_infobox_provider_matches(provider, query))
+					continue;
+				waiter.loop = g_main_loop_new(main_context, FALSE);
+				waiter.result = NULL;
+				lrs_infobox_provider_fetch_async(provider, lrs_context_get_http_client(context),
+				                                 lrs_context_get_cache(context), query, NULL,
+				                                 on_waited, &waiter);
+				waiter_run(&waiter);
+				box = lrs_infobox_provider_fetch_finish(provider, waiter.result, &box_error);
+				if (box != NULL)
+					g_ptr_array_add(response->infoboxes, box);
+				else if (box_error != NULL)
+					g_printerr("libresearch: %s: %s\n", lrs_infobox_provider_get_id(provider),
+					           box_error->message);
+				g_object_unref(waiter.result);
+				g_main_loop_unref(waiter.loop);
+			}
+			g_main_context_pop_thread_default(main_context);
+		} else {
+			service = lrs_search_service_new(context);
+			response = lrs_search_service_search_sync(service, query, NULL, NULL, &error);
+			if (response == NULL)
+				return report_error(error, exit_code_for(error));
+		}
+	}
+
+	if (infobox_only) {
+		/* only the infoboxes matter; render them through the same paths */
+		g_ptr_array_set_size(response->results, 0);
+	}
+	rendered = lrs_serialize_response(response, output_format, (const gchar * const *)field_list, NULL);
+	print_text(rendered);
+
+	if (infobox_only)
+		return response->infoboxes->len > 0 ? EXIT_OK : EXIT_NO_RESULTS;
+	if (response->redirect != NULL)
+		return EXIT_OK;
+	if (lrs_search_response_all_failed(response))
+		return EXIT_ALL_FAILED;
+	return response->results->len > 0 || response->infoboxes->len > 0 ? EXIT_OK : EXIT_NO_RESULTS;
+}
+
+static gint
+cmd_fetch(
+	const gchar  *url
+){
+	g_autoptr(LrsExtractResult) page = NULL;
+	g_autoptr(GError) error = NULL;
+	g_autoptr(JsonNode) doc = NULL;
+
+	if (url == NULL) {
+		g_printerr("libresearch: fetch needs a URL\n");
+		return EXIT_USAGE;
+	}
+
+	if (remote_server() != NULL) {
+		g_autoptr(GString) params = g_string_new(NULL);
+		g_autofree gchar *path = NULL;
+		g_autofree gchar *max = opt.max_chars > 0 ? g_strdup_printf("%d", opt.max_chars) : NULL;
+
+		append_param(params, "url", url);
+		append_param(params, "max_chars", max);
+		path = g_strdup_printf("/api/v1/fetch?%s", params->str);
+		doc = remote_get(path, &error);
+		if (doc == NULL)
+			return report_error(error, exit_code_for(error));
+	} else {
+		g_autoptr(LrsContext) context = NULL;
+		g_autoptr(GMainContext) main_context = g_main_context_new();
+		gint code = 0;
+
+		if (opt.max_chars > 0) {
+			g_autofree gchar *assignment = g_strdup_printf("extract.max_chars=%d", opt.max_chars);
+			guint n = opt.sets != NULL ? g_strv_length(opt.sets) : 0;
+
+			opt.sets = g_renew(gchar *, opt.sets, n + 2);
+			opt.sets[n] = g_steal_pointer(&assignment);
+			opt.sets[n + 1] = NULL;
+		}
+		context = build_context(&code);
+		if (context == NULL)
+			return code;
+		g_main_context_push_thread_default(main_context);
+		{
+			Waiter waiter;
+
+			waiter.loop = g_main_loop_new(main_context, FALSE);
+			waiter.result = NULL;
+			lrs_context_fetch_async(context, url, NULL, on_waited, &waiter);
+			waiter_run(&waiter);
+			page = lrs_context_fetch_finish(context, waiter.result, &error);
+			g_object_unref(waiter.result);
+			g_main_loop_unref(waiter.loop);
+		}
+		g_main_context_pop_thread_default(main_context);
+		if (page == NULL)
+			return report_error(error, exit_code_for(error));
+		doc = lrs_extract_result_to_json(page);
+	}
+	if (is_machine_format()) {
+		print_document(doc);
+		return EXIT_OK;
+	}
+	{
+		JsonObject *o = json_node_get_object(doc);
+		const gchar *title = json_object_get_null_member(o, "title") ? NULL :
+			json_object_get_string_member(o, "title");
+
+		g_print("# %s\n%s%s\n\n", title != NULL ? title : "(untitled)",
+		        json_object_get_string_member(o, "url"),
+		        json_object_get_boolean_member(o, "truncated") ? " (truncated)" : "");
+		print_text(json_object_get_string_member(o, "text"));
+	}
+	return EXIT_OK;
+}
+
+static gint
+cmd_engines(void)
+{
+	g_autoptr(JsonNode) doc = NULL;
+	g_autoptr(GError) error = NULL;
+	LrsCategory filter = LRS_CATEGORY_WEB;
+	gboolean filtered = opt.category != NULL;
+	JsonArray *engines;
+	guint i;
+
+	if (filtered && !lrs_category_from_string(opt.category, &filter)) {
+		g_printerr("libresearch: unknown category '%s'\n", opt.category);
+		return EXIT_USAGE;
+	}
+	if (remote_server() != NULL) {
+		doc = remote_get("/api/v1/engines", &error);
+		if (doc == NULL)
+			return report_error(error, exit_code_for(error));
+	} else {
+		g_autoptr(LrsContext) context = NULL;
+		g_autoptr(GPtrArray) list = NULL;
+		gint code = 0;
+
+		context = build_context(&code);
+		if (context == NULL)
+			return code;
+		list = lrs_context_list_engines(context);
+		doc = lrs_engines_to_json(list, lrs_context_get_health(context));
+	}
+
+	/* filter by category in the document so local and remote agree */
+	engines = json_object_get_array_member(json_node_get_object(doc), "engines");
+	for (i = 0; filtered && i < json_array_get_length(engines); ) {
+		JsonArray *cats = json_object_get_array_member(json_array_get_object_element(engines, i),
+		                                               "categories");
+		gboolean keep = FALSE;
+		guint c;
+
+		for (c = 0; c < json_array_get_length(cats); c++)
+			keep = keep || g_strcmp0(json_array_get_string_element(cats, c),
+			                         lrs_category_to_string(filter)) == 0;
+		if (keep)
+			i++;
+		else
+			json_array_remove_element(engines, i);
+	}
+
+	if (is_machine_format()) {
+		print_document(doc);
+		return EXIT_OK;
+	}
+	for (i = 0; i < json_array_get_length(engines); i++) {
+		JsonObject *e = json_array_get_object_element(engines, i);
+		JsonArray *cats = json_object_get_array_member(e, "categories");
+		g_autoptr(GString) cat_text = g_string_new(NULL);
+		const gchar *reason = json_object_get_null_member(e, "disabled_reason") ? NULL :
+			json_object_get_string_member(e, "disabled_reason");
+		guint c;
+
+		for (c = 0; c < json_array_get_length(cats); c++) {
+			if (c > 0)
+				g_string_append_c(cat_text, ',');
+			g_string_append(cat_text, json_array_get_string_element(cats, c));
+		}
+		g_print("%-18s %-8s %-14s %s%s%s\n", json_object_get_string_member(e, "id"),
+		        json_object_get_boolean_member(e, "enabled") ? "enabled" : "disabled",
+		        cat_text->str, json_object_get_string_member(e, "name"),
+		        reason != NULL ? " - " : "", reason != NULL ? reason : "");
+	}
+	return EXIT_OK;
+}
+
+static gint
+cmd_bangs(void)
+{
+	g_autoptr(JsonNode) doc = NULL;
+	g_autoptr(GError) error = NULL;
+	JsonArray *bangs;
+	guint i;
+
+	if (remote_server() != NULL) {
+		doc = remote_get("/api/v1/bangs", &error);
+		if (doc == NULL)
+			return report_error(error, exit_code_for(error));
+	} else {
+		g_autoptr(LrsContext) context = NULL;
+		g_autoptr(GPtrArray) list = NULL;
+		gint code = 0;
+
+		context = build_context(&code);
+		if (context == NULL)
+			return code;
+		list = lrs_bang_table_list(lrs_context_get_bangs(context));
+		doc = lrs_bangs_to_json(list);
+	}
+	if (is_machine_format()) {
+		print_document(doc);
+		return EXIT_OK;
+	}
+	bangs = json_object_get_array_member(json_node_get_object(doc), "bangs");
+	for (i = 0; i < json_array_get_length(bangs); i++) {
+		JsonObject *b = json_array_get_object_element(bangs, i);
+		const gchar *url = json_object_get_null_member(b, "url") ? NULL : json_object_get_string_member(b, "url");
+		const gchar *cat = json_object_get_null_member(b, "category") ? NULL :
+			json_object_get_string_member(b, "category");
+
+		g_print("!%-10s %-24s %s%s\n", json_object_get_string_member(b, "trigger"),
+		        json_object_get_string_member(b, "name"),
+		        url != NULL ? url : "category: ", url != NULL ? "" : (cat != NULL ? cat : "(engines)"));
+	}
+	return EXIT_OK;
+}
+
+static gint
+cmd_modules(void)
+{
+	g_autoptr(LrsContext) context = NULL;
+	g_autoptr(GPtrArray) modules = NULL;
+	const gchar * const *errors;
+	gint code = 0;
+	guint i;
+
+	context = build_context(&code);
+	if (context == NULL)
+		return code;
+	modules = lrs_module_manager_list(lrs_context_get_modules(context));
+	errors = lrs_module_manager_get_errors(lrs_context_get_modules(context));
+	if (is_machine_format()) {
+		g_autoptr(JsonBuilder) b = json_builder_new();
+		g_autoptr(JsonNode) doc = NULL;
+
+		json_builder_begin_object(b);
+		json_builder_set_member_name(b, "modules");
+		json_builder_begin_array(b);
+		for (i = 0; i < modules->len; i++) {
+			LrsModule *m = g_ptr_array_index(modules, i);
+
+			json_builder_begin_object(b);
+			json_builder_set_member_name(b, "name");
+			json_builder_add_string_value(b, lrs_module_get_name(m));
+			json_builder_set_member_name(b, "description");
+			json_builder_add_string_value(b, lrs_module_get_description(m) != NULL ?
+			                              lrs_module_get_description(m) : "");
+			json_builder_set_member_name(b, "version");
+			json_builder_add_string_value(b, lrs_module_get_version(m) != NULL ?
+			                              lrs_module_get_version(m) : "");
+			json_builder_set_member_name(b, "path");
+			json_builder_add_string_value(b, lrs_module_get_path(m) != NULL ? lrs_module_get_path(m) : "");
+			json_builder_set_member_name(b, "priority");
+			json_builder_add_int_value(b, lrs_module_get_priority(m));
+			json_builder_set_member_name(b, "active");
+			json_builder_add_boolean_value(b, lrs_module_is_active(m));
+			json_builder_end_object(b);
+		}
+		json_builder_end_array(b);
+		json_builder_set_member_name(b, "errors");
+		json_builder_begin_array(b);
+		for (i = 0; errors[i] != NULL; i++)
+			json_builder_add_string_value(b, errors[i]);
+		json_builder_end_array(b);
+		json_builder_end_object(b);
+		doc = json_builder_get_root(b);
+		print_document(doc);
+		return errors[0] != NULL ? EXIT_CONFIG : EXIT_OK;
+	}
+	if (modules->len == 0)
+		g_print("no modules loaded\n");
+	for (i = 0; i < modules->len; i++) {
+		LrsModule *m = g_ptr_array_index(modules, i);
+
+		g_print("%-20s %-8s %s (%s)\n", lrs_module_get_name(m),
+		        lrs_module_is_active(m) ? "active" : "inactive",
+		        lrs_module_get_description(m) != NULL ? lrs_module_get_description(m) : "",
+		        lrs_module_get_path(m) != NULL ? lrs_module_get_path(m) : "built in");
+	}
+	for (i = 0; errors[i] != NULL; i++)
+		g_printerr("error: %s\n", errors[i]);
+	return errors[0] != NULL ? EXIT_CONFIG : EXIT_OK;
+}
+
+static gint
+cmd_health(void)
+{
+	g_autoptr(JsonNode) doc = NULL;
+	g_autoptr(GError) error = NULL;
+	JsonArray *engines;
+	guint i;
+
+	if (remote_server() != NULL) {
+		doc = remote_get("/api/v1/stats", &error);
+		if (doc == NULL)
+			return report_error(error, exit_code_for(error));
+	} else {
+		g_autoptr(LrsContext) context = NULL;
+		g_autoptr(GPtrArray) list = NULL;
+		gint code = 0;
+
+		g_printerr("libresearch: health is per process; use --server to see a running instance\n");
+		context = build_context(&code);
+		if (context == NULL)
+			return code;
+		list = lrs_context_list_engines(context);
+		doc = lrs_engines_to_json(list, lrs_context_get_health(context));
+	}
+	if (is_machine_format()) {
+		print_document(doc);
+		return EXIT_OK;
+	}
+	engines = json_object_get_array_member(json_node_get_object(doc), "engines");
+	g_print("%-18s %8s %8s %8s %10s  %s\n", "ENGINE", "ATTEMPTS", "SUCCESS", "LATENCY", "SUSPENDED", "LAST");
+	for (i = 0; i < json_array_get_length(engines); i++) {
+		JsonObject *e = json_array_get_object_element(engines, i);
+		JsonObject *h = json_object_has_member(e, "health") ? json_object_get_object_member(e, "health") : NULL;
+
+		if (h == NULL)
+			continue;
+		g_print("%-18s %8" G_GINT64_FORMAT " %7.0f%% %6" G_GINT64_FORMAT "ms %10s  %s\n",
+		        json_object_get_string_member(e, "id"),
+		        json_object_get_int_member(h, "attempts"),
+		        json_object_get_double_member(h, "success_rate") * 100.0,
+		        json_object_get_int_member(h, "avg_latency_ms"),
+		        json_object_get_boolean_member(h, "suspended") ? "yes" : "no",
+		        json_object_get_null_member(h, "last_state") ? "-" :
+		        json_object_get_string_member(h, "last_state"));
+	}
+	return EXIT_OK;
+}
+
+static gint
+cmd_config(
+	const gchar  *action
+){
+	g_autoptr(GError) error = NULL;
+	g_autoptr(LrsConfig) config = NULL;
+
+	if (g_strcmp0(action, "defaults") == 0) {
+		g_autofree gchar *text = lrs_config_generate_defaults();
+
+		print_text(text);
+		return EXIT_OK;
+	}
+	if (g_strcmp0(action, "reference") == 0) {
+		g_autofree gchar *text = lrs_config_generate_reference();
+
+		print_text(text);
+		return EXIT_OK;
+	}
+	if (g_strcmp0(action, "paths") == 0) {
+		g_autofree gchar *user = lrs_config_get_user_dir();
+		g_autofree gchar *cache_dir = NULL;
+
+		config = lrs_config_new();
+		cache_dir = lrs_config_get_cache_dir(config);
+		g_print("system config: %s/libresearch/config.yaml\n", LRS_SYSCONFDIR);
+		g_print("user config:   %s/config.yaml\n", user);
+		g_print("config script: %s/config.c\n", user);
+		g_print("user engines:  %s/engines/\n", user);
+		g_print("plugins:       %s/plugins/\n", user);
+		g_print("themes:        %s/themes/\n", user);
+		g_print("modules:       %s\n", LRS_MODULEDIR);
+		g_print("cache:         %s\n", cache_dir);
+		return EXIT_OK;
+	}
+	if (g_strcmp0(action, "check") != 0 && g_strcmp0(action, "dump") != 0) {
+		g_printerr("libresearch: config needs one of check, dump, defaults, reference, paths\n");
+		return EXIT_USAGE;
+	}
+
+	config = lrs_context_load_config(opt.config_path, (const gchar * const *)opt.sets, &error);
+	if (config == NULL)
+		return report_error(error, EXIT_CONFIG);
+
+	if (g_strcmp0(action, "dump") == 0) {
+		g_autofree gchar *text = lrs_config_dump(config, TRUE);
+
+		print_text(text);
+		return EXIT_OK;
+	}
+
+	/* check: build everything once and report every warning */
+	{
+		g_autoptr(LrsContext) context = lrs_context_new(config, NULL, LRS_CONTEXT_NONE, &error);
+		const gchar * const *sources = lrs_config_get_sources(config);
+		const gchar * const *warnings;
+		g_autoptr(GPtrArray) engines = NULL;
+		guint enabled = 0;
+		guint i;
+
+		if (context == NULL)
+			return report_error(error, EXIT_CONFIG);
+		warnings = lrs_context_get_warnings(context);
+		engines = lrs_context_list_engines(context);
+		for (i = 0; i < engines->len; i++)
+			enabled += lrs_engine_get_enabled(g_ptr_array_index(engines, i)) ? 1 : 0;
+		g_print("sources:");
+		if (sources[0] == NULL)
+			g_print(" (built-in defaults)");
+		for (i = 0; sources[i] != NULL; i++)
+			g_print(" %s", sources[i]);
+		g_print("\nengines: %u (%u enabled)\n", engines->len, enabled);
+		for (i = 0; warnings[i] != NULL; i++)
+			g_print("warning: %s\n", warnings[i]);
+		if (warnings[0] != NULL)
+			return EXIT_CONFIG;
+		g_print("configuration OK\n");
+		return EXIT_OK;
+	}
+}
+
+static gint
+cmd_schema(
+	const gchar  *which
+){
+	g_autofree gchar *path = g_strdup_printf("/org/libresearch/schema/%s.schema.json",
+	                                         which != NULL ? which : "search");
+	g_autoptr(GBytes) data = g_resources_lookup_data(path, 0, NULL);
+
+	if (data == NULL) {
+		g_printerr("libresearch: no schema '%s' (search, fetch, engines, bangs)\n", which);
+		return EXIT_USAGE;
+	}
+	fwrite(g_bytes_get_data(data, NULL), 1, g_bytes_get_size(data), stdout);
+	return EXIT_OK;
+}
+
+/* ------------------------------------------------------------------------ */
+/* main                                                                     */
+/* ------------------------------------------------------------------------ */
+
+static gchar *
+command_help(
+	const Command  *command
+){
+	g_autoptr(GOptionContext) ctx = NULL;
+	g_autofree gchar *summary = g_strdup_printf("%s", command->summary);
+	g_autofree gchar *usage = g_strdup_printf("%s %s", command->name, command->args);
+	g_autofree gchar *examples = g_strdup_printf("Examples:\n%s", command->examples);
+	GOptionGroup *group;
+
+	ctx = g_option_context_new(usage);
+	g_option_context_set_summary(ctx, summary);
+	g_option_context_set_description(ctx, examples);
+	g_option_context_add_main_entries(ctx, global_entries, NULL);
+	group = g_option_group_new("output", "Output options:", "Show output options", NULL, NULL);
+	g_option_group_add_entries(group, output_entries);
+	g_option_context_add_group(ctx, group);
+	if (command->search_opts) {
+		group = g_option_group_new("search", "Search options:", "Show search options", NULL, NULL);
+		g_option_group_add_entries(group, search_entries);
+		g_option_context_add_group(ctx, group);
+	}
+	if (command->fetch_opts) {
+		group = g_option_group_new("fetch", "Fetch options:", "Show fetch options", NULL, NULL);
+		g_option_group_add_entries(group, fetch_entries);
+		g_option_context_add_group(ctx, group);
+	}
+	return g_option_context_get_help(ctx, FALSE, NULL);
+}
+
+int
+main(
+	int     argc,
+	char  **argv
+){
+	g_autoptr(GOptionContext) ctx = NULL;
+	g_autoptr(GError) error = NULL;
+	const Command *command = NULL;
+	GOptionGroup *group;
+	gint i;
+
+	setlocale(LC_ALL, "");
+	g_log_set_default_handler(log_handler, NULL);
+
+	/* the first argument naming a command selects the option set */
+	for (i = 1; i < argc; i++) {
+		if (argv[i][0] != '-' && (command = find_command(argv[i])) != NULL)
+			break;
+		if (g_strcmp0(argv[i], "--") == 0)
+			break;
+	}
+
+	ctx = g_option_context_new("COMMAND [ARGS]");
+	g_option_context_set_help_enabled(ctx, FALSE);
+	g_option_context_add_main_entries(ctx, global_entries, NULL);
+	group = g_option_group_new("output", "Output options:", "Show output options", NULL, NULL);
+	g_option_group_add_entries(group, output_entries);
+	g_option_context_add_group(ctx, group);
+	group = g_option_group_new("search", "Search options:", "Show search options", NULL, NULL);
+	g_option_group_add_entries(group, search_entries);
+	g_option_context_add_group(ctx, group);
+	group = g_option_group_new("fetch", "Fetch options:", "Show fetch options", NULL, NULL);
+	g_option_group_add_entries(group, fetch_entries);
+	g_option_context_add_group(ctx, group);
+
+	/* --help / -h are handled by us so every command gets examples */
+	for (i = 1; i < argc; i++) {
+		if (g_strcmp0(argv[i], "--help") == 0 || g_strcmp0(argv[i], "-h") == 0) {
+			g_autofree gchar *help = command != NULL ? command_help(command) : general_help();
+
+			print_text(help);
+			return EXIT_OK;
+		}
+		if (g_strcmp0(argv[i], "--") == 0)
+			break;
+	}
+
+	if (!g_option_context_parse(ctx, &argc, &argv, &error)) {
+		g_printerr("libresearch: %s (try --help)\n", error->message);
+		return EXIT_USAGE;
+	}
+	if (opt.verbose)
+		g_setenv("G_MESSAGES_DEBUG", "all", TRUE);
+	if (opt.version) {
+		g_print("libresearch %s (%s)\n", LRS_VERSION, LRS_GIT_SHA);
+		return EXIT_OK;
+	}
+	if (opt.license) {
+		fputs(license_text, stdout);
+		return EXIT_OK;
+	}
+
+	/* output format */
+	if (opt.as_json)
+		output_format = LRS_OUTPUT_FORMAT_JSON;
+	else if (opt.as_jsonl)
+		output_format = LRS_OUTPUT_FORMAT_JSONL;
+	else if (opt.as_yaml)
+		output_format = LRS_OUTPUT_FORMAT_YAML;
+	else if (opt.as_plain)
+		output_format = LRS_OUTPUT_FORMAT_PLAIN;
+	else if (opt.format != NULL && !lrs_output_format_from_string(opt.format, &output_format)) {
+		g_printerr("libresearch: unknown format '%s' (plain, json, jsonl, yaml, csv, rss)\n", opt.format);
+		return EXIT_USAGE;
+	}
+	if (opt.fields != NULL) {
+		field_list = g_strsplit(opt.fields, ",", -1);
+		for (i = 0; field_list[i] != NULL; i++)
+			g_strstrip(field_list[i]);
+		if (!lrs_serialize_validate_fields((const gchar * const *)field_list, &error)) {
+			g_printerr("libresearch: %s\n", error->message);
+			return EXIT_USAGE;
+		}
+	}
+
+	/* after parsing argv[1] is the command, argv[2..] its arguments */
+	if (argc < 2) {
+		g_autofree gchar *help = general_help();
+
+		g_printerr("%s", help);
+		return EXIT_USAGE;
+	}
+	command = find_command(argv[1]);
+	if (command == NULL) {
+		g_printerr("libresearch: unknown command '%s' (try --help)\n", argv[1]);
+		return EXIT_USAGE;
+	}
+
+	if (g_strcmp0(command->name, "search") == 0 || g_strcmp0(command->name, "infobox") == 0) {
+		g_autofree gchar *text = join_args(argc, argv, 2);
+
+		return cmd_search(text, g_strcmp0(command->name, "infobox") == 0);
+	}
+	if (g_strcmp0(command->name, "fetch") == 0)
+		return cmd_fetch(argc > 2 ? argv[2] : NULL);
+	if (g_strcmp0(command->name, "engines") == 0)
+		return cmd_engines();
+	if (g_strcmp0(command->name, "bangs") == 0)
+		return cmd_bangs();
+	if (g_strcmp0(command->name, "modules") == 0)
+		return cmd_modules();
+	if (g_strcmp0(command->name, "health") == 0)
+		return cmd_health();
+	if (g_strcmp0(command->name, "config") == 0)
+		return cmd_config(argc > 2 ? argv[2] : "check");
+	if (g_strcmp0(command->name, "schema") == 0)
+		return cmd_schema(argc > 2 ? argv[2] : NULL);
+	if (g_strcmp0(command->name, "help") == 0) {
+		const Command *topic = argc > 2 ? find_command(argv[2]) : NULL;
+		g_autofree gchar *help = topic != NULL ? command_help(topic) : general_help();
+
+		print_text(help);
+		return EXIT_OK;
+	}
+	return EXIT_USAGE;
+}

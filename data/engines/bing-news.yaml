@@ -1,0 +1,19 @@
+# Bing News as RSS. Links are click-trackers carrying the target in "url".
+id: bing-news
+name: Bing News
+description: Microsoft Bing news
+homepage: https://www.bing.com/news
+categories: [news]
+format: xml
+url: "https://www.bing.com/news/search?q={query}&format=rss&first={offset}&setlang={lang_short}&cc={region}"
+paging: { start: 1, step: 10 }
+results: "//item"
+fields:
+  url: "link"
+  title: "title"
+  snippet: "description"
+  published: "pubDate"
+  thumbnail: "*[local-name()='Image']"
+  author: "*[local-name()='Source']"
+unwrap:
+  - param: url

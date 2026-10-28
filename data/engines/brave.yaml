@@ -1,0 +1,19 @@
+# Brave Search's server-rendered results page.
+id: brave
+name: Brave Search
+description: Brave's independent web index
+homepage: https://search.brave.com
+categories: [web]
+format: html
+url: "https://search.brave.com/search?q={query}&offset={page0}&source=web&tf={time_range}&safesearch={safesearch}"
+paging: { start: 0, step: 1 }
+time_range: { day: pd, week: pw, month: pm, year: py }
+safesearch: { off: "off", moderate: "moderate", strict: "strict" }
+results: "//div[contains(concat(' ', normalize-space(@class), ' '), ' snippet ') and @data-type='web']"
+fields:
+  url: ".//div[contains(@class,'result-content')]/a/@href"
+  title: ".//div[contains(@class,'search-snippet-title')]"
+  snippet: ".//div[contains(@class,'generic-snippet')]/div[contains(@class,'content')]"
+  thumbnail: ".//div[contains(@class,'thumbnail')]//img/@src"
+block_markers: ["captcha", "Please verify you are a human", "rate limited"]
+expect_markers: ["data-type=\"web\""]

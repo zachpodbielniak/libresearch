@@ -1,0 +1,17 @@
+# Bing web results. Result links are Bing click-trackers carrying the
+# target as base64 in "u=a1..."; they are unwrapped automatically.
+id: bing
+name: Bing
+description: Microsoft Bing web results
+homepage: https://www.bing.com
+categories: [web]
+format: html
+url: "https://www.bing.com/search?q={query}&first={offset}&setlang={lang_short}&cc={region}"
+paging: { start: 1, step: 10 }
+results: "//li[contains(concat(' ', normalize-space(@class), ' '), ' b_algo ')]"
+fields:
+  url: ".//h2/a/@href"
+  title: ".//h2/a"
+  snippet: [".//div[contains(@class,'b_caption')]//p", ".//p"]
+block_markers: ["/challenge/verify", "captcha"]
+expect_markers: ["b_results"]

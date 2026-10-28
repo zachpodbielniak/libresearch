@@ -1,0 +1,16 @@
+# Startpage: Google results through a privacy proxy.
+id: startpage
+name: Startpage
+description: Startpage (Google results without tracking)
+homepage: https://www.startpage.com
+categories: [web]
+format: html
+url: "https://www.startpage.com/sp/search?q={query}&page={page}&language={lang_short}"
+paging: { start: 1, step: 1 }
+results: "//div[contains(@class,'w-gl__result') or contains(concat(' ', normalize-space(@class), ' '), ' result ')]"
+fields:
+  url: ".//a[contains(@class,'result-link') or contains(@class,'w-gl__result-title')]/@href"
+  title: [".//h2", ".//h3", ".//a[contains(@class,'result-title')]"]
+  snippet: ".//p[contains(@class,'description')]"
+block_markers: ["Startpage Captcha", "\"challenge\":{", "/sp/captcha"]
+expect_markers: ["w-gl__result"]

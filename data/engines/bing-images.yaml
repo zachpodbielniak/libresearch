@@ -1,0 +1,19 @@
+# Bing images. Each tile carries a JSON document in its "m" attribute with
+# the page (purl), the full image (murl), the thumbnail (turl) and title.
+id: bing-images
+name: Bing Images
+description: Microsoft Bing image search
+homepage: https://www.bing.com/images
+categories: [images]
+format: html
+url: "https://www.bing.com/images/async?q={query}&async=content&first={offset}&count=35&setlang={lang_short}"
+paging: { start: 1, step: 35 }
+max_results: 35
+results: "//a[contains(concat(' ', normalize-space(@class), ' '), ' iusc ')]"
+fields:
+  url: { xpath: "@m", json: purl }
+  title: [{ xpath: "@m", json: t }, "@aria-label"]
+  image: { xpath: "@m", json: murl }
+  thumbnail: { xpath: "@m", json: turl }
+block_markers: ["captcha"]
+expect_markers: ["dgControl"]

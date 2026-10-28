@@ -1,0 +1,9 @@
+[submodule "deps/htmx-glib"]
+	path = deps/htmx-glib
+	url = git@git-ssh.podbielniak.com:zachpodbielniak/htmx-glib.git
+[submodule "deps/yaml-glib"]
+	path = deps/yaml-glib
+	url = git@gitlab.com:copyleft-games/yaml-glib.git
+[submodule "deps/crispy"]
+	path = deps/crispy
+	url = git@git-ssh.podbielniak.com:zachpodbielniak/crispy.git

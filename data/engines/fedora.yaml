@@ -1,0 +1,16 @@
+# Fedora package sources (dist-git) search.
+id: fedora
+name: Fedora packages
+description: Fedora package repositories (src.fedoraproject.org)
+homepage: https://packages.fedoraproject.org
+categories: [code]
+format: json
+url: "https://src.fedoraproject.org/api/0/projects?pattern=*{query}*&namespace=rpms&fork=false&short=0&per_page=15&page={page}"
+results: "projects"
+fields:
+  url: "https://packages.fedoraproject.org/pkgs/{name}/"
+  title: "name"
+  snippet: "description"
+  published: "{date_modified|date}"
+  extra:
+    source: "full_url"

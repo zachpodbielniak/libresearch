@@ -1,0 +1,18 @@
+# Stack Overflow questions through the Stack Exchange API.
+id: stackoverflow
+name: Stack Overflow
+description: Stack Overflow questions
+homepage: https://stackoverflow.com
+categories: [code]
+format: json
+url: "https://api.stackexchange.com/2.3/search/advanced?q={query}&site=stackoverflow&page={page}&pagesize=15&order=desc&sort=relevance"
+results: "items"
+fields:
+  url: "link"
+  title: "title"
+  author: "owner.display_name"
+  extra:
+    score: "score"
+    answers: "answer_count"
+    answered: "is_answered"
+    tags: "tags"

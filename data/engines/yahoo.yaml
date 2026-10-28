@@ -1,0 +1,21 @@
+# Yahoo web results. Disabled by default: Yahoo rejects many automated
+# clients outright (HTTP 500), so enable it only if it works from your
+# network or proxy.
+id: yahoo
+name: Yahoo
+description: Yahoo web results
+homepage: https://search.yahoo.com
+categories: [web]
+enabled: false
+format: html
+url: "https://search.yahoo.com/search?p={query}&b={offset}"
+paging: { start: 1, step: 10 }
+results: "//div[contains(@class,'algo-sr')]"
+fields:
+  url: ".//div[contains(@class,'compTitle')]//a/@href"
+  title: [".//h3[contains(@class,'title')]//span", ".//h3[contains(@class,'title')]"]
+  snippet: ".//div[contains(@class,'compText')]//p"
+unwrap:
+  - regex: "/RU=([^/]+)/R"
+block_markers: ["captcha"]
+expect_markers: ["algo-sr"]

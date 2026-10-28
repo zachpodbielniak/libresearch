@@ -1,0 +1,17 @@
+# Federation: query a SearXNG (or another libresearch, which answers the
+# same format) instance's JSON API. Needs an instance URL.
+id: searxng
+name: SearXNG
+description: Results from a SearXNG or libresearch instance
+homepage: https://docs.searxng.org
+categories: [web]
+format: json
+url: "{instance}/search?q={query}&format=json&pageno={page}&language={lang}"
+instance: ""
+results: "results"
+fields:
+  url: "url"
+  title: "title"
+  snippet: "content"
+  thumbnail: "thumbnail"
+  published: "publishedDate"

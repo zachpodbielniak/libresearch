@@ -1,0 +1,18 @@
+# Wikipedia full-text search through the MediaWiki API.
+id: wikipedia
+name: Wikipedia
+description: Wikipedia articles
+homepage: https://www.wikipedia.org
+categories: [web]
+format: json
+url: "https://{lang_short}.wikipedia.org/w/api.php?action=query&list=search&srsearch={query}&format=json&srlimit=10&sroffset={offset}&utf8=1"
+paging: { start: 0, step: 10 }
+user_agent: "libresearch/{version} (metasearch; https://gitlab.com/zachpodbielniak/libresearch)"
+weight: 0.8
+max_results: 10
+results: "query.search"
+fields:
+  url: "https://{$lang_short}.wikipedia.org/wiki/{title|underscore|urlencode}"
+  title: "title"
+  snippet: "snippet"
+  published: "timestamp"

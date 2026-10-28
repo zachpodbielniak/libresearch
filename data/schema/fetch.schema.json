@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "libresearch.fetch/1",
+  "title": "libresearch fetched page",
+  "type": "object",
+  "required": ["schema", "url", "title", "description", "content_type", "length", "truncated", "text"],
+  "properties": {
+    "schema": { "const": "libresearch.fetch/1" },
+    "url": { "type": "string", "description": "final URL after redirects" },
+    "title": { "type": ["string", "null"] },
+    "description": { "type": ["string", "null"] },
+    "content_type": { "type": ["string", "null"] },
+    "length": { "type": "integer", "description": "characters in text" },
+    "truncated": { "type": "boolean" },
+    "text": { "type": "string", "description": "readable text, paragraphs separated by blank lines" }
+  }
+}

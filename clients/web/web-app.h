@@ -1,0 +1,263 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* web-app.h - libresearchd: shared web application state and helpers */
+
+#ifndef LRS_WEB_APP_H
+#define LRS_WEB_APP_H
+
+#include <libresearch.h>
+#include <htmx-glib.h>
+
+G_BEGIN_DECLS
+
+/*
+ * The web application wraps one LrsContext (swapped atomically on reload)
+ * and registers every route on an HtmxServer. Pages, the REST API and the
+ * SearXNG-compatible endpoint all build an LrsQuery from the request with
+ * web_query_from_request() and call the same LrsSearchService.
+ */
+
+typedef struct _WebApp WebApp;
+
+/**
+ * WebPrefs:
+ * @theme: theme name
+ * @accent: accent name
+ * @category: default category
+ * @safesearch: safe-search level
+ * @language: (nullable): language tag
+ * @new_tab: open results in a new tab
+ * @infinite: load more results in place
+ * @autocomplete: show suggestions
+ * @image_proxy: route thumbnails through /proxy
+ * @disabled_engines: (array zero-terminated=1): engine ids to skip
+ * @blocked: (array zero-terminated=1): domains to hide
+ *
+ * A visitor's preferences, from the "lrs_prefs" cookie over the instance
+ * defaults. Every value is validated when read.
+ */
+typedef struct
+{
+	gchar          *theme;
+	gchar          *accent;
+	LrsCategory     category;
+	LrsSafesearch   safesearch;
+	gchar          *language;
+	gboolean        new_tab;
+	gboolean        infinite;
+	gboolean        autocomplete;
+	gboolean        image_proxy;
+	gchar         **disabled_engines;
+	gchar         **blocked;
+} WebPrefs;
+
+struct _WebApp
+{
+	HtmxServer         *server;
+	LrsContext         *context;      /* current; replaced on reload */
+	LrsSearchService   *service;
+	gchar              *config_path;
+	gchar             **overrides;
+	LrsContextFlags     flags;
+	GHashTable         *themes;       /* name -> css */
+	gchar              *themes_css;   /* every theme concatenated */
+	HtmxRateLimiter    *limit_search;
+	HtmxRateLimiter    *limit_api;
+	HtmxRateLimiter    *limit_proxy;
+	guint               sweep_source;
+	gint64              started;
+};
+
+/* web-app.c */
+WebApp *
+web_app_new(
+	LrsConfig        *config,
+	const gchar      *config_path,
+	gchar           **overrides,
+	LrsContextFlags   flags,
+	GError          **error
+);
+
+void
+web_app_free(
+	WebApp  *app
+);
+
+gboolean
+web_app_listen(
+	WebApp       *app,
+	const gchar  *host,
+	guint16       port,
+	GError      **error
+);
+
+gboolean
+web_app_reload(
+	WebApp   *app,
+	GError  **error
+);
+
+LrsConfig *
+web_app_config(
+	WebApp  *app
+);
+
+/* web-util.c */
+void
+web_prefs_free(
+	WebPrefs  *prefs
+);
+
+G_DEFINE_AUTOPTR_CLEANUP_FUNC(WebPrefs, web_prefs_free)
+
+WebPrefs *
+web_prefs_from_request(
+	WebApp       *app,
+	HtmxRequest  *request
+);
+
+gchar *
+web_prefs_to_cookie_value(
+	const WebPrefs  *prefs
+);
+
+const gchar *
+web_cookie(
+	HtmxRequest  *request,
+	const gchar  *name
+);
+
+LrsQuery *
+web_query_from_request(
+	WebApp        *app,
+	HtmxRequest   *request,
+	WebPrefs      *prefs,
+	gboolean       html,
+	GError       **error
+);
+
+LrsLens *
+web_lens_for(
+	WebApp    *app,
+	WebPrefs  *prefs
+);
+
+gchar *
+web_client_address(
+	WebApp       *app,
+	HtmxRequest  *request
+);
+
+gchar *
+web_base_url(
+	WebApp       *app,
+	HtmxRequest  *request
+);
+
+gchar *
+web_escape(
+	const gchar  *text
+);
+
+gchar *
+web_safe_url(
+	const gchar  *url
+);
+
+gchar *
+web_proxy_url(
+	const gchar  *url
+);
+
+HtmxResponse *
+web_json_response(
+	JsonNode  *node,
+	guint      status
+);
+
+HtmxResponse *
+web_json_error(
+	guint         status,
+	const gchar  *code,
+	const gchar  *message
+);
+
+guint
+web_status_for_error(
+	const GError  *error
+);
+
+void
+web_finish_message(
+	SoupServerMessage  *message,
+	guint               status,
+	const gchar        *content_type,
+	const gchar        *body,
+	gsize               length
+);
+
+gboolean
+web_wants_json(
+	HtmxRequest  *request
+);
+
+/* web-pages.c */
+void
+web_pages_register(
+	WebApp      *app,
+	HtmxRouter  *router
+);
+
+gchar *
+web_render_error_page(
+	WebApp        *app,
+	WebPrefs      *prefs,
+	const gchar   *title,
+	const gchar   *message
+);
+
+/* web-api.c */
+void
+web_api_register(
+	WebApp      *app,
+	HtmxRouter  *router
+);
+
+HtmxResponse *
+web_api_searxng_search(
+	WebApp       *app,
+	HtmxRequest  *request
+);
+
+/* web-proxy.c */
+void
+web_proxy_register(
+	WebApp      *app,
+	HtmxRouter  *router
+);
+
+/* web-static.c */
+void
+web_static_register(
+	WebApp      *app,
+	HtmxRouter  *router
+);
+
+void
+web_themes_load(
+	WebApp  *app
+);
+
+gboolean
+web_theme_exists(
+	WebApp       *app,
+	const gchar  *name
+);
+
+GPtrArray *
+web_theme_names(
+	WebApp  *app
+);
+
+G_END_DECLS
+
+#endif /* LRS_WEB_APP_H */

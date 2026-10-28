@@ -1,0 +1,18 @@
+# Arch Linux official package search.
+id: archlinux
+name: Arch Linux packages
+description: Arch Linux official repositories
+homepage: https://archlinux.org/packages
+categories: [code]
+format: json
+url: "https://archlinux.org/packages/search/json/?q={query}&page={page}"
+max_results: 15
+results: "results"
+fields:
+  url: "https://archlinux.org/packages/{repo}/{arch}/{pkgname}/"
+  title: "pkgname"
+  snippet: "pkgdesc"
+  published: "last_update"
+  extra:
+    version: "{pkgver}-{pkgrel}"
+    repository: "repo"

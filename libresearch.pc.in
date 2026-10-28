@@ -1,0 +1,10 @@
+prefix=@PREFIX@
+libdir=@LIBDIR@
+includedir=@INCLUDEDIR@
+
+Name: libresearch
+Description: GLib/GObject metasearch engine library
+Version: @VERSION@
+Requires: @DEPS@
+Libs: -L${libdir} -lresearch-@API_VERSION@
+Cflags: -I${includedir}/libresearch-@API_VERSION@

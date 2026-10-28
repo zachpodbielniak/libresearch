@@ -1,0 +1,80 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "libresearch.search/1",
+  "title": "libresearch search response",
+  "type": "object",
+  "required": ["schema", "query", "results", "infoboxes", "engines", "suggestions", "redirect", "elapsed_ms", "created"],
+  "properties": {
+    "schema": { "const": "libresearch.search/1" },
+    "query": {
+      "type": "object",
+      "properties": {
+        "q": { "type": "string", "description": "query text after bang processing" },
+        "category": { "enum": ["web", "images", "videos", "news", "code"] },
+        "page": { "type": "integer", "minimum": 1 },
+        "language": { "type": ["string", "null"] },
+        "safesearch": { "enum": ["off", "moderate", "strict"] },
+        "time_range": { "enum": ["any", "day", "week", "month", "year"] },
+        "engines": { "type": ["array", "null"], "items": { "type": "string" } }
+      }
+    },
+    "results": {
+      "type": "array",
+      "description": "merged results, best first; --fields may omit members",
+      "items": {
+        "type": "object",
+        "properties": {
+          "url": { "type": "string" },
+          "title": { "type": "string" },
+          "snippet": { "type": ["string", "null"] },
+          "engines": { "type": "array", "items": { "type": "string" } },
+          "score": { "type": "number", "description": "weighted reciprocal-rank fusion score" },
+          "position": { "type": "integer" },
+          "category": { "type": "string" },
+          "thumbnail": { "type": ["string", "null"] },
+          "image": { "type": ["string", "null"] },
+          "published": { "type": ["string", "null"] },
+          "author": { "type": ["string", "null"] },
+          "extra": { "type": "object", "additionalProperties": { "type": "string" } }
+        }
+      }
+    },
+    "infoboxes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "provider": { "type": "string" },
+          "title": { "type": "string" },
+          "subtitle": { "type": ["string", "null"] },
+          "body": { "type": ["string", "null"] },
+          "url": { "type": ["string", "null"] },
+          "image": { "type": ["string", "null"] },
+          "swatch": { "type": ["string", "null"] },
+          "facts": { "type": "array", "items": { "type": "object", "properties": { "key": { "type": "string" }, "value": { "type": "string" } } } }
+        }
+      }
+    },
+    "engines": {
+      "type": "array",
+      "description": "one entry per selected engine",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string" },
+          "name": { "type": ["string", "null"] },
+          "state": { "enum": ["ok", "empty", "blocked", "timeout", "fetch-error", "parse-mismatch", "suspended", "cancelled"] },
+          "http_status": { "type": "integer" },
+          "results": { "type": "integer" },
+          "elapsed_ms": { "type": "integer" },
+          "cached": { "type": "boolean" },
+          "message": { "type": ["string", "null"] }
+        }
+      }
+    },
+    "suggestions": { "type": "array", "items": { "type": "string" } },
+    "redirect": { "type": ["string", "null"], "description": "set by a redirecting bang or a lucky (!) search" },
+    "elapsed_ms": { "type": "integer" },
+    "created": { "type": "integer", "description": "UNIX time" }
+  }
+}

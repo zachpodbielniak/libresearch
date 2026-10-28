@@ -1,0 +1,52 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* lrs-declarative-engine.h - engines defined entirely in YAML */
+
+#ifndef LRS_DECLARATIVE_ENGINE_H
+#define LRS_DECLARATIVE_ENGINE_H
+
+#if !defined(LRS_INSIDE) && !defined(LRS_COMPILATION)
+#error "Only <libresearch.h> can be included directly."
+#endif
+
+#include "engine/lrs-engine.h"
+
+G_BEGIN_DECLS
+
+#define LRS_TYPE_DECLARATIVE_ENGINE (lrs_declarative_engine_get_type())
+G_DECLARE_FINAL_TYPE(LrsDeclarativeEngine, lrs_declarative_engine, LRS,
+                     DECLARATIVE_ENGINE, LrsEngine)
+
+LrsEngine *
+lrs_declarative_engine_new(
+	YamlMapping  *definition,
+	const gchar  *source,
+	GError      **error
+);
+
+LrsEngine *
+lrs_declarative_engine_new_from_data(
+	const gchar  *yaml,
+	gssize        length,
+	const gchar  *source,
+	GError      **error
+);
+
+const gchar *
+lrs_declarative_engine_get_format(
+	LrsDeclarativeEngine  *self
+);
+
+const gchar *
+lrs_declarative_engine_get_var(
+	LrsDeclarativeEngine  *self,
+	const gchar           *name
+);
+
+gboolean
+lrs_engine_definition_is_complete(
+	YamlMapping  *mapping
+);
+
+G_END_DECLS
+
+#endif /* LRS_DECLARATIVE_ENGINE_H */

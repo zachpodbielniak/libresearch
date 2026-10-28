@@ -1,0 +1,32 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* light theme for libresearch: defines the 26 palette roles (see docs/themes.org) */
+
+:root[data-theme="light"]{
+	--rosewater: #b85f50;
+	--flamingo: #b05858;
+	--pink: #b0408f;
+	--mauve: #7a3ccf;
+	--red: #c0283a;
+	--maroon: #c84050;
+	--peach: #d0600a;
+	--yellow: #a87000;
+	--green: #2f8a2f;
+	--teal: #107f80;
+	--sky: #0a8ac0;
+	--sapphire: #1a80a0;
+	--blue: #2050d0;
+	--lavender: #5060d8;
+	--text: #1f1f1f;
+	--subtext1: #333333;
+	--subtext0: #4a4a4a;
+	--overlay2: #5c5c5c;
+	--overlay1: #707070;
+	--overlay0: #888888;
+	--surface2: #a8a8a8;
+	--surface1: #c4c4c4;
+	--surface0: #dedede;
+	--base: #ffffff;
+	--mantle: #f5f5f5;
+	--crust: #ebebeb;
+	color-scheme: light;
+}

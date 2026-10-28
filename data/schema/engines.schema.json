@@ -1,0 +1,41 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "libresearch.engines/1",
+  "title": "libresearch engine list",
+  "type": "object",
+  "properties": {
+    "schema": { "const": "libresearch.engines/1" },
+    "engines": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string" },
+          "name": { "type": "string" },
+          "description": { "type": ["string", "null"] },
+          "homepage": { "type": ["string", "null"] },
+          "categories": { "type": "array", "items": { "enum": ["web", "images", "videos", "news", "code"] } },
+          "enabled": { "type": "boolean" },
+          "disabled_reason": { "type": ["string", "null"] },
+          "weight": { "type": "number" },
+          "paging": { "type": "boolean" },
+          "source": { "type": ["string", "null"] },
+          "health": {
+            "type": "object",
+            "properties": {
+              "attempts": { "type": "integer" },
+              "successes": { "type": "integer" },
+              "failures": { "type": "integer" },
+              "success_rate": { "type": "number" },
+              "avg_latency_ms": { "type": "integer" },
+              "suspended": { "type": "boolean" },
+              "suspended_until": { "type": ["integer", "null"] },
+              "last_state": { "type": ["string", "null"] },
+              "last_error": { "type": ["string", "null"] }
+            }
+          }
+        }
+      }
+    }
+  }
+}

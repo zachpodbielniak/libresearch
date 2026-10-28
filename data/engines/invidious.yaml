@@ -1,0 +1,25 @@
+# YouTube through an Invidious instance's API. Needs an instance:
+#   engines: { invidious: { instance: "https://invidious.example.org" } }
+# Results link to youtube.com; set vars.link_host to link elsewhere.
+id: invidious
+name: YouTube (Invidious)
+description: YouTube videos through an Invidious instance
+homepage: https://invidious.io
+categories: [videos]
+format: json
+url: "{instance}/api/v1/search?q={query}&page={page}&type=video&sort_by=relevance"
+instance: ""
+vars:
+  link_host: "https://www.youtube.com"
+user_agent: "libresearch/{version} (metasearch)"
+results: ""
+fields:
+  url: "{$link_host}/watch?v={videoId}"
+  title: "title"
+  snippet: "description"
+  thumbnail: "videoThumbnails[0].url"
+  published: "publishedText"
+  author: "author"
+  extra:
+    duration: "{lengthSeconds|seconds}"
+    views: "viewCount"

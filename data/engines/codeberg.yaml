@@ -1,0 +1,20 @@
+# Codeberg (Forgejo) repository search. Point "instance" at any Forgejo or
+# Gitea server to search it instead.
+id: codeberg
+name: Codeberg
+description: Codeberg (Forgejo) repositories
+homepage: https://codeberg.org
+categories: [code]
+format: json
+url: "{instance}/api/v1/repos/search?q={query}&page={page}&limit=15&sort=stars&order=desc"
+instance: "https://codeberg.org"
+user_agent: "libresearch/{version}"
+results: "data"
+fields:
+  url: "html_url"
+  title: "full_name"
+  snippet: "description"
+  published: "updated_at"
+  extra:
+    stars: "stars_count"
+    language: "language"

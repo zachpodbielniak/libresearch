@@ -1,0 +1,27 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* lrs-version.h - generated from lrs-version.h.in by the build; do not edit */
+
+#ifndef LRS_VERSION_H
+#define LRS_VERSION_H
+
+#define LRS_VERSION_MAJOR (@VERSION_MAJOR@)
+#define LRS_VERSION_MINOR (@VERSION_MINOR@)
+#define LRS_VERSION_MICRO (@VERSION_MICRO@)
+#define LRS_VERSION "@VERSION@"
+#define LRS_API_VERSION "@API_VERSION@"
+
+/**
+ * LRS_CHECK_VERSION:
+ * @major: required major version
+ * @minor: required minor version
+ * @micro: required micro version
+ *
+ * Evaluates to true when the headers are at least the given version.
+ */
+#define LRS_CHECK_VERSION(major, minor, micro) \
+	(LRS_VERSION_MAJOR > (major) || \
+	 (LRS_VERSION_MAJOR == (major) && LRS_VERSION_MINOR > (minor)) || \
+	 (LRS_VERSION_MAJOR == (major) && LRS_VERSION_MINOR == (minor) && \
+	  LRS_VERSION_MICRO >= (micro)))
+
+#endif /* LRS_VERSION_H */

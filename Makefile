@@ -1,0 +1,86 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# Makefile - target and source orchestration for libresearch.
+#
+#   make                 build the library, CLI, daemon and modules
+#   make tests           build and run the hermetic GTest suite
+#   make test-live       opt-in: run every engine against the live web
+#   make install         install binaries, library, headers, data, modules
+#   make install-skills  install the /libresearch agent skill
+#   make help            list every target
+
+include config.mk
+
+.DEFAULT_GOAL := all
+
+# ---------------------------------------------------------------------------
+# Sources
+# ---------------------------------------------------------------------------
+
+LIB_SRCS := $(sort $(wildcard src/*.c src/*/*.c))
+LIB_HDRS := $(sort $(wildcard src/*.h src/*/*.h))
+LIB_OBJS := $(patsubst %.c,$(OBJDIR)/%.o,$(LIB_SRCS))
+
+LIB_RES_XML := $(OUTDIR)/include/lrs-resources.gresource.xml
+LIB_RES_C   := $(OUTDIR)/include/lrs-resources.c
+LIB_RES_OBJ := $(OBJDIR)/lrs-resources.o
+LIB_RES_FILES := $(sort $(wildcard data/engines/*.yaml data/schema/*.json)) data/bangs.yaml
+
+WEB_RES_XML := $(OUTDIR)/include/lrs-web-resources.gresource.xml
+WEB_RES_C   := $(OUTDIR)/include/lrs-web-resources.c
+WEB_RES_OBJ := $(OBJDIR)/lrs-web-resources.o
+WEB_RES_FILES := $(sort $(wildcard data/web/*.css data/web/*.js data/web/*.svg data/web/*.yaml data/web/themes/*.css))
+
+VERSION_H := $(OUTDIR)/include/lrs-version.h
+
+CLI_SRCS := $(sort $(wildcard clients/cli/*.c))
+CLI_OBJS := $(patsubst %.c,$(OBJDIR)/%.o,$(CLI_SRCS))
+WEB_SRCS := $(sort $(wildcard clients/web/*.c))
+WEB_OBJS := $(patsubst %.c,$(OBJDIR)/%.o,$(WEB_SRCS))
+
+MODULE_NAMES := $(notdir $(patsubst %/,%,$(sort $(dir $(wildcard modules/*/*.c)))))
+MODULE_SOS   := $(foreach m,$(MODULE_NAMES),$(OUTDIR)/modules/$(m).so)
+
+TEST_SRCS := $(sort $(wildcard tests/test-*.c))
+TEST_BINS := $(patsubst tests/%.c,$(OUTDIR)/tests/%,$(TEST_SRCS))
+TEST_SUPPORT_SRCS := $(sort $(wildcard tests/support/*.c))
+TEST_SUPPORT_OBJS := $(patsubst %.c,$(OBJDIR)/%.o,$(TEST_SUPPORT_SRCS))
+TEST_MODULE_SOS := $(OUTDIR)/tests/modules/test-module.so
+
+# Web client objects other than main.c, shared with the web tests so the
+# routes under test are the routes that ship.
+WEB_LIB_OBJS := $(filter-out $(OBJDIR)/clients/web/main.o,$(WEB_OBJS))
+CLI_LIB_OBJS := $(filter-out $(OBJDIR)/clients/cli/main.o,$(CLI_OBJS))
+
+STATIC_LIB := $(OUTDIR)/$(LIB_NAME).a
+SHARED_LIB := $(OUTDIR)/$(LIB_NAME).so
+CLI_BIN    := $(OUTDIR)/libresearch
+WEB_BIN    := $(OUTDIR)/libresearchd
+PC_FILE    := $(OUTDIR)/$(LIB_NAME).pc
+
+DEP_LIBS := $(YAML_GLIB_LIB) $(CRISPY_LIB)
+
+# Every object in the library and in yaml-glib is linked into the
+# executables so that modules and crispy scripts can resolve any public
+# symbol against the running host.
+HOST_LINK := $(LIB_OBJS) $(LIB_RES_OBJ) \
+             -Wl,--whole-archive $(YAML_GLIB_LIB) -Wl,--no-whole-archive \
+             $(CRISPY_LIB)
+
+.PHONY: all lib cli server modules deps gir tests test test-live test-valgrind \
+        install uninstall install-skills uninstall-skills container clean \
+        distclean help list-packages generate check-generated
+
+all: lib cli server modules
+
+lib: $(STATIC_LIB) $(SHARED_LIB) $(PC_FILE)
+cli: $(CLI_BIN)
+server: $(WEB_BIN)
+modules: $(MODULE_SOS)
+deps: dep-yaml-glib dep-htmx-glib dep-crispy
+
+include rules.mk
+
+-include $(LIB_OBJS:.o=.d) $(CLI_OBJS:.o=.d) $(WEB_OBJS:.o=.d) \
+         $(TEST_SUPPORT_OBJS:.o=.d) \
+         $(patsubst %,$(OBJDIR)/tests/%.d,$(basename $(notdir $(TEST_SRCS))))

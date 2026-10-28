@@ -1,0 +1,49 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# Built-in bangs. Type "!trigger" anywhere in a query. A bang with a url
+# redirects there ({query} is the rest of the query, URL-encoded); a bang
+# with a category and/or engines reshapes the search instead. Add or
+# override bangs with the `bangs:` list in config.yaml.
+bangs:
+  # redirects
+  - { trigger: w, name: Wikipedia, url: "https://en.wikipedia.org/wiki/Special:Search?search={query}" }
+  - { trigger: wt, name: Wiktionary, url: "https://en.wiktionary.org/wiki/Special:Search?search={query}" }
+  - { trigger: aw, name: ArchWiki, url: "https://wiki.archlinux.org/index.php?search={query}" }
+  - { trigger: osm, name: OpenStreetMap, url: "https://www.openstreetmap.org/search?query={query}" }
+  - { trigger: yt, name: YouTube, url: "https://www.youtube.com/results?search_query={query}" }
+  - { trigger: gh, name: GitHub, url: "https://github.com/search?q={query}&type=repositories" }
+  - { trigger: gl, name: GitLab, url: "https://gitlab.com/search?search={query}" }
+  - { trigger: cb, name: Codeberg, url: "https://codeberg.org/explore/repos?q={query}" }
+  - { trigger: so, name: Stack Overflow, url: "https://stackoverflow.com/search?q={query}" }
+  - { trigger: mdn, name: MDN, url: "https://developer.mozilla.org/en-US/search?q={query}" }
+  - { trigger: man, name: man pages, url: "https://man.archlinux.org/search?q={query}" }
+  - { trigger: crates, name: crates.io, url: "https://crates.io/search?q={query}" }
+  - { trigger: pypi, name: PyPI, url: "https://pypi.org/search/?q={query}" }
+  - { trigger: npm, name: npm, url: "https://www.npmjs.com/search?q={query}" }
+  - { trigger: aur, name: AUR, url: "https://aur.archlinux.org/packages?K={query}" }
+  - { trigger: fedora, name: Fedora packages, url: "https://packages.fedoraproject.org/search?query={query}" }
+  - { trigger: flathub, name: Flathub, url: "https://flathub.org/apps/search?q={query}" }
+  - { trigger: hn, name: Hacker News, url: "https://hn.algolia.com/?q={query}" }
+  - { trigger: r, name: Reddit, url: "https://old.reddit.com/search?q={query}" }
+  - { trigger: imdb, name: IMDb, url: "https://www.imdb.com/find/?q={query}" }
+  - { trigger: arxiv, name: arXiv, url: "https://arxiv.org/search/?query={query}&searchtype=all" }
+  - { trigger: ddg, name: DuckDuckGo, url: "https://duckduckgo.com/?q={query}" }
+  - { trigger: sp, name: Startpage, url: "https://www.startpage.com/do/search?q={query}" }
+  - { trigger: g, name: Google, url: "https://www.google.com/search?q={query}" }
+  - { trigger: b, name: Brave Search, url: "https://search.brave.com/search?q={query}" }
+  # categories inside libresearch
+  - { trigger: img, name: Images, category: images }
+  - { trigger: i, name: Images, category: images }
+  - { trigger: vid, name: Videos, category: videos }
+  - { trigger: v, name: Videos, category: videos }
+  - { trigger: news, name: News, category: news }
+  - { trigger: n, name: News, category: news }
+  - { trigger: code, name: Code, category: code }
+  - { trigger: c, name: Code, category: code }
+  # single engines inside libresearch
+  - { trigger: ghr, name: GitHub repositories, category: code, engines: [github] }
+  - { trigger: rs, name: Rust crates, category: code, engines: [crates] }
+  - { trigger: py, name: Python packages, category: code, engines: [pypi] }
+  - { trigger: js, name: npm packages, category: code, engines: [npm] }
+  - { trigger: pkg, name: Linux packages, category: code, engines: [archlinux, fedora] }
+  - { trigger: wiki, name: Wikipedia articles, category: web, engines: [wikipedia] }

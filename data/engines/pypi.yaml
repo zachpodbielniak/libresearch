@@ -1,0 +1,19 @@
+# PyPI exact-name lookup. PyPI's search page is behind a JavaScript
+# challenge, so this engine answers when the query is a package name.
+id: pypi
+name: PyPI
+description: Python packages (exact name lookup)
+homepage: https://pypi.org
+categories: [code]
+format: json
+url: "https://pypi.org/pypi/{query}/json"
+paging: false
+results: "info"
+fields:
+  url: ["package_url", "https://pypi.org/project/{name}/"]
+  title: "name"
+  snippet: "summary"
+  author: "author"
+  extra:
+    version: "version"
+    homepage: "home_page"

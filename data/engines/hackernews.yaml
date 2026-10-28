@@ -1,0 +1,20 @@
+# Hacker News stories through the Algolia API.
+id: hackernews
+name: Hacker News
+description: Hacker News stories (Algolia)
+homepage: https://news.ycombinator.com
+categories: [news, code]
+format: json
+url: "https://hn.algolia.com/api/v1/search?query={query}&page={page0}&tags=story&hitsPerPage=20"
+weight: 0.7
+results: "hits"
+fields:
+  url: ["url", "https://news.ycombinator.com/item?id={objectID}"]
+  title: "title"
+  snippet: "story_text"
+  published: "created_at"
+  author: "author"
+  extra:
+    points: "points"
+    comments: "num_comments"
+    discussion: "https://news.ycombinator.com/item?id={objectID}"

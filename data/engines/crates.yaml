@@ -1,0 +1,19 @@
+# crates.io (Rust packages). crates.io requires an identifying User-Agent.
+id: crates
+name: crates.io
+description: Rust crates
+homepage: https://crates.io
+categories: [code]
+format: json
+url: "https://crates.io/api/v1/crates?q={query}&page={page}&per_page=15"
+user_agent: "libresearch/{version} (metasearch; https://gitlab.com/zachpodbielniak/libresearch)"
+results: "crates"
+fields:
+  url: "https://crates.io/crates/{id}"
+  title: "name"
+  snippet: "description"
+  published: "updated_at"
+  extra:
+    version: ["default_version", "max_version"]
+    downloads: "downloads"
+    repository: "repository"

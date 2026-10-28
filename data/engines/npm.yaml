@@ -1,0 +1,18 @@
+# npm registry search.
+id: npm
+name: npm
+description: JavaScript packages on npm
+homepage: https://www.npmjs.com
+categories: [code]
+format: json
+url: "https://registry.npmjs.org/-/v1/search?text={query}&size=15&from={offset}"
+paging: { start: 0, step: 15 }
+results: "objects"
+fields:
+  url: ["package.links.npm", "https://www.npmjs.com/package/{package.name}"]
+  title: "package.name"
+  snippet: "package.description"
+  published: "package.date"
+  extra:
+    version: "package.version"
+    repository: "package.links.repository"

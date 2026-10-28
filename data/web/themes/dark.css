@@ -1,0 +1,32 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* dark theme for libresearch: defines the 26 palette roles (see docs/themes.org) */
+
+:root[data-theme="dark"]{
+	--rosewater: #f0d0c8;
+	--flamingo: #e8b4b4;
+	--pink: #e0a0d0;
+	--mauve: #b48ee8;
+	--red: #f07070;
+	--maroon: #e08888;
+	--peach: #f0a060;
+	--yellow: #e8c860;
+	--green: #80c880;
+	--teal: #60c8b8;
+	--sky: #70c0e0;
+	--sapphire: #60a8e0;
+	--blue: #70a0f0;
+	--lavender: #a0a8f0;
+	--text: #e6e6e6;
+	--subtext1: #cfcfcf;
+	--subtext0: #b8b8b8;
+	--overlay2: #9a9a9a;
+	--overlay1: #828282;
+	--overlay0: #6a6a6a;
+	--surface2: #4a4a4a;
+	--surface1: #3a3a3a;
+	--surface0: #2c2c2c;
+	--base: #171717;
+	--mantle: #121212;
+	--crust: #0c0c0c;
+	color-scheme: dark;
+}

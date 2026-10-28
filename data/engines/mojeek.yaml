@@ -1,0 +1,17 @@
+# Mojeek: an independent crawler-based index.
+id: mojeek
+name: Mojeek
+description: Mojeek's independent web index
+homepage: https://www.mojeek.com
+categories: [web]
+format: html
+url: "https://www.mojeek.com/search?q={query}&s={offset}&lb={lang_short}"
+paging: { start: 1, step: 10 }
+results: "//ul[contains(@class,'results-standard')]/li"
+fields:
+  url: ".//a[contains(@class,'title')]/@href"
+  title: ".//a[contains(@class,'title')]"
+  snippet: ".//p[contains(@class,'s')]"
+block_markers: ["<title>Captcha</title>", "JavaScript is required to complete this challenge", "403 - Forbidden"]
+empty_markers: ["No pages found matching"]
+expect_markers: ["results-standard"]

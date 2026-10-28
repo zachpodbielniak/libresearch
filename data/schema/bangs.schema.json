@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "libresearch.bangs/1",
+  "title": "libresearch bang list",
+  "type": "object",
+  "properties": {
+    "schema": { "const": "libresearch.bangs/1" },
+    "bangs": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "trigger": { "type": "string" },
+          "name": { "type": "string" },
+          "url": { "type": ["string", "null"], "description": "redirect template; {query} is the URL-encoded rest of the query" },
+          "category": { "type": ["string", "null"] },
+          "engines": { "type": ["array", "null"], "items": { "type": "string" } }
+        }
+      }
+    }
+  }
+}

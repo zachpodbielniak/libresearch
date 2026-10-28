@@ -1,0 +1,32 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* nord theme for libresearch: defines the 26 palette roles (see docs/themes.org) */
+
+:root[data-theme="nord"]{
+	--rosewater: #d08770;
+	--flamingo: #bf616a;
+	--pink: #b48ead;
+	--mauve: #b48ead;
+	--red: #bf616a;
+	--maroon: #bf616a;
+	--peach: #d08770;
+	--yellow: #ebcb8b;
+	--green: #a3be8c;
+	--teal: #8fbcbb;
+	--sky: #88c0d0;
+	--sapphire: #81a1c1;
+	--blue: #5e81ac;
+	--lavender: #b48ead;
+	--text: #eceff4;
+	--subtext1: #e5e9f0;
+	--subtext0: #d8dee9;
+	--overlay2: #a3abb9;
+	--overlay1: #8790a0;
+	--overlay0: #6c7689;
+	--surface2: #4c566a;
+	--surface1: #434c5e;
+	--surface0: #3b4252;
+	--base: #2e3440;
+	--mantle: #292e39;
+	--crust: #242933;
+	color-scheme: dark;
+}
