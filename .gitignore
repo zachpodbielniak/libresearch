@@ -1,0 +1,11 @@
+build/
+trees/
+*.o
+*.d
+*.so
+*.a
+*.gir
+*.typelib
+*.pc
+/data/libresearch-resources.c
+/data/libresearch-resources.h
