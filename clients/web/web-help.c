@@ -404,7 +404,8 @@ section_tools(
 	g_autofree gchar *cli = g_strdup_printf(
 		"libresearch --server %s search --json 'rust async runtime'\n"
 		"libresearch --server %s fetch --plain https://example.org/article\n"
-		"libresearch --server %s fetch --archive https://example.org/gone   # Wayback copy if dead", base, base, base);
+		"libresearch --server %s fetch --archive https://example.org/gone   # Wayback copy if dead\n"
+		"libresearch --server %s search --fzf emacs   # pick results in fzf, read them", base, base, base, base);
 	g_autofree gchar *base_escaped = web_escape(base);
 
 	open_section(out, "tools", "Browser, API &amp; CLI", NULL);

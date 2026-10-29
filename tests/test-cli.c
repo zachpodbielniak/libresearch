@@ -4,6 +4,7 @@
 #include "support/lrs-test-support.h"
 #include "web-app.h"
 
+#include <glib/gstdio.h>
 #include <string.h>
 
 /*
@@ -25,6 +26,7 @@ fixture_setup(
 	gconstpointer   data
 ){
 	g_autofree gchar *yaml = NULL;
+	g_autofree gchar *links = NULL;
 
 	(void)data;
 	f->server = lrs_test_server_new();
@@ -34,6 +36,12 @@ fixture_setup(
 	lrs_test_server_add(f->server, "/none", 200, "application/json", "{\"results\":[]}");
 	lrs_test_server_add(f->server, "/broken", 500, "text/plain", "boom");
 	lrs_test_server_add_fixture(f->server, "/article", 200, "text/html", "pages/article.html");
+	lrs_test_server_add_fixture(f->server, "/second", 200, "text/html", "pages/article.html");
+	/* results that point back at this server, for search --fzf to read */
+	links = g_strdup_printf("{\"results\":[{\"url\":\"%s/article\",\"title\":\"Article\\tone\","
+	                        "\"snippet\":\"line\\nbreak\"},{\"url\":\"%s/second\",\"title\":\"Second\"}]}",
+	                        lrs_test_server_base(f->server), lrs_test_server_base(f->server));
+	lrs_test_server_add(f->server, "/links", 200, "application/json", links);
 	yaml = g_strdup_printf(
 		"cache:\n  enabled: false\nsearch:\n  infoboxes: false\n  autocomplete: none\n"
 		"plugins:\n  enabled: false\n"
@@ -43,8 +51,11 @@ fixture_setup(
 		"  empty:\n    categories: [web]\n    format: json\n    url: \"%s/none?q={query}\"\n"
 		"    results: results\n    fields: { url: url, title: title }\n"
 		"  broken:\n    categories: [web]\n    format: json\n    url: \"%s/broken?q={query}\"\n"
-		"    results: results\n    fields: { url: url, title: title }\n",
-		lrs_test_server_base(f->server), lrs_test_server_base(f->server), lrs_test_server_base(f->server));
+		"    results: results\n    fields: { url: url, title: title }\n"
+		"  links:\n    enabled: false\n    categories: [web]\n    format: json\n    url: \"%s/links?q={query}\"\n"
+		"    results: results\n    fields: { url: url, title: title, snippet: snippet }\n",
+		lrs_test_server_base(f->server), lrs_test_server_base(f->server), lrs_test_server_base(f->server),
+		lrs_test_server_base(f->server));
 	f->config = g_build_filename(g_get_user_config_dir(), "cli-test.yaml", NULL);
 	g_mkdir_with_parents(g_get_user_config_dir(), 0700);
 	g_assert_true(g_file_set_contents(f->config, yaml, -1, NULL));
@@ -255,6 +266,90 @@ test_fetch(
 	g_assert_cmpint(run(NULL, NULL, "fetch", NULL), ==, 2);
 }
 
+/* Writes an executable fake picker running @body and points
+ * LIBRESEARCH_FZF at it; the picker sees the same stdin fzf would. */
+static void
+set_picker(
+	const gchar  *name,
+	const gchar  *body
+){
+	g_autofree gchar *path = g_build_filename(g_get_user_config_dir(), name, NULL);
+	g_autofree gchar *script = g_strdup_printf("#!/bin/sh\n%s\n", body);
+
+	g_assert_true(g_file_set_contents(path, script, -1, NULL));
+	g_assert_cmpint(g_chmod(path, 0700), ==, 0);
+	g_setenv("LIBRESEARCH_FZF", path, TRUE);
+}
+
+/* search --fzf: the picked results are fetched and printed. */
+static void
+test_fzf(
+	Fixture        *f,
+	gconstpointer   data
+){
+	g_autoptr(JsonParser) parser = json_parser_new();
+	g_autofree gchar *args_file = g_build_filename(g_get_user_config_dir(), "picker-args", NULL);
+	g_autofree gchar *args_body = NULL;
+	g_autofree gchar *args = NULL;
+	g_autofree gchar *one = NULL;
+	g_autofree gchar *both = NULL;
+	g_autofree gchar *jsonl = NULL;
+	g_autofree gchar *none = NULL;
+	g_autofree gchar *err = NULL;
+	g_autofree gchar *input_file = g_build_filename(g_get_user_config_dir(), "picker-input", NULL);
+	g_autofree gchar *input = NULL;
+	g_auto(GStrv) lines = NULL;
+	g_auto(GStrv) docs = NULL;
+	gchar *second;
+
+	(void)data;
+	/* the picker gets one clean line per result and fzf's options */
+	args_body = g_strdup_printf("printf '%%s\\n' \"$@\" > '%s'; tee '%s' | grep Article", args_file, input_file);
+	set_picker("pick-article", args_body);
+	g_assert_cmpint(run(&one, NULL, "-c", f->config, "-s", "safe_fetch.allow_private=true",
+	                    "search", "-e", "links", "--fzf", "q", NULL), ==, 0);
+	g_assert_true(g_str_has_prefix(one, "# Understanding GObject\n"));
+	g_assert_null(strstr(one, "1. Article"));
+	g_assert_true(g_file_get_contents(args_file, &args, NULL, NULL));
+	g_assert_nonnull(strstr(args, "--multi\n"));
+	g_assert_nonnull(strstr(args, "--with-nth=2,3\n"));
+	g_assert_true(g_file_get_contents(input_file, &input, NULL, NULL));
+	lines = g_strsplit(input, "\n", -1);
+	g_assert_cmpuint(g_strv_length(lines), ==, 3);
+	/* the title's tab and the snippet's newline do not break the fields */
+	g_assert_true(g_str_has_prefix(lines[0], "0\tArticle one\t\033[2m"));
+	g_assert_true(g_str_has_suffix(lines[0], "/article\tline break"));
+	g_assert_true(g_str_has_prefix(lines[1], "1\tSecond\t"));
+
+	/* several picks: every page, in the picked order; jsonl gives one per line */
+	set_picker("pick-all", "cat");
+	g_assert_cmpint(run(&both, NULL, "-c", f->config, "-s", "safe_fetch.allow_private=true",
+	                    "search", "-e", "links", "-i", "q", NULL), ==, 0);
+	second = strstr(both, "\n\n# Understanding GObject\n");
+	g_assert_nonnull(second);
+	g_assert_nonnull(strstr(second, "/second"));
+	g_assert_cmpint(run(&jsonl, NULL, "-c", f->config, "-s", "safe_fetch.allow_private=true",
+	                    "search", "-e", "links", "-i", "--jsonl", "q", NULL), ==, 0);
+	docs = g_strsplit(g_strstrip(jsonl), "\n", -1);
+	g_assert_cmpuint(g_strv_length(docs), ==, 2);
+	g_assert_cmpstr(json_object_get_string_member(parse(parser, docs[1]), "schema"), ==, "libresearch.fetch/1");
+
+	/* Esc: nothing printed, exit 1; a failed fetch keeps its own exit code */
+	set_picker("pick-escape", "cat > /dev/null; exit 130");
+	g_assert_cmpint(run(&none, NULL, "-c", f->config, "search", "-e", "links", "--fzf", "q", NULL), ==, 1);
+	g_assert_cmpstr(none, ==, "");
+	set_picker("pick-article-again", "grep Article");
+	g_assert_cmpint(run(NULL, NULL, "-c", f->config, "search", "-e", "links", "--fzf", "q", NULL), ==, 5);
+
+	/* no picker, or nothing to pick from */
+	g_setenv("LIBRESEARCH_FZF", "/nonexistent/fzf", TRUE);
+	g_assert_cmpint(run(NULL, &err, "-c", f->config, "search", "-e", "links", "--fzf", "q", NULL), ==, 2);
+	g_assert_nonnull(strstr(err, "Fedora package: fzf"));
+	g_assert_cmpint(run(NULL, NULL, "-c", f->config, "search", "-e", "empty", "--fzf", "q", NULL), ==, 1);
+	g_assert_cmpint(run(NULL, NULL, "-s", "plugins.enabled=false", "infobox", "--fzf", "1+1", NULL), ==, 2);
+	g_unsetenv("LIBRESEARCH_FZF");
+}
+
 static void
 test_listing_commands(
 	Fixture        *f,
@@ -344,6 +439,7 @@ main(
 	g_test_add_func("/cli/infobox", test_infobox);
 	g_test_add("/cli/search", Fixture, NULL, fixture_setup, test_search, fixture_teardown);
 	g_test_add("/cli/fetch", Fixture, NULL, fixture_setup, test_fetch, fixture_teardown);
+	g_test_add("/cli/fzf", Fixture, NULL, fixture_setup, test_fzf, fixture_teardown);
 	g_test_add("/cli/listing", Fixture, NULL, fixture_setup, test_listing_commands, fixture_teardown);
 	g_test_add("/cli/server-mode", Fixture, NULL, fixture_setup, test_server_mode, fixture_teardown);
 	return g_test_run();
