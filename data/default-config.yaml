@@ -185,3 +185,27 @@ plugins:
 # modules:
 #   infobox-hash:
 #     enabled: true
+#
+#   # AI summaries and follow-up chat on results pages (docs/ai.org).
+#   # Built only with `make AI=1`; opt-in: nothing runs without enabled: true.
+#   ai:
+#     enabled: true
+#     provider: ""               # ai-glib provider; empty uses the app scope's (ai-tui)
+#     model: ""                  # empty uses the app scope's model
+#     app: ai-tui                # which ai-glib application defaults to follow
+#     ai_config: ""              # extra ai-glib config file on top of ~/.config/ai-glib/config.yaml
+#     allow_files: false         # true lets agent CLIs read/write files and run commands
+#     allow_public: false        # required to run on a server.public instance
+#     auto_summary: false        # summarize on page load instead of on a click
+#     max_results: 8             # results given to the model (1-30)
+#     read_pages: 3              # top pages whose text is fetched (0-10)
+#     page_chars: 4000           # characters kept per page
+#     max_tokens: 1024           # answer length cap
+#     timeout: 180               # seconds per answer
+#     ttl: 3600                  # seconds a conversation lives unused
+#     max_conversations: 200
+#     max_turns: 20              # follow-up questions per conversation
+#     per_minute: 6              # summaries + questions per client per minute
+#     max_busy: 4                # answers generated at once
+#     system_prompt: ""          # empty uses the built-in instructions
+#     workdir: ""                # agent CLI working directory; empty: a private empty dir

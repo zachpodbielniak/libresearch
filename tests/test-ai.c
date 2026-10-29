@@ -494,6 +494,53 @@ test_refusals(void)
 	}
 }
 
+/* The commented ai block in data/default-config.yaml, uncommented, is a
+ * configuration the module accepts: the documented keys are the real ones. */
+static void
+test_default_config_block(void)
+{
+	g_autofree gchar *path = g_build_filename(LRS_TEST_SRCDIR, "..", "data", "default-config.yaml", NULL);
+	g_autofree gchar *module = g_build_filename(LRS_TEST_BUILDDIR, "modules", "ai.so", NULL);
+	g_autofree gchar *text = NULL;
+	g_autoptr(GString) yaml = g_string_new("modules:\n");
+	g_auto(GStrv) lines = NULL;
+	gboolean inside = FALSE;
+	guint keys = 0;
+	guint i;
+
+	g_assert_true(g_file_get_contents(path, &text, NULL, NULL));
+	lines = g_strsplit(text, "\n", -1);
+	for (i = 0; lines[i] != NULL; i++) {
+		if (g_strcmp0(lines[i], "#   ai:") == 0) {
+			inside = TRUE;
+			g_string_append(yaml, "  ai:\n");
+			continue;
+		}
+		if (!inside)
+			continue;
+		if (!g_str_has_prefix(lines[i], "#     "))
+			break;
+		g_string_append_printf(yaml, "%s\n", lines[i] + 2);
+		keys++;
+	}
+	g_assert_cmpuint(keys, ==, 20);
+	{
+		g_autoptr(LrsConfig) config = NULL;
+		g_autoptr(LrsContext) context = NULL;
+		LrsModuleManager *manager;
+		g_autofree gchar *ai_path = write_config("ai-glib-default.yaml", "providers:\n  ollama:\n    base_url: \"http://127.0.0.1:9\"\n");
+
+		/* pin a provider that needs no login, so only the keys are tested */
+		g_string_append_printf(yaml, "    provider: ollama\n    ai_config: \"%s\"\n", ai_path);
+		config = lrs_test_config(yaml->str);
+		context = lrs_context_new(config, NULL, LRS_CONTEXT_NO_MODULES, NULL);
+		manager = lrs_context_get_modules(context);
+		g_assert_true(lrs_module_manager_load_file(manager, module, NULL));
+		lrs_module_manager_activate_all(manager, config, context);
+		g_assert_true(lrs_module_is_active(lrs_module_manager_find(manager, "ai")));
+	}
+}
+
 /* ------------------------------------------------------------------------ */
 /* Live (opt-in): the real grok-build CLI cannot read a canary file         */
 /* ------------------------------------------------------------------------ */
@@ -580,6 +627,7 @@ main(
 	g_test_add_func("/ai/prompt", test_prompt);
 	g_test_add_func("/ai/policy", test_policy);
 	g_test_add_func("/ai/refusals", test_refusals);
+	g_test_add_func("/ai/default-config", test_default_config_block);
 	g_test_add("/ai/web-flow", Fixture, NULL, fixture_setup, test_web_flow, fixture_teardown);
 	g_test_add("/ai/auto-summary", Fixture, "    auto_summary: true\n", fixture_setup, test_auto_summary,
 	           fixture_teardown);

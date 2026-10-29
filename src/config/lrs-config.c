@@ -1565,7 +1565,31 @@ lrs_config_generate_defaults(void)
 		"\n# Modules (GModule .so and crispy .c plugins) and their settings.\n"
 		"# modules:\n"
 		"#   infobox-hash:\n"
-		"#     enabled: true\n");
+		"#     enabled: true\n"
+		"#\n"
+		"#   # AI summaries and follow-up chat on results pages (docs/ai.org).\n"
+		"#   # Built only with `make AI=1`; opt-in: nothing runs without enabled: true.\n"
+		"#   ai:\n"
+		"#     enabled: true\n"
+		"#     provider: \"\"               # ai-glib provider; empty uses the app scope's (ai-tui)\n"
+		"#     model: \"\"                  # empty uses the app scope's model\n"
+		"#     app: ai-tui                # which ai-glib application defaults to follow\n"
+		"#     ai_config: \"\"              # extra ai-glib config file on top of ~/.config/ai-glib/config.yaml\n"
+		"#     allow_files: false         # true lets agent CLIs read/write files and run commands\n"
+		"#     allow_public: false        # required to run on a server.public instance\n"
+		"#     auto_summary: false        # summarize on page load instead of on a click\n"
+		"#     max_results: 8             # results given to the model (1-30)\n"
+		"#     read_pages: 3              # top pages whose text is fetched (0-10)\n"
+		"#     page_chars: 4000           # characters kept per page\n"
+		"#     max_tokens: 1024           # answer length cap\n"
+		"#     timeout: 180               # seconds per answer\n"
+		"#     ttl: 3600                  # seconds a conversation lives unused\n"
+		"#     max_conversations: 200\n"
+		"#     max_turns: 20              # follow-up questions per conversation\n"
+		"#     per_minute: 6              # summaries + questions per client per minute\n"
+		"#     max_busy: 4                # answers generated at once\n"
+		"#     system_prompt: \"\"          # empty uses the built-in instructions\n"
+		"#     workdir: \"\"                # agent CLI working directory; empty: a private empty dir\n");
 	return g_string_free(out, FALSE);
 }
 
@@ -1623,5 +1647,10 @@ lrs_config_generate_reference(void)
 		                       help,
 		                       (key->flags & LRS_CONFIG_KEY_SECRET) ? " (secret)" : "");
 	}
+	/* free-form sections are documented where they are explained */
+	g_string_append(out,
+		"\n=engines=, =lenses=, =bangs= and =modules= are free-form sections: see [[file:engines.org][engines.org]], "
+		"[[file:bangs-and-lenses.org][bangs-and-lenses.org]] and [[file:plugins.org][plugins.org]]. "
+		"The AI module's keys (=modules.ai.*=) are listed in [[file:ai.org][ai.org]].\n");
 	return g_string_free(out, FALSE);
 }
