@@ -3,6 +3,7 @@
 
 #include "web-app.h"
 
+#include <stdio.h>
 #include <string.h>
 
 #define PREFS_COOKIE "lrs_prefs"
@@ -488,6 +489,129 @@ web_safe_url(
 	if (!lrs_url_is_http(url))
 		return g_strdup("#");
 	return lrs_text_escape_html(url);
+}
+
+/* shortest query word worth highlighting, in bytes */
+#define HIGHLIGHT_MIN_TERM (2)
+
+/* The words of @query worth highlighting: bangs (!w), operators (site:,
+ * -excluded) and one-letter words are dropped; quotes are removed. */
+static GPtrArray *
+highlight_terms(
+	const gchar  *query
+){
+	GPtrArray *terms = g_ptr_array_new_with_free_func(g_free);
+	g_auto(GStrv) words = NULL;
+	guint i;
+
+	if (query == NULL)
+		return terms;
+	words = g_strsplit_set(query, " \t\n\r", -1);
+	for (i = 0; words[i] != NULL; i++) {
+		gchar *word = g_strdelimit(words[i], "\"", ' ');
+
+		g_strstrip(word);
+		if (strlen(word) < HIGHLIGHT_MIN_TERM || word[0] == '!' || word[0] == '-' || strchr(word, ':') != NULL)
+			continue;
+		g_ptr_array_add(terms, g_strdup(word));
+	}
+	return terms;
+}
+
+/**
+ * web_highlight:
+ * @text: (nullable): untrusted text, such as a result snippet
+ * @query: (nullable): the search query
+ *
+ * Escapes @text and wraps every occurrence of a query word in <mark>.
+ * Matching ignores ASCII case; where two words match at one place the
+ * longer wins. Only whole UTF-8 characters are matched, so the escaped
+ * pieces never split a character.
+ *
+ * Returns: (transfer full): escaped HTML, safe as element content
+ */
+gchar *
+web_highlight(
+	const gchar  *text,
+	const gchar  *query
+){
+	g_autoptr(GPtrArray) terms = highlight_terms(query);
+	GString *out = g_string_new(NULL);
+	const gchar *plain_start;
+	const gchar *p;
+	guint i;
+
+	if (text == NULL)
+		return g_string_free(out, FALSE);
+	plain_start = text;
+	p = text;
+	while (*p != '\0') {
+		gsize best = 0;
+
+		/* the longest query word starting here */
+		for (i = 0; i < terms->len; i++) {
+			const gchar *term = g_ptr_array_index(terms, i);
+			gsize len = strlen(term);
+
+			if (len > best && g_ascii_strncasecmp(p, term, len) == 0)
+				best = len;
+		}
+		if (best == 0) {
+			p = g_utf8_next_char(p);
+			continue;
+		}
+		/* flush the unmatched text before it, then the match */
+		{
+			g_autofree gchar *before = g_strndup(plain_start, (gsize)(p - plain_start));
+			g_autofree gchar *match = g_strndup(p, best);
+			g_autofree gchar *before_html = web_escape(before);
+			g_autofree gchar *match_html = web_escape(match);
+
+			g_string_append_printf(out, "%s<mark>%s</mark>", before_html, match_html);
+		}
+		p += best;
+		plain_start = p;
+	}
+	{
+		g_autofree gchar *rest = web_escape(plain_start);
+
+		g_string_append(out, rest);
+	}
+	return g_string_free(out, FALSE);
+}
+
+/**
+ * web_friendly_date:
+ * @timestamp: (nullable): an ISO 8601 date or date-time from an engine
+ *
+ * Returns: (transfer full) (nullable): "Oct 17, 2026" for a parsable
+ *   @timestamp, %NULL otherwise (show the raw text then)
+ */
+gchar *
+web_friendly_date(
+	const gchar  *timestamp
+){
+	static const gchar * const months[] = {
+		"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"
+	};
+	g_autoptr(GTimeZone) utc = g_time_zone_new_utc();
+	g_autoptr(GDateTime) when = NULL;
+	guint year;
+	guint month;
+	guint day;
+
+	if (timestamp == NULL)
+		return NULL;
+	/* a full date-time; without an offset it is read as UTC */
+	when = g_date_time_new_from_iso8601(timestamp, utc);
+	if (when != NULL)
+		return g_strdup_printf("%s %d, %d", months[g_date_time_get_month(when) - 1],
+		                       g_date_time_get_day_of_month(when), g_date_time_get_year(when));
+	/* a bare date */
+	if (strlen(timestamp) == 10 && sscanf(timestamp, "%4u-%2u-%2u", &year, &month, &day) == 3 &&
+	    g_date_valid_dmy((GDateDay)day, (GDateMonth)month, (GDateYear)year))
+		return g_strdup_printf("%s %u, %u", months[month - 1], day, year);
+	return NULL;
 }
 
 /**

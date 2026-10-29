@@ -42,6 +42,15 @@ A theme defines 26 roles (the Catppuccin role names) inside one selector:
 #+end_src
 How the layout uses them: =base= page, =mantle= bars and cards, =surface0/1= inputs and borders, =text= / =subtext*= / =overlay*= text in decreasing emphasis, =blue= result links, =lavender= visited links, =green= / =peach= / =red= / =yellow= engine states, =crust= text on accent buttons.
 
+Everything accent-coloured is derived from =--accent= with =color-mix()=, so a theme never sets it: the glow behind the top of the page (=--glow=), the active tab, highlighted query words and agreeing engine chips (=--accent-soft=), and their outlines (=--accent-line=). A theme can still override any of these in its own selector, for example a stronger =--glow= for a light theme.
+
+* Page layout
+- *One centred column:* the top bar, the category tabs, the results and the settings page share one column, =--page-width= (76rem) wide and centred on wide screens. =--gutter= is the side padding that puts the bars' contents on the same left edge as the results. Below 62rem the infobox moves above the results and the column fills the screen.
+- *Result cards:* each result is a card that lights up on hover or keyboard focus (a =mantle= background and an accent edge on the left). The breadcrumb shows the site in =text= and the path in =overlay1=; words of the query are marked in the snippet; dates read "Oct 17, 2026" (the original timestamp stays in =<time datetime>=).
+- *Engine agreement:* the engine chips under a result take a tint of the accent when two engines returned it and the accent itself when three or more did, so results that several engines agree on stand out.
+- *Infobox:* an accent edge along the top and a faint accent wash behind the heading.
+- *Motion:* hover transitions only, all turned off under =prefers-reduced-motion=.
+
 * Adding a theme
 - *As the operator*: drop =NAME.css= into =~/.config/libresearch/themes/= (names are =[a-z0-9-]=). It appears in settings after a restart or =SIGHUP=, and can be the default with =ui.theme: NAME=.
 - *From a module*: implement =LrsThemeProvider= and return name → CSS ([[file:plugins.org][plugins.org]]).

@@ -237,6 +237,19 @@ test_search_page_escaping(
 		g_assert_nonnull(strstr(plain, "href=\"https://safe.example/1\""));
 	}
 
+	/* result card: host and path apart, single-engine chips untinted,
+	 * the query's words marked in the (escaped) snippet */
+	g_assert_nonnull(strstr(page, "<span class=\"site\">safe.example</span><span class=\"path\">"));
+	g_assert_nonnull(strstr(page, "<span class=\"engines\" title=\"Found by 1 engine\">"));
+	g_assert_nonnull(strstr(page, "<p class=\"meta\"><span><strong>2</strong> results</span>"));
+	{
+		g_autofree gchar *marked = NULL;
+
+		g_assert_cmpuint(get(f, "/search?q=QUOTED+single&engines=fake", NULL, &marked, NULL), ==, 200);
+		g_assert_nonnull(strstr(marked, "&quot;<mark>quoted</mark>&quot; &amp; &apos;<mark>single</mark>&apos;"));
+		g_assert_null(strstr(marked, "<mark>QUOTED"));
+	}
+
 	/* the htmx fragment is only the results body */
 	g_assert_cmpuint(get(f, "/search?q=hello&engines=fake&p=2&fragment=1", NULL, &fragment, NULL), ==, 200);
 	g_assert_null(strstr(fragment, "<html"));
@@ -246,6 +259,45 @@ test_search_page_escaping(
 	g_assert_cmpuint(get(f, "/search?q=%22%3E%3Cimg%20src%3Dx%3E&engines=fake", NULL, &hostile_query, NULL), ==, 200);
 	g_assert_null(strstr(hostile_query, "\"><img src=x>"));
 	g_assert_nonnull(strstr(hostile_query, "&quot;&gt;&lt;img src=x&gt;"));
+}
+
+/* Snippet highlighting and readable dates. */
+static void
+test_highlight_and_dates(void)
+{
+	static const struct { const gchar *text; const gchar *query; const gchar *html; } cases[] = {
+		{ "Emacs is an emacs editor", "emacs", "<mark>Emacs</mark> is an <mark>emacs</mark> editor" },
+		/* the longer word wins; bangs, operators and exclusions are not words */
+		{ "<b>gobject</b> & go", "go \"gobject\" !w site:x.org -b", "&lt;b&gt;<mark>gobject</mark>&lt;/b&gt; &amp; <mark>go</mark>" },
+		/* a query word that is markup is escaped inside the mark */
+		{ "a <b> c", "<b>", "a <mark>&lt;b&gt;</mark> c" },
+		/* one-letter words are left alone */
+		{ "a b c", "a b", "a b c" },
+		{ "\xc3\xbc" "ber emacs", "emacs", "\xc3\xbc" "ber <mark>emacs</mark>" },
+		{ "no match here", NULL, "no match here" },
+	};
+	g_autofree gchar *empty = web_highlight(NULL, "x");
+	guint i;
+
+	for (i = 0; i < G_N_ELEMENTS(cases); i++) {
+		g_autofree gchar *html = web_highlight(cases[i].text, cases[i].query);
+
+		g_assert_cmpstr(html, ==, cases[i].html);
+	}
+	g_assert_cmpstr(empty, ==, "");
+
+	{
+		g_autofree gchar *full = web_friendly_date("2026-10-17T14:24:49Z");
+		g_autofree gchar *bare = web_friendly_date("2026-01-02");
+		g_autofree gchar *offset = web_friendly_date("2026-03-09T23:30:00-05:00");
+
+		g_assert_cmpstr(full, ==, "Oct 17, 2026");
+		g_assert_cmpstr(bare, ==, "Jan 2, 2026");
+		g_assert_cmpstr(offset, ==, "Mar 9, 2026");
+		g_assert_null(web_friendly_date("yesterday"));
+		g_assert_null(web_friendly_date("2026-02-30"));
+		g_assert_null(web_friendly_date(NULL));
+	}
 }
 
 static void
@@ -760,6 +812,7 @@ main(
 	           "bangs:\n  - { trigger: zz, name: \"Zed <b>& co\", url: \"https://zz.example/?q={query}\" }\n"
 	           "privacy:\n  log_queries: false\n",
 	           fixture_setup, test_help_page, fixture_teardown);
+	g_test_add_func("/web/highlight-dates", test_highlight_and_dates);
 	g_test_add("/web/search-escaping", Fixture, NULL, fixture_setup, test_search_page_escaping, fixture_teardown);
 	g_test_add("/web/search-redirects", Fixture, NULL, fixture_setup, test_search_redirects_and_errors,
 	           fixture_teardown);
