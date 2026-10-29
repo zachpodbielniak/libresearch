@@ -127,6 +127,7 @@ Errors: =404= expired or unknown conversation, =400= empty question, =409= an an
 | no panel | the module is not built (=make AI=1=), not enabled, or inactive: run =libresearch modules= |
 | "cannot be kept from reading local files" | the provider is one of the refused CLIs; pick another (=provider:=) or set =allow_files: true= |
 | "does not run on a server.public instance" | set =allow_public: true= if you mean it |
+| "CLI executable 'grok' not found in PATH" | the service does not have your shell's PATH: regenerate the unit with =libresearchd --generate-systemd-service= (it records PATH since v0.2.3), =systemctl --user daemon-reload=, restart |
 | "The assistant could not answer: ..." | the provider's error (no login, no API key, model not found, timeout); the daemon log has it |
 | answers ignore =max_tokens= | some CLI providers do not support a length cap |
 | the summary mentions irrelevant results | it summarizes what the engines returned; better queries or a lens give it better material |

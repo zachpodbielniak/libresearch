@@ -827,8 +827,10 @@ test_systemd_unit(void)
 	g_autofree gchar *spaced = web_systemd_quote("a b");
 	g_autofree gchar *special = web_systemd_quote("50%$x");
 	g_autofree gchar *empty = web_systemd_quote("");
-	g_autofree gchar *user = web_systemd_unit("/opt/lrs bin/libresearchd", args, FALSE);
-	g_autofree gchar *sys = web_systemd_unit("/usr/bin/libresearchd", NULL, TRUE);
+	g_autofree gchar *user = web_systemd_unit("/opt/lrs bin/libresearchd", args,
+	                                          "/home/me/.local/bin:/opt/my tools/bin:/usr/bin", FALSE);
+	g_autofree gchar *sys = web_systemd_unit("/usr/bin/libresearchd", NULL, NULL, TRUE);
+	g_autofree gchar *env = web_systemd_environment("PATH", "/a b:/100%:/$x:/q\"t\\");
 
 	g_assert_cmpstr(plain, ==, "--port");
 	g_assert_cmpstr(spaced, ==, "\"a b\"");
@@ -842,6 +844,11 @@ test_systemd_unit(void)
 		"ExecStart=\"/opt/lrs bin/libresearchd\" --port 9000 --set \"ui.title=100%% $$HOME \\\"q\\\"\"\n"));
 	g_assert_nonnull(strstr(user, "ExecReload=/bin/kill -HUP $MAINPID\n"));
 	g_assert_nonnull(strstr(user, "WantedBy=default.target\n"));
+	/* the generating shell's PATH, so agent CLIs are found */
+	g_assert_nonnull(strstr(user, "Environment=\"PATH=/home/me/.local/bin:/opt/my tools/bin:/usr/bin\"\n"));
+	/* % is a specifier in Environment= (doubled); $ is not expanded there (kept) */
+	g_assert_cmpstr(env, ==, "Environment=\"PATH=/a b:/100%%:/$x:/q\\\"t\\\\\"\n");
+	g_assert_null(strstr(sys, "PATH="));
 	g_assert_null(strstr(user, "DynamicUser"));
 	g_assert_true(g_str_has_suffix(user, "\n"));
 
@@ -887,6 +894,12 @@ test_systemd_binary(void)
 	real_exe = g_canonicalize_filename(exe, NULL);
 	expected = g_strdup_printf("ExecStart=%s --config %s --port 9123 --set ui.title=t\n", real_exe, config);
 	g_assert_nonnull(strstr(out, expected));
+	/* it carries the PATH it was generated with */
+	{
+		g_autofree gchar *path_line = web_systemd_environment("PATH", g_getenv("PATH"));
+
+		g_assert_nonnull(strstr(out, path_line));
+	}
 	g_assert_true(g_str_has_prefix(out, "# libresearchd user service"));
 	g_assert_cmpstr(err, ==, "");
 

@@ -310,9 +310,16 @@ web_systemd_quote(
 );
 
 gchar *
+web_systemd_environment(
+	const gchar  *name,
+	const gchar  *value
+);
+
+gchar *
 web_systemd_unit(
 	const gchar          *exe,
 	const gchar * const  *args,
+	const gchar          *path,
 	gboolean              system_wide
 );
 
