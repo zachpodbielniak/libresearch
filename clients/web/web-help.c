@@ -445,7 +445,7 @@ section_configure(
 		"file.</p></div></div>"
 		"</div>");
 	code_block(out, "Build and run",
-		"git clone --recurse-submodules <repo> libresearch && cd libresearch\n"
+		"git clone --recurse-submodules https://git.podbielniak.com/zachpodbielniak/libresearch.git && cd libresearch\n"
 		"make -j8 && make tests\n"
 		"./build/release/libresearchd            # http://127.0.0.1:8087/\n"
 		"libresearch config defaults             # every setting, commented\n"

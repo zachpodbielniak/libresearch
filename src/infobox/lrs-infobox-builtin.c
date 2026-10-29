@@ -47,7 +47,7 @@ static void lrs_builtin_infobox_iface_init(LrsInfoboxProviderInterface *iface);
 G_DEFINE_FINAL_TYPE_WITH_CODE(LrsBuiltinInfobox, lrs_builtin_infobox, G_TYPE_OBJECT,
 	G_IMPLEMENT_INTERFACE(LRS_TYPE_INFOBOX_PROVIDER, lrs_builtin_infobox_iface_init))
 
-#define WIKIMEDIA_UA "libresearch/" LRS_VERSION_STRING " (metasearch; +https://gitlab.com/zachpodbielniak/libresearch)"
+#define WIKIMEDIA_UA "libresearch/" LRS_VERSION_STRING " (metasearch; +https://git.podbielniak.com/zachpodbielniak/libresearch)"
 
 /* ------------------------------------------------------------------------ */
 /* Shared helpers                                                           */

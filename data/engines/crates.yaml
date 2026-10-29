@@ -6,7 +6,7 @@ homepage: https://crates.io
 categories: [code]
 format: json
 url: "https://crates.io/api/v1/crates?q={query}&page={page}&per_page=15"
-user_agent: "libresearch/{version} (metasearch; https://gitlab.com/zachpodbielniak/libresearch)"
+user_agent: "libresearch/{version} (metasearch; https://git.podbielniak.com/zachpodbielniak/libresearch)"
 results: "crates"
 fields:
   url: "https://crates.io/crates/{id}"
