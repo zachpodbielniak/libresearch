@@ -22,7 +22,7 @@ libresearch asks many search engines at once, merges and ranks what they say, ad
 
 * Quick start
 #+begin_src sh
-git clone --recurse-submodules <repo> libresearch && cd libresearch
+git clone --recurse-submodules https://git.podbielniak.com/zachpodbielniak/libresearch.git && cd libresearch
 make -j8 && make tests
 ./build/release/libresearch search glib gobject tutorial
 ./build/release/libresearch search --json -n 5 'rust async runtime comparison'

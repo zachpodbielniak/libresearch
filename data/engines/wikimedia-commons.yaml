@@ -7,7 +7,7 @@ categories: [images]
 format: json
 url: "https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrsearch={query}&gsrnamespace=6&gsrlimit=20&gsroffset={offset}&prop=imageinfo&iiprop=url&iiurlwidth=320&format=json"
 paging: { start: 0, step: 20 }
-user_agent: "libresearch/{version} (metasearch; https://gitlab.com/zachpodbielniak/libresearch)"
+user_agent: "libresearch/{version} (metasearch; https://git.podbielniak.com/zachpodbielniak/libresearch)"
 results: "query.pages.*"
 fields:
   url: "imageinfo[0].descriptionurl"

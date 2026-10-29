@@ -104,7 +104,7 @@ web_systemd_unit(
 	g_string_append(out,
 		"[Unit]\n"
 		"Description=libresearch metasearch (web UI and REST API)\n"
-		"Documentation=https://gitlab.com/zachpodbielniak/libresearch\n"
+		"Documentation=https://git.podbielniak.com/zachpodbielniak/libresearch\n"
 		"After=network-online.target\n"
 		"Wants=network-online.target\n"
 		"\n"
