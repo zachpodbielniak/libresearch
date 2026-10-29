@@ -62,6 +62,7 @@ struct _WebApp
 	LrsContextFlags     flags;
 	GHashTable         *themes;       /* name -> css */
 	gchar              *themes_css;   /* every theme concatenated */
+	gchar              *asset_version; /* ?v= token of /static URLs; changes with their content */
 	HtmxRateLimiter    *limit_search;
 	HtmxRateLimiter    *limit_api;
 	HtmxRateLimiter    *limit_proxy;

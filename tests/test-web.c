@@ -693,6 +693,31 @@ test_proxy_and_static(
 	g_assert_cmpuint(get(f, "/static/.hidden", NULL, NULL, NULL), ==, 404);
 	g_assert_cmpuint(get(f, "/static/nope.css", NULL, NULL, NULL), ==, 404);
 	g_assert_cmpuint(get(f, "/favicon.ico", NULL, NULL, NULL), ==, 200);
+
+	/* pages link assets with the current ?v= token: those are cached for
+	 * good; a bare or stale URL must be revalidated so upgrades show */
+	{
+		g_autofree gchar *home = NULL;
+		g_autofree gchar *link = NULL;
+		g_autoptr(SoupMessageHeaders) versioned = NULL;
+		g_autoptr(SoupMessageHeaders) bare = NULL;
+		g_autoptr(SoupMessageHeaders) stale = NULL;
+		const gchar *version = f->app->asset_version;
+
+		g_assert_nonnull(version);
+		g_assert_cmpuint(strlen(version), ==, 16);
+		g_assert_cmpuint(get(f, "/", NULL, &home, NULL), ==, 200);
+		link = g_strdup_printf("href=\"/static/main.css?v=%s\"", version);
+		g_assert_nonnull(strstr(home, link));
+		g_free(link);
+		link = g_strdup_printf("/static/main.css?v=%s", version);
+		g_assert_cmpuint(get(f, link, NULL, NULL, &versioned), ==, 200);
+		g_assert_cmpstr(header(versioned, "Cache-Control"), ==, "public, max-age=31536000, immutable");
+		g_assert_cmpuint(get(f, "/static/main.css", NULL, NULL, &bare), ==, 200);
+		g_assert_cmpstr(header(bare, "Cache-Control"), ==, "no-cache");
+		g_assert_cmpuint(get(f, "/static/themes.css?v=0000000000000000", NULL, NULL, &stale), ==, 200);
+		g_assert_cmpstr(header(stale, "Cache-Control"), ==, "no-cache");
+	}
 }
 
 static void

@@ -137,5 +137,5 @@ Another libresearch (or SearXNG) instance can also be used as an engine; see the
 | =/settings=       | preferences (GET form, POST save with CSRF token)              |
 | =/proxy?url== | image proxy (SSRF-guarded, =image/*= only)                 |
 | =/opensearch.xml= | browser search-engine description                              |
-| =/static/…=       | stylesheet, themes, scripts                                    |
+| =/static/…=       | stylesheet, themes, scripts; pages link them as =?v=TOKEN= (cached for a year, =immutable=), other URLs are =no-cache= |
 | =/healthz=        | liveness                                                       |
