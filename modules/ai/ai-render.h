@@ -21,7 +21,8 @@ lrs_ai_build_prompt(
 	GPtrArray    *excerpts
 );
 
-extern const gchar *lrs_ai_default_system_prompt;
+const gchar *
+lrs_ai_default_system_prompt(void);
 
 G_END_DECLS
 

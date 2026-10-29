@@ -9,7 +9,7 @@
 PROJECT_NAME  := libresearch
 VERSION_MAJOR := 0
 VERSION_MINOR := 3
-VERSION_MICRO := 0
+VERSION_MICRO := 1
 VERSION       := $(VERSION_MAJOR).$(VERSION_MINOR).$(VERSION_MICRO)
 API_VERSION   := 1.0
 LIB_NAME      := libresearch-$(API_VERSION)
@@ -54,7 +54,10 @@ else
     Q := @
 endif
 
-OUTDIR := build/$(BUILD_TYPE)
+# Sanitized builds get their own tree: make does not notice a change of
+# compiler flags, so sharing one would silently mix plain and
+# instrumented objects (and a "sanitized" run would test neither).
+OUTDIR := build/$(BUILD_TYPE)$(if $(filter 1,$(SANITIZE)),-sanitize)
 OBJDIR := $(OUTDIR)/obj
 
 CC           := gcc
@@ -113,10 +116,17 @@ CFLAGS_HTMX_GLIB := -I$(HTMX_GLIB_DIR)/src -I$(HTMX_GLIB_DIR)/build/$(BUILD_TYPE
 CFLAGS_CRISPY    := -I$(CRISPY_DIR)/src -I$(CRISPY_DIR)/build/$(BUILD_TYPE)
 
 # ---------------------------------------------------------------------------
-# Optional AI assistant (AI=1): result summaries and follow-up chat in the
-# web UI through ai-glib. Off by default; nothing of ai-glib is built or
-# linked without it. ai-glib's own mcp-glib is linked from its submodule;
-# its bundled yaml-glib is not: ours (newer) is the one copy linked.
+# Optional AI modules (AI=1): ai (summaries, chat) and decide (relevance)
+# through ai-glib. Off by default; nothing of ai-glib is built or linked
+# without it.
+#
+# ai-glib registers GObject types, so a process must hold exactly ONE copy
+# of it: two modules each linking the static archive would register the
+# same type names twice and deadlock on the second. Its archive (with its
+# mcp-glib) is therefore turned into one private shared library,
+# libresearch-ai-glib.so, next to the modules' directory, which every AI
+# module and test-ai link. Its bundled yaml-glib is not included: ours
+# (newer) is the one copy, exported by the host.
 # ---------------------------------------------------------------------------
 
 AI ?= 0
@@ -125,12 +135,13 @@ AI_GLIB_LIB  := $(AI_GLIB_DIR)/build/$(BUILD_TYPE)/libai-glib-1.0.a
 MCP_GLIB_LIB := $(AI_GLIB_DIR)/deps/mcp-glib/build/libmcp-glib-1.0.a
 AI_PKG_DEPS  := libdex-1 gstreamer-1.0 gstreamer-app-1.0 gio-unix-2.0
 
+AI_SHARED_NAME := libresearch-ai-glib.so
+
 ifeq ($(AI),1)
     CFLAGS_AI  := -I$(AI_GLIB_DIR)/src -I$(AI_GLIB_DIR)/build/$(BUILD_TYPE) \
                   -I$(AI_GLIB_DIR)/deps/mcp-glib/src \
                   $(shell $(PKG_CONFIG) --cflags $(AI_PKG_DEPS) 2>/dev/null)
-    LDFLAGS_AI := $(AI_GLIB_LIB) $(MCP_GLIB_LIB) \
-                  $(shell $(PKG_CONFIG) --libs $(AI_PKG_DEPS) 2>/dev/null)
+    AI_PKG_LIBS := $(shell $(PKG_CONFIG) --libs $(AI_PKG_DEPS) 2>/dev/null)
     AI_LIBS    := $(AI_GLIB_LIB)
 endif
 

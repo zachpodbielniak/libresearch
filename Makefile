@@ -69,6 +69,7 @@ STATIC_LIB := $(OUTDIR)/$(LIB_NAME).a
 SHARED_LIB := $(OUTDIR)/$(LIB_NAME).so
 CLI_BIN    := $(OUTDIR)/libresearch
 WEB_BIN    := $(OUTDIR)/libresearchd
+AI_SHARED  := $(OUTDIR)/$(AI_SHARED_NAME)
 PC_FILE    := $(OUTDIR)/$(LIB_NAME).pc
 
 DEP_LIBS := $(YAML_GLIB_LIB) $(CRISPY_LIB)

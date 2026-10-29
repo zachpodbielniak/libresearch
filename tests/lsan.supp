@@ -1,0 +1,7 @@
+# LeakSanitizer suppressions for `make SANITIZE=1 tests`.
+# Only leaks inside system libraries we do not control belong here.
+
+# OpenSC's PKCS#11 module, loaded by p11-kit when GnuTLS initialises for
+# HTTPS, keeps its smartcard reader list for the life of the process.
+leak:libopensc.so
+leak:opensc-pkcs11.so

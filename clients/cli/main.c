@@ -906,6 +906,9 @@ cmd_search(
 				g_object_unref(waiter.result);
 				g_main_loop_unref(waiter.loop);
 			}
+			/* finish fire-and-forget work (HTTP stream closes) queued on it */
+			while (g_main_context_iteration(main_context, FALSE))
+				;
 			g_main_context_pop_thread_default(main_context);
 		} else {
 			service = lrs_search_service_new(context);
@@ -994,6 +997,9 @@ cmd_fetch(
 			g_object_unref(waiter.result);
 			g_main_loop_unref(waiter.loop);
 		}
+		/* finish fire-and-forget work (HTTP stream closes) queued on it */
+		while (g_main_context_iteration(main_context, FALSE))
+			;
 		g_main_context_pop_thread_default(main_context);
 		if (page == NULL)
 			return report_error(error, exit_code_for(error));
