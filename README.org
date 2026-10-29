@@ -15,7 +15,7 @@ libresearch asks many search engines at once, merges and ranks what they say, ad
 - Instant answers: calculator, units, currency, colours, UNIX time, dictionary, Wikipedia.
 - Bangs (=!w=, =!gh=, =!img=, your own) and lenses (block, boost, rewrite domains).
 - =libresearch fetch=: readable text of any page, behind an SSRF guard, so an agent can read what it found; =--archive= reads the Wayback Machine copy of dead links.
-- =libresearch search --fzf=: for people, pick results in fzf and read the picked pages in the terminal.
+- =libresearch search --fzf=: for people, pick results in fzf (aligned, coloured columns) and read the picked pages in the terminal; plain output is coloured in a terminal (=--color=, =NO_COLOR=).
 - Archive links (Wayback Machine, archive.today) under every result.
 - Plugins as GModule =.so= modules or crispy C scripts compiled at startup, one contract for both.
 - Catppuccin Mocha by default; Macchiato, Frappé, Latte, system, light, dark, Gruvbox, Nord, Tokyo Night; 14 accents; your own themes.

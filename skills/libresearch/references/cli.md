@@ -10,6 +10,7 @@
 | `-s, --set KEY=VALUE` | override any config key (repeatable; lists comma separated) |
 | `--server URL` / `--token TOKEN` | remote mode (also `LIBRESEARCH_SERVER`, `LIBRESEARCH_TOKEN`) |
 | `-q` / `-v` | quiet / debug on stderr |
+| `--color auto\|always\|never` | colour plain output; auto = only when stdout is a terminal and `NO_COLOR` is unset; machine formats never coloured |
 | `-V`, `--license`, `-h` | version, AGPLv3 text, help (`help COMMAND`, `COMMAND --help`) |
 
 ## Output options

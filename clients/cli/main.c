@@ -5,6 +5,7 @@
 #include <locale.h>
 #include <stdio.h>
 #include <string.h>
+#include <unistd.h>
 
 /*
  * libresearch COMMAND [OPTIONS] [ARGS]
@@ -59,6 +60,7 @@ typedef struct
 	gboolean    license;
 	gboolean    quiet;
 	gboolean    verbose;
+	gchar      *color;
 	/* output */
 	gchar      *format;
 	gboolean    as_json;
@@ -96,6 +98,8 @@ static GOptionEntry global_entries[] = {
 	  "Bearer token for --server (or LIBRESEARCH_TOKEN)", "TOKEN" },
 	{ "quiet", 'q', 0, G_OPTION_ARG_NONE, &opt.quiet, "Only print errors on stderr", NULL },
 	{ "verbose", 'v', 0, G_OPTION_ARG_NONE, &opt.verbose, "Print debug diagnostics on stderr", NULL },
+	{ "color", 0, 0, G_OPTION_ARG_STRING, &opt.color,
+	  "Colour plain output: auto (default: when stdout is a terminal and NO_COLOR is unset), always or never", "WHEN" },
 	{ "version", 'V', 0, G_OPTION_ARG_NONE, &opt.version, "Print the version and exit", NULL },
 	{ "license", 0, 0, G_OPTION_ARG_NONE, &opt.license, "Print the license (AGPLv3) and exit", NULL },
 	{ NULL }
@@ -218,6 +222,7 @@ general_help(void)
 		"  --token TOKEN         bearer token for --server\n"
 		"  -q, --quiet           only print errors\n"
 		"  -v, --verbose         print debug diagnostics\n"
+		"  --color WHEN          colour plain output: auto (default), always, never\n"
 		"  -V, --version         print the version\n"
 		"  --license             print the license (AGPLv3)\n"
 		"\nExamples:\n"
@@ -241,6 +246,52 @@ general_help(void)
 
 static LrsOutputFormat output_format = LRS_OUTPUT_FORMAT_PLAIN;
 static gchar **field_list = NULL;
+static gboolean use_color = FALSE;
+
+/* SGR sequences for the CLI's own coloured text (fetch header, picker);
+ * plain ANSI colours, so the terminal theme picks the shades */
+#define SGR_RESET    "\033[0m"
+#define SGR_BOLD     "\033[1m"
+#define SGR_DIM      "\033[2m"
+#define SGR_GREEN    "\033[32m"
+#define SGR_YELLOW   "\033[33m"
+#define SGR_BLUE     "\033[1;34m"
+#define SGR_MAGENTA  "\033[35m"
+#define SGR_CYAN     "\033[36m"
+
+/* @sgr when stdout is coloured, "" otherwise */
+static const gchar *
+paint(
+	const gchar  *sgr
+){
+	return use_color ? sgr : "";
+}
+
+/*
+ * Resolves --color: "always" and "never" are explicit; "auto" (or no
+ * option) colours only when stdout is a terminal, NO_COLOR is unset or
+ * empty (https://no-color.org) and TERM is not "dumb". Machine formats
+ * are never coloured. Returns FALSE for an unknown WHEN.
+ */
+static gboolean
+resolve_color(
+	const gchar  *when
+){
+	const gchar *no_color = g_getenv("NO_COLOR");
+
+	if (when == NULL || g_strcmp0(when, "auto") == 0)
+		use_color = isatty(STDOUT_FILENO) && (no_color == NULL || no_color[0] == '\0') &&
+		            g_strcmp0(g_getenv("TERM"), "dumb") != 0;
+	else if (g_strcmp0(when, "always") == 0)
+		use_color = TRUE;
+	else if (g_strcmp0(when, "never") == 0)
+		use_color = FALSE;
+	else
+		return FALSE;
+	if (output_format != LRS_OUTPUT_FORMAT_PLAIN)
+		use_color = FALSE;
+	return TRUE;
+}
 
 static gboolean
 is_machine_format(void)
@@ -517,14 +568,84 @@ picker_field(
 	return out;
 }
 
+/* Terminal columns @text occupies: wide (CJK) characters take two,
+ * combining marks none. */
+static guint
+display_width(
+	const gchar  *text
+){
+	const gchar *p;
+	guint width = 0;
+
+	for (p = text; *p != '\0'; p = g_utf8_next_char(p)) {
+		gunichar c = g_utf8_get_char(p);
+
+		if (g_unichar_iszerowidth(c))
+			continue;
+		width += g_unichar_iswide(c) ? 2 : 1;
+	}
+	return width;
+}
+
+/* Appends @text to @out as a column exactly @width cells wide: cut with
+ * "…" when longer, padded with spaces when shorter. */
+static void
+append_column(
+	GString      *out,
+	const gchar  *text,
+	guint         width
+){
+	const gchar *p;
+	guint used = 0;
+
+	if (display_width(text) <= width) {
+		g_string_append(out, text);
+		used = display_width(text);
+	} else {
+		/* keep whole characters while one cell is left for the ellipsis */
+		for (p = text; *p != '\0'; p = g_utf8_next_char(p)) {
+			gunichar c = g_utf8_get_char(p);
+			guint w = g_unichar_iszerowidth(c) ? 0 : g_unichar_iswide(c) ? 2 : 1;
+
+			if (used + w > width - 1)
+				break;
+			g_string_append_unichar(out, c);
+			used += w;
+		}
+		g_string_append(out, "\xe2\x80\xa6"); /* U+2026 HORIZONTAL ELLIPSIS */
+		used++;
+	}
+	for (; used < width; used++)
+		g_string_append_c(out, ' ');
+}
+
+/* The URL without its scheme: the column has no room for "https://". */
+static const gchar *
+url_for_column(
+	const gchar  *url
+){
+	if (g_str_has_prefix(url, "https://"))
+		return url + 8;
+	if (g_str_has_prefix(url, "http://"))
+		return url + 7;
+	return url;
+}
+
+/* caps on the picker's title and engines columns, in cells */
+#define PICKER_TITLE_MAX    (60)
+#define PICKER_ENGINES_MAX  (24)
+
 /*
  * search --fzf: hands the results to fzf (or $LIBRESEARCH_FZF), then
  * fetches every picked result with the fetch options and prints it.
  *
- * Each input line is "INDEX \t TITLE \t dim URL \t URL \t SNIPPET"; fzf
- * shows fields 2-3, previews the title, URL and snippet, and prints the
- * picked lines, whose leading index maps back into @response. fzf draws
- * its interface on the terminal, so stdout stays the pages' text.
+ * Each input line is "INDEX \t ROW \t URL \t SNIPPET \t TITLE \t ENGINES".
+ * fzf shows only ROW, the result as aligned columns (rank, title,
+ * engines, URL without its scheme), previews the title, URL, snippet
+ * and engines, and prints the picked lines, whose leading index maps
+ * back into @response. fzf draws its interface on the terminal, so
+ * stdout stays the pages' text, and the rows are coloured unless
+ * --color=never or NO_COLOR says otherwise.
  */
 static gint
 cmd_pick(
@@ -539,7 +660,14 @@ cmd_pick(
 	g_auto(GStrv) lines = NULL;
 	g_autofree gchar *picked = NULL;
 	g_autofree gchar *header = NULL;
+	g_autofree gchar *query_line = picker_field(response->query->text);
+	g_autoptr(GPtrArray) titles = g_ptr_array_new_with_free_func(g_free);
+	g_autoptr(GPtrArray) engine_lists = g_ptr_array_new_with_free_func(g_free);
 	const gchar *program = g_getenv("LIBRESEARCH_FZF");
+	const gchar *no_color = g_getenv("NO_COLOR");
+	gboolean color = g_strcmp0(opt.color, "never") != 0 && (no_color == NULL || no_color[0] == '\0');
+	guint title_width = 5;
+	guint engines_width = 7;
 	gint status;
 	gint code = EXIT_NO_RESULTS;
 	guint fetched = 0;
@@ -555,27 +683,56 @@ cmd_pick(
 	for (i = 0; picker[i] != NULL; i++)
 		g_ptr_array_add(argv, g_strdup(picker[i]));
 	header = g_strdup_printf("%s: %u results. Enter reads, Tab marks several, Esc quits",
-	                         response->query->text, response->results->len);
+	                         query_line, response->results->len);
 	g_ptr_array_add(argv, g_strdup("--multi"));
 	g_ptr_array_add(argv, g_strdup("--ansi"));
 	g_ptr_array_add(argv, g_strdup("--delimiter=\t"));
-	g_ptr_array_add(argv, g_strdup("--with-nth=2,3"));
+	g_ptr_array_add(argv, g_strdup("--with-nth=2"));
 	g_ptr_array_add(argv, g_strdup("--prompt=libresearch> "));
 	g_ptr_array_add(argv, g_strconcat("--header=", header, NULL));
-	g_ptr_array_add(argv, g_strdup("--preview=printf '%s\\n\\n%s\\n\\n%s\\n' {2} {4} {5}"));
+	g_ptr_array_add(argv, g_strdup(color ?
+		"--preview=printf '\\033[1;34m%s\\033[0m\\n\\033[32m%s\\033[0m\\n\\n%s\\n\\n\\033[2m%s\\033[0m\\n' {5} {3} {4} {6}" :
+		"--preview=printf '%s\\n%s\\n\\n%s\\n\\n%s\\n' {5} {3} {4} {6}"));
 	g_ptr_array_add(argv, g_strdup("--preview-window=down,35%,wrap"));
 	g_ptr_array_add(argv, NULL);
 
-	/* one line per result, in rank order */
+	/* first pass: clean titles and engine lists, and the column widths */
 	for (i = 0; i < response->results->len; i++) {
 		LrsResult *result = g_ptr_array_index(response->results, i);
-		g_autofree gchar *title = picker_field(result->title != NULL && result->title[0] != '\0' ?
-		                                       result->title : result->url);
+		g_autofree gchar *raw = g_utf8_make_valid(result->title != NULL && result->title[0] != '\0' ?
+		                                          result->title : result->url, -1);
+		g_autoptr(GString) joined = g_string_new(NULL);
+		gchar *title = picker_field(raw);
+		gchar *engines;
+		guint e;
+
+		for (e = 0; e < result->engines->len; e++)
+			g_string_append_printf(joined, "%s%s", e > 0 ? "," : "",
+			                       (const gchar *)g_ptr_array_index(result->engines, e));
+		engines = picker_field(joined->str);
+		title_width = MAX(title_width, MIN(display_width(title), PICKER_TITLE_MAX));
+		engines_width = MAX(engines_width, MIN(display_width(engines), PICKER_ENGINES_MAX));
+		g_ptr_array_add(titles, title);
+		g_ptr_array_add(engine_lists, engines);
+	}
+
+	/* second pass: one line per result, in rank order */
+	for (i = 0; i < response->results->len; i++) {
+		LrsResult *result = g_ptr_array_index(response->results, i);
 		g_autofree gchar *url = picker_field(result->url);
 		g_autofree gchar *snippet = picker_field(result->snippet);
+		const gchar *title = g_ptr_array_index(titles, i);
+		const gchar *engines = g_ptr_array_index(engine_lists, i);
 
-		g_string_append_printf(input, "%u\t%s\t\033[2m%s\033[0m\t%s\t%s\n",
-		                       i, title, url, url, snippet);
+		g_string_append_printf(input, "%u\t%s%3u%s  ", i, color ? SGR_DIM : "", i + 1, color ? SGR_RESET : "");
+		if (color)
+			g_string_append(input, SGR_BOLD);
+		append_column(input, title, title_width);
+		g_string_append_printf(input, "%s  %s", color ? SGR_RESET : "", color ? SGR_MAGENTA : "");
+		append_column(input, engines, engines_width);
+		g_string_append_printf(input, "%s  %s%s%s\t%s\t%s\t%s\t%s\n",
+		                       color ? SGR_RESET : "", color ? SGR_CYAN : "", url_for_column(url),
+		                       color ? SGR_RESET : "", url, snippet, title, engines);
 	}
 
 	/* run the picker: our pipe on its stdin, the picked lines on its stdout */
@@ -765,7 +922,10 @@ cmd_search(
 	/* --fzf: the picker replaces the listing whenever there is something to pick */
 	if (opt.fzf && response->redirect == NULL && response->results->len > 0)
 		return cmd_pick(response);
-	rendered = lrs_serialize_response(response, output_format, (const gchar * const *)field_list, NULL);
+	if (output_format == LRS_OUTPUT_FORMAT_PLAIN)
+		rendered = lrs_serialize_plain(response, (const gchar * const *)field_list, use_color);
+	else
+		rendered = lrs_serialize_response(response, output_format, (const gchar * const *)field_list, NULL);
 	print_text(rendered);
 
 	if (infobox_only)
@@ -848,15 +1008,16 @@ cmd_fetch(
 		const gchar *title = json_object_get_null_member(o, "title") ? NULL :
 			json_object_get_string_member(o, "title");
 
-		g_print("# %s\n%s%s\n\n", title != NULL ? title : "(untitled)",
-		        json_object_get_string_member(o, "url"),
-		        json_object_get_boolean_member(o, "truncated") ? " (truncated)" : "");
+		g_print("%s# %s%s\n%s%s%s%s%s%s\n\n", paint(SGR_BOLD), title != NULL ? title : "(untitled)",
+		        paint(SGR_RESET), paint(SGR_GREEN), json_object_get_string_member(o, "url"), paint(SGR_RESET),
+		        paint(SGR_DIM), json_object_get_boolean_member(o, "truncated") ? " (truncated)" : "",
+		        paint(SGR_RESET));
 		/* say plainly when the text is an archived copy, and which one */
 		if (json_object_has_member(o, "archive_url") && !json_object_get_null_member(o, "archive_url"))
-			g_print("(archived copy from %s: %s)\n\n",
+			g_print("%s(archived copy from %s: %s)%s\n\n", paint(SGR_YELLOW),
 			        json_object_get_null_member(o, "archived_at") ? "an unknown date" :
 			        json_object_get_string_member(o, "archived_at"),
-			        json_object_get_string_member(o, "archive_url"));
+			        json_object_get_string_member(o, "archive_url"), paint(SGR_RESET));
 		print_text(json_object_get_string_member(o, "text"));
 	}
 	return EXIT_OK;
@@ -1294,6 +1455,10 @@ main(
 		output_format = LRS_OUTPUT_FORMAT_PLAIN;
 	else if (opt.format != NULL && !lrs_output_format_from_string(opt.format, &output_format)) {
 		g_printerr("libresearch: unknown format '%s' (plain, json, jsonl, yaml, csv, rss)\n", opt.format);
+		return EXIT_USAGE;
+	}
+	if (!resolve_color(opt.color)) {
+		g_printerr("libresearch: unknown --color '%s' (auto, always, never)\n", opt.color);
 		return EXIT_USAGE;
 	}
 	if (opt.fields != NULL) {

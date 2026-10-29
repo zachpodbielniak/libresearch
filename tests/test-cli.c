@@ -207,6 +207,8 @@ test_search(
 	g_autofree gchar *err = NULL;
 	g_autofree gchar *jsonl = NULL;
 	g_autofree gchar *plain = NULL;
+	g_autofree gchar *coloured = NULL;
+	g_autofree gchar *coloured_json = NULL;
 	g_autofree gchar *bang = NULL;
 	g_autofree gchar *nothing = NULL;
 	g_autofree gchar *no_engines = NULL;
@@ -229,6 +231,15 @@ test_search(
 	g_assert_cmpint(run(&plain, NULL, "-c", f->config, "search", "-e", "fake", "q", NULL), ==, 0);
 	g_assert_nonnull(strstr(plain, "1. Alpha\n   https://a.example/\n   first\n"));
 
+	/* colour: auto is off when stdout is a pipe; always paints plain only */
+	g_assert_null(strchr(plain, '\033'));
+	g_assert_cmpint(run(&coloured, NULL, "-c", f->config, "--color=always", "search", "-e", "fake", "q", NULL), ==, 0);
+	g_assert_nonnull(strstr(coloured, "\033[2m1.\033[0m \033[1;34mAlpha\033[0m\n   \033[32mhttps://a.example/\033[0m\n"));
+	g_assert_cmpint(run(&coloured_json, NULL, "-c", f->config, "--color=always", "search", "-e", "fake", "--json",
+	                    "q", NULL), ==, 0);
+	g_assert_null(strchr(coloured_json, '\033'));
+	g_assert_cmpint(run(NULL, NULL, "-c", f->config, "--color=sometimes", "search", "-e", "fake", "q", NULL), ==, 2);
+
 	/* exit codes */
 	g_assert_cmpint(run(&nothing, NULL, "-c", f->config, "search", "-e", "empty", "--json", "q", NULL), ==, 1);
 	g_assert_cmpint(run(NULL, NULL, "-c", f->config, "search", "-e", "broken", "q", NULL), ==, 3);
@@ -250,6 +261,7 @@ test_fetch(
 ){
 	g_autofree gchar *url = lrs_test_server_url(f->server, "/article");
 	g_autofree gchar *plain = NULL;
+	g_autofree gchar *coloured = NULL;
 	g_autofree gchar *json = NULL;
 	g_autoptr(JsonParser) parser = json_parser_new();
 
@@ -260,6 +272,9 @@ test_fetch(
 	g_assert_cmpint(run(&plain, NULL, "-c", f->config, "-s", "safe_fetch.allow_private=true", "fetch", url, NULL), ==, 0);
 	g_assert_true(g_str_has_prefix(plain, "# Understanding GObject\n"));
 	g_assert_nonnull(strstr(plain, "GObject is the object system of GLib."));
+	g_assert_cmpint(run(&coloured, NULL, "-c", f->config, "-s", "safe_fetch.allow_private=true", "--color=always",
+	                    "fetch", url, NULL), ==, 0);
+	g_assert_true(g_str_has_prefix(coloured, "\033[1m# Understanding GObject\033[0m\n\033[32mhttp"));
 	g_assert_cmpint(run(&json, NULL, "-c", f->config, "-s", "safe_fetch.allow_private=true", "fetch", "--json",
 	                    "-m", "500", url, NULL), ==, 0);
 	g_assert_cmpstr(json_object_get_string_member(parse(parser, json), "schema"), ==, "libresearch.fetch/1");
@@ -312,14 +327,16 @@ test_fzf(
 	g_assert_null(strstr(one, "1. Article"));
 	g_assert_true(g_file_get_contents(args_file, &args, NULL, NULL));
 	g_assert_nonnull(strstr(args, "--multi\n"));
-	g_assert_nonnull(strstr(args, "--with-nth=2,3\n"));
+	g_assert_nonnull(strstr(args, "--with-nth=2\n"));
 	g_assert_true(g_file_get_contents(input_file, &input, NULL, NULL));
 	lines = g_strsplit(input, "\n", -1);
 	g_assert_cmpuint(g_strv_length(lines), ==, 3);
 	/* the title's tab and the snippet's newline do not break the fields */
-	g_assert_true(g_str_has_prefix(lines[0], "0\tArticle one\t\033[2m"));
-	g_assert_true(g_str_has_suffix(lines[0], "/article\tline break"));
-	g_assert_true(g_str_has_prefix(lines[1], "1\tSecond\t"));
+	/* columns: rank, title padded to the widest title, engines, URL without scheme */
+	g_assert_true(g_str_has_prefix(lines[0], "0\t\033[2m  1\033[0m  \033[1mArticle one\033[0m  \033[35mlinks  \033[0m  \033[36m127.0.0.1:"));
+	g_assert_true(g_str_has_prefix(lines[1], "1\t\033[2m  2\033[0m  \033[1mSecond     \033[0m  "));
+	g_assert_true(g_str_has_suffix(lines[0], "/article\tline break\tArticle one\tlinks"));
+	g_assert_nonnull(strstr(lines[0], "\thttp://127.0.0.1:"));
 
 	/* several picks: every page, in the picked order; jsonl gives one per line */
 	set_picker("pick-all", "cat");
@@ -335,6 +352,18 @@ test_fzf(
 	g_assert_cmpstr(json_object_get_string_member(parse(parser, docs[1]), "schema"), ==, "libresearch.fetch/1");
 
 	/* Esc: nothing printed, exit 1; a failed fetch keeps its own exit code */
+	/* NO_COLOR keeps the rows plain */
+	g_free(input);
+	input = NULL;
+	g_setenv("NO_COLOR", "1", TRUE);
+	set_picker("pick-article-plain", args_body);
+	g_assert_cmpint(run(NULL, NULL, "-c", f->config, "-s", "safe_fetch.allow_private=true",
+	                    "search", "-e", "links", "--fzf", "q", NULL), ==, 0);
+	g_unsetenv("NO_COLOR");
+	g_assert_true(g_file_get_contents(input_file, &input, NULL, NULL));
+	g_assert_null(strchr(input, '\033'));
+	g_assert_true(g_str_has_prefix(input, "0\t  1  Article one  links    127.0.0.1:"));
+
 	set_picker("pick-escape", "cat > /dev/null; exit 130");
 	g_assert_cmpint(run(&none, NULL, "-c", f->config, "search", "-e", "links", "--fzf", "q", NULL), ==, 1);
 	g_assert_cmpstr(none, ==, "");

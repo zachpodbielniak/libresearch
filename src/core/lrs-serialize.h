@@ -93,6 +93,13 @@ lrs_serialize_response(
 	const gchar              *self_url
 );
 
+gchar *
+lrs_serialize_plain(
+	const LrsSearchResponse  *response,
+	const gchar * const      *fields,
+	gboolean                  color
+);
+
 G_END_DECLS
 
 #endif /* LRS_SERIALIZE_H */
