@@ -188,6 +188,7 @@ plugins:
 #
 #   # AI summaries and follow-up chat on results pages (docs/ai.org).
 #   # Built only with `make AI=1`; opt-in: nothing runs without enabled: true.
+#   # Uncomment the `modules:` line above too, or these lines nest under plugins:.
 #   ai:
 #     enabled: true
 #     provider: ""               # ai-glib provider; empty uses the app scope's (ai-tui)

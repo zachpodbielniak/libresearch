@@ -70,6 +70,10 @@ test_validation(void)
 {
 	static const struct { const gchar *yaml; const gchar *fragment; } bad[] = {
 		{ "server:\n  prot: 1\n", "unknown key 'server.prot'" },
+		/* a module block whose modules: line was left commented out */
+		{ "plugins:\n  enabled: true\n# modules:\n  ai:\n    enabled: true\n",
+		  "unknown key 'plugins.ai': this block landed inside 'plugins:'; is the section line above it "
+		  "(e.g. 'modules:' for modules.ai) still commented out?" },
 		{ "sever:\n  port: 1\n", "unknown section 'sever'" },
 		{ "server:\n  port: 70000\n", "server.port must be an integer" },
 		{ "server:\n  port: abc\n", "server.port must be an integer" },
