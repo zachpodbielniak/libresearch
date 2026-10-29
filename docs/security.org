@@ -54,5 +54,8 @@ Rate limits are token buckets per client address and scope (=rate_limit.*=), alw
 * The AI module
 The optional =ai= module ([[file:ai.org][ai.org]]) sends queries, results and page text to a language model provider. It is opt-in twice (built with =AI=1=, enabled with =modules.ai.enabled=), refuses to run on =server.public= instances unless =allow_public=, never lets the model read or write local files or run commands unless =allow_files= (and refuses providers where that cannot be enforced), runs agent CLIs in a private empty directory, renders model output only after escaping it, keeps conversations in memory under 128-bit random ids, and rate-limits generation per client and in total.
 
+* The decide module
+The optional =decide= module ([[file:decide.org][decide.org]]) sends the query and the top results' titles, URLs and snippets to a decision model: local with Ollama, a third party with TypeSafe Jev or a remote Laya. It is opt-in twice, refuses =server.public= instances unless =allow_public=, reads API keys from the environment or a file (never from the YAML itself, so =config dump= cannot print them), and fails open: a decision error never blocks a search.
+
 * Reporting
 Report security problems privately to the maintainer rather than in a public issue.

@@ -210,3 +210,29 @@ plugins:
 #     max_busy: 4                # answers generated at once
 #     system_prompt: ""          # empty uses the built-in instructions
 #     workdir: ""                # agent CLI working directory; empty: a private empty dir
+#
+#   # Typed AI decisions on results: drops and demotes results a decision model
+#   # judges irrelevant (docs/decide.org). Built only with `make AI=1`; opt-in.
+#   # Two ready examples: a local Ollama decision model (free, private; run
+#   # `ollama pull tev1` first), or TypeSafe Jev (hosted; results are sent to
+#   # api.typesafe.ai). For Jev, comment the ollama lines and uncomment the jev ones.
+#   # Uncomment the `modules:` line above too.
+#   decide:
+#     enabled: true
+#     backend: ollama            # auto, ollama, jev (= typesafe), laya
+#     # backend: jev
+#     model: tev1                # Ollama: tev1, tev1:0.8b, any decision model you pulled
+#     # model: jev-latest        # Jev: jev-latest, jev-preview, jev-1.14.0
+#     api_key_file: ""           # Ollama needs none
+#     # api_key_file: ~/.config/libresearch/typesafe.key   # Jev; or set TYPESAFE_API_KEY
+#     base_url: ""               # empty: the backend's own (OLLAMA_HOST or localhost:11434; api.typesafe.ai)
+#     ai_config: ""              # extra ai-glib config file (Ollama URL and key)
+#     timeout_ms: 5000           # a slower answer leaves the results unfiltered
+#     relevance: true            # judge each result: is it about what the query wants?
+#     drop_below: 0.15           # remove results judged less likely than this
+#     demote: true               # lower the rank of results the model is unsure about
+#     annotate: false            # show each result's relevance (extra.relevance)
+#     categories: [web, news, code]
+#     max_results: 30            # results judged per search (top by rank)
+#     cache_ttl: 86400           # seconds an answer is reused; 0 asks every time
+#     allow_public: false        # required to run on a server.public instance

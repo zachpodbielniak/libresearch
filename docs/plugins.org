@@ -74,7 +74,7 @@ Code is never unloaded: modules register static GTypes, so they stay resident. O
 | =LrsEngineProvider=  | collector  | =GPtrArray *get_engines(self)=                 | add engines written in C (same id replaces) |
 | =LrsInfoboxProvider= | collector  | =matches=, =compute= or =fetch_async/finish=   | add instant answers                          |
 | =LrsQueryRewriter=   | transform  | =gchar *rewrite(self, LrsQuery *query)=        | rewrite query text before bangs/engines; return NULL to leave it |
-| =LrsResultFilter=    | transform  | =void filter(self, LrsQuery *q, GPtrArray *r)= | drop, edit, re-score or annotate merged results |
+| =LrsResultFilter=    | transform  | =void filter(self, LrsQuery *q, GPtrArray *r)=, or =filter_async= / =filter_finish= | drop, edit, re-score or annotate merged results; the async pair lets a filter ask a service (the search waits; a failure is logged and the search goes on) |
 | =LrsThemeProvider=   | collector  | =GHashTable *get_themes(self)=                 | add web themes (name → CSS)                  |
 | =LrsWebExtension=    | collector  | =get_mount=, =render_panel=, =get_css=, =handle_async/finish= | add web actions, a results panel and CSS (see below) |
 Collectors gather every active module's contribution; transforms run in priority order, each seeing the previous result.

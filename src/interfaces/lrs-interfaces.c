@@ -208,7 +208,8 @@ lrs_query_rewriter_rewrite(
  * @query: the query
  * @results: (element-type LrsResult): results to edit in place
  *
- * Runs the filter; a no-op when not implemented.
+ * Runs the synchronous filter; a no-op when the filter only implements
+ * the async pair (use lrs_result_filter_filter_async() for those).
  */
 void
 lrs_result_filter_filter(
@@ -222,6 +223,68 @@ lrs_result_filter_filter(
 	iface = LRS_RESULT_FILTER_GET_IFACE(self);
 	if (iface->filter != NULL)
 		iface->filter(self, query, results);
+}
+
+/**
+ * lrs_result_filter_filter_async:
+ * @self: a #LrsResultFilter
+ * @query: the query
+ * @results: (element-type LrsResult): results to edit in place; keep a
+ *   reference until the callback
+ * @cancellable: (nullable): cancels the filter
+ * @callback: (scope async): called when the filter is done
+ * @user_data: data for @callback
+ *
+ * Runs the filter's @filter_async, or its synchronous @filter (completing
+ * at once) when it has no async variant.
+ */
+void
+lrs_result_filter_filter_async(
+	LrsResultFilter      *self,
+	LrsQuery             *query,
+	GPtrArray            *results,
+	GCancellable         *cancellable,
+	GAsyncReadyCallback   callback,
+	gpointer              user_data
+){
+	LrsResultFilterInterface *iface;
+	g_autoptr(GTask) task = NULL;
+
+	g_return_if_fail(LRS_IS_RESULT_FILTER(self));
+	iface = LRS_RESULT_FILTER_GET_IFACE(self);
+	if (iface->filter_async != NULL) {
+		iface->filter_async(self, query, results, cancellable, callback, user_data);
+		return;
+	}
+	task = g_task_new(self, cancellable, callback, user_data);
+	g_task_set_source_tag(task, lrs_result_filter_filter_async);
+	if (iface->filter != NULL)
+		iface->filter(self, query, results);
+	g_task_return_boolean(task, TRUE);
+}
+
+/**
+ * lrs_result_filter_filter_finish:
+ * @self: a #LrsResultFilter
+ * @result: the result
+ * @error: return location for an error
+ *
+ * Returns: %TRUE when the filter completed
+ */
+gboolean
+lrs_result_filter_filter_finish(
+	LrsResultFilter  *self,
+	GAsyncResult     *result,
+	GError          **error
+){
+	LrsResultFilterInterface *iface;
+
+	g_return_val_if_fail(LRS_IS_RESULT_FILTER(self), FALSE);
+	if (g_async_result_is_tagged(result, lrs_result_filter_filter_async))
+		return g_task_propagate_boolean(G_TASK(result), error);
+	iface = LRS_RESULT_FILTER_GET_IFACE(self);
+	g_return_val_if_fail(iface->filter_finish != NULL, FALSE);
+	return iface->filter_finish(self, result, error);
 }
 
 /**

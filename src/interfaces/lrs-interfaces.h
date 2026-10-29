@@ -153,19 +153,37 @@ G_DECLARE_INTERFACE(LrsResultFilter, lrs_result_filter, LRS, RESULT_FILTER, GObj
 /**
  * LrsResultFilterInterface:
  * @parent_iface: the parent interface
- * @filter: edits the merged results in place; required
+ * @filter: edits the merged results in place, synchronously
+ * @filter_async: edits the merged results in place, asynchronously (for
+ *   a filter that asks a network service); preferred over @filter
+ * @filter_finish: finishes @filter_async; %FALSE with an error leaves the
+ *   search going with whatever the filter did so far
  *
  * Runs after merging and lenses, before the final sort. A filter may
  * remove results, change fields or adjust scores; results it adds must
- * be fully formed (http(s) URL, title, engines).
+ * be fully formed (http(s) URL, title, engines). Implement @filter or the
+ * @filter_async / @filter_finish pair; an async filter must not touch
+ * @results after it completes.
  */
 struct _LrsResultFilterInterface
 {
 	GTypeInterface parent_iface;
 
-	void  (*filter)  (LrsResultFilter  *self,
-	                  LrsQuery         *query,
-	                  GPtrArray        *results);
+	void      (*filter)         (LrsResultFilter      *self,
+	                             LrsQuery             *query,
+	                             GPtrArray            *results);
+	void      (*filter_async)   (LrsResultFilter      *self,
+	                             LrsQuery             *query,
+	                             GPtrArray            *results,
+	                             GCancellable         *cancellable,
+	                             GAsyncReadyCallback   callback,
+	                             gpointer              user_data);
+	gboolean  (*filter_finish)  (LrsResultFilter      *self,
+	                             GAsyncResult         *result,
+	                             GError              **error);
+
+	/*< private >*/
+	gpointer padding[6];
 };
 
 void
@@ -173,6 +191,23 @@ lrs_result_filter_filter(
 	LrsResultFilter  *self,
 	LrsQuery         *query,
 	GPtrArray        *results
+);
+
+void
+lrs_result_filter_filter_async(
+	LrsResultFilter      *self,
+	LrsQuery             *query,
+	GPtrArray            *results,
+	GCancellable         *cancellable,
+	GAsyncReadyCallback   callback,
+	gpointer              user_data
+);
+
+gboolean
+lrs_result_filter_filter_finish(
+	LrsResultFilter  *self,
+	GAsyncResult     *result,
+	GError          **error
 );
 
 /* ------------------------------------------------------------------------ */

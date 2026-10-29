@@ -19,6 +19,7 @@ libresearch asks many search engines at once, merges and ranks what they say, ad
 - Archive links (Wayback Machine, archive.today) under every result.
 - Plugins as GModule =.so= modules or crispy C scripts compiled at startup, one contract for both.
 - Optional AI summaries (=make AI=1=, opt-in =ai= module): the results summarized with citations by the model ai-tui uses (via ai-glib), with follow-up chat; the model never gets local file access unless you allow it. See [[file:docs/ai.org][docs/ai.org]].
+- Optional AI relevance filtering (=make AI=1=, opt-in =decide= module): a decision model (TypeSafe Jev, or a local Ollama =tev1=) judges every result against the query in one request, and junk such as SEO spam is dropped or demoted. See [[file:docs/decide.org][docs/decide.org]].
 - Catppuccin Mocha by default; Macchiato, Frappé, Latte, system, light, dark, Gruvbox, Nord, Tokyo Night; 14 accents; your own themes.
 - Private by default: no query logs, no click tracking, image proxy, strict CSP, no tracking cookies.
 

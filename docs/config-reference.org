@@ -67,4 +67,4 @@
 | =plugins.config_script= | string | =""= | yes | C configuration script compiled with crispy; empty uses $XDG_CONFIG_HOME/libresearch/config.c if present |
 | =plugins.engine_dirs= | list | =""= | no | Extra directories of YAML engine definitions |
 
-=engines=, =lenses=, =bangs= and =modules= are free-form sections: see [[file:engines.org][engines.org]], [[file:bangs-and-lenses.org][bangs-and-lenses.org]] and [[file:plugins.org][plugins.org]]. The AI module's keys (=modules.ai.*=) are listed in [[file:ai.org][ai.org]].
+=engines=, =lenses=, =bangs= and =modules= are free-form sections: see [[file:engines.org][engines.org]], [[file:bangs-and-lenses.org][bangs-and-lenses.org]] and [[file:plugins.org][plugins.org]]. The AI modules' keys are listed in [[file:ai.org][ai.org]] (=modules.ai.*=) and [[file:decide.org][decide.org]] (=modules.decide.*=).

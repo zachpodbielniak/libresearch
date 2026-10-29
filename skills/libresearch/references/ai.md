@@ -48,3 +48,19 @@ Agent CLIs always run in a private empty directory, never auto-approve, never re
 - No panel: not built with `AI=1`, not enabled, or inactive (`libresearch modules`).
 - "cannot be kept from reading local files": pick another `provider:` (or, only if the user asks, `allow_files: true`).
 - "The assistant could not answer: …": provider error (login, API key, model, timeout); see the daemon log.
+
+## The decide module (relevance filtering)
+
+Full documentation: `docs/decide.org`. Opt-in (`modules.decide.enabled: true`), built with `make AI=1`. One decision request per search asks, for each of the top `max_results` results, whether it is about what the query wants; below `drop_below` (0.15) it is removed, otherwise `demote` scales its score; `annotate: true` adds `extra.relevance`. Answers are cached per model+query+URL (`cache_ttl`). Failures leave results unfiltered.
+
+```yaml
+modules:
+  decide:
+    enabled: true
+    backend: ollama        # local: `ollama pull tev1`
+    model: tev1
+    # backend: jev         # TypeSafe Jev (hosted); key from TYPESAFE_API_KEY or:
+    # api_key_file: ~/.config/libresearch/typesafe.key
+```
+
+Backends: `auto` (TypeSafe if `TYPESAFE_API_KEY`, else Laya if `LAYA_BASE_URL`, else Ollama), `ollama`, `jev`/`typesafe`, `laya`. Keys: `model`, `base_url`, `api_key_file`, `ai_config`, `timeout_ms` (5000), `relevance`, `drop_below`, `demote`, `annotate`, `categories` ([web, news, code]), `max_results` (30), `cache_ttl` (86400), `allow_public`. Check: `libresearch modules`, log line `decide: using BACKEND / MODEL`, `/api/v1/search?q=…&fields=url,extra` with `annotate: true`.
