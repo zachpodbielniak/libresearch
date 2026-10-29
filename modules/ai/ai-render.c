@@ -20,9 +20,16 @@
 /**
  * lrs_ai_default_system_prompt:
  *
- * The built-in instructions; modules.ai.system_prompt replaces them.
+ * The built-in instructions; modules.ai.system_prompt replaces them. A
+ * function rather than an exported variable: test-ai links this file and
+ * also loads ai.so, and two copies of a global would clash.
+ *
+ * Returns: (transfer none): the instructions
  */
-const gchar *lrs_ai_default_system_prompt =
+const gchar *
+lrs_ai_default_system_prompt(void)
+{
+	return
 	"You are the research assistant of libresearch, a metasearch engine. You are given a "
 	"search query, the numbered search results for it and, for some of them, an excerpt of "
 	"the page text. Answer from that material only. Cite the results you use as [1], [2], "
@@ -30,6 +37,7 @@ const gchar *lrs_ai_default_system_prompt =
 	"question, say so plainly instead of guessing. Be concise: a short paragraph or a few "
 	"bullet points, in Markdown. You have no tools; do not try to open files, run commands "
 	"or browse.";
+}
 
 /* Appends @text (already escaped) with inline markers turned into tags. */
 static void

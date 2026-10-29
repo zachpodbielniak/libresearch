@@ -470,7 +470,7 @@ answer_next(
 	Chat         *chat
 ){
 	const gchar *system = self->settings.system_prompt[0] != '\0' ?
-		self->settings.system_prompt : lrs_ai_default_system_prompt;
+		self->settings.system_prompt : lrs_ai_default_system_prompt();
 	g_autoptr(GError) error = NULL;
 
 	g_ptr_array_add(chat->turns, turn_new(FALSE, ""));

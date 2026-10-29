@@ -303,7 +303,9 @@ test_script_plugin(void)
 		"static void shout_init(Shout *self) { lrs_module_set_info(LRS_MODULE(self), \"shout\", \"uppercase\", \"1\"); }\n"
 		"LRS_MODULE_DEFINE_ENTRY(SHOUT_TYPE)\n";
 
-	if (g_find_program_in_path("gcc") == NULL) {
+	g_autofree gchar *gcc = g_find_program_in_path("gcc");
+
+	if (gcc == NULL) {
 		g_test_skip("gcc is required for crispy script plugins");
 		return;
 	}

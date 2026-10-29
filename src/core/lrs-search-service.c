@@ -804,6 +804,10 @@ lrs_search_service_search_sync(
 	response = lrs_search_service_search_finish(self, data.result, error);
 	g_object_unref(data.result);
 	g_main_loop_unref(data.loop);
+	/* fire-and-forget work queued on this context (HTTP stream closes)
+	 * must finish here, or it and the context are stranded */
+	while (g_main_context_iteration(context, FALSE))
+		;
 	g_main_context_pop_thread_default(context);
 	return response;
 }

@@ -30,13 +30,13 @@ With =AI=1= (the AI module, [[file:ai.org][ai.org]]) also: =libdex-devel gstream
 | =deps/yaml-glib= | yaml-glib  | =make lib=      | library, CLI, daemon (whole-archive) |
 | =deps/htmx-glib= | htmx-glib  | =make static=   | libresearchd and tests               |
 | =deps/crispy=    | crispy     | =make lib=      | library (script plugins, config.c)   |
-| =deps/ai-glib=   | ai-glib (+ its mcp-glib) | =make static= | =modules/ai/ai.so=, =modules/decide/decide.so= and =test-ai=, only with =AI=1= |
+| =deps/ai-glib=   | ai-glib (+ its mcp-glib) | =make static=, then one private =libresearch-ai-glib.so= | =modules/ai/ai.so=, =modules/decide/decide.so= and =test-ai=, only with =AI=1= |
 
 #+begin_src sh
 git submodule update --init --recursive   # --recursive fetches ai-glib's own submodules
 make deps            # force-rebuild the vendored archives after a submodule bump
 #+end_src
-Archives are otherwise built once, when missing. Exactly one copy of each library is linked.
+Archives are otherwise built once, when missing. Exactly one copy of each library is linked. ai-glib in particular registers GObject types, so all AI modules share one copy: =build/<type>/libresearch-ai-glib.so= (installed as =$(LIBDIR)/libresearch/libresearch-ai-glib.so=, found by the modules through =$ORIGIN/..=). Two modules each linking the static archive would register its types twice, and the second would hang at start-up.
 
 * Targets
 | Target              | What it does                                                        |
@@ -63,7 +63,7 @@ Archives are otherwise built once, when missing. Exactly one copy of each librar
 | =AI=1=        | build =deps/ai-glib=, the opt-in =ai= and =decide= modules and =test-ai= ([[file:ai.org][ai.org]], [[file:decide.org][decide.org]]); nothing else links ai-glib |
 | =SKILLS_LINK=1= | =install-skills= symlinks the skill from this tree instead of copying |
 
-Combine sanitizers with a separate output tree so objects do not mix: =make DEBUG=1 SANITIZE=1 tests=.
+=SANITIZE=1= builds into its own tree (=build/release-sanitize/=, =build/debug-sanitize/=), so plain and instrumented objects never mix and a sanitized run always rebuilds what it tests. LeakSanitizer reads =tests/lsan.supp=, which suppresses only leaks inside system libraries we do not control (OpenSC loaded through p11-kit).
 
 * Warnings
 The build uses =-std=gnu89 -Wall -Wextra -Wshadow -Wformat=2 -Wmissing-prototypes -Wstrict-prototypes -Wdeclaration-after-statement -Wundef -Wwrite-strings=. It must stay warning-free; fix the code, never the flags.

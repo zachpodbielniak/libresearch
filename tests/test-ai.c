@@ -1019,6 +1019,29 @@ test_live_jev(void)
 	g_assert_cmpfloat(video, <, 0.3);
 }
 
+/*
+ * ai.so and decide.so in one process: they share the one copy of ai-glib
+ * (libresearch-ai-glib.so). Each linking its own copy registered ai-glib's
+ * GObject types twice, and activating the second module deadlocked.
+ */
+static void
+test_both_modules(void)
+{
+	g_autofree gchar *ai = g_build_filename(LRS_TEST_BUILDDIR, "modules", "ai.so", NULL);
+	g_autofree gchar *decide = g_build_filename(LRS_TEST_BUILDDIR, "modules", "decide.so", NULL);
+	g_autoptr(LrsConfig) config = lrs_test_config(
+		"modules:\n  ai:\n    enabled: true\n    provider: ollama\n"
+		"  decide:\n    enabled: true\n    backend: ollama\n");
+	g_autoptr(LrsContext) context = lrs_context_new(config, NULL, LRS_CONTEXT_NO_MODULES, NULL);
+	LrsModuleManager *manager = lrs_context_get_modules(context);
+
+	g_assert_true(lrs_module_manager_load_file(manager, ai, NULL));
+	g_assert_true(lrs_module_manager_load_file(manager, decide, NULL));
+	g_assert_cmpuint(lrs_module_manager_activate_all(manager, config, context), ==, 2);
+	g_assert_true(lrs_module_is_active(lrs_module_manager_find(manager, "ai")));
+	g_assert_true(lrs_module_is_active(lrs_module_manager_find(manager, "decide")));
+}
+
 int
 main(
 	int     argc,
@@ -1036,6 +1059,7 @@ main(
 	g_test_add("/ai/web-flow", Fixture, NULL, fixture_setup, test_web_flow, fixture_teardown);
 	g_test_add("/ai/auto-summary", Fixture, "    auto_summary: true\n", fixture_setup, test_auto_summary,
 	           fixture_teardown);
+	g_test_add_func("/ai/both-modules", test_both_modules);
 	g_test_add_func("/decide/request", test_decide_request);
 	g_test_add_func("/decide/apply", test_decide_apply);
 	g_test_add_func("/decide/backend", test_decide_backend);

@@ -193,26 +193,38 @@ $(AI_MODULE_OBJS): $(OBJDIR)/%.o: %.c $(VERSION_H) | $(YAML_GLIB_LIB) $(AI_GLIB_
 	@echo "  CC      $<"
 	$(Q)$(CC) $(CFLAGS) $(CFLAGS_AI) -I$(dir $<) -c $< -o $@
 
-$(OUTDIR)/modules/ai.so: $(filter $(OBJDIR)/modules/ai/%,$(AI_MODULE_OBJS)) $(AI_GLIB_LIB)
-	@$(MKDIR_P) $(dir $@)
-	@echo "  MODULE  $@"
-	$(Q)$(CC) -shared -o $@ $(filter %.o,$^) $(LDFLAGS_AI) $(LDFLAGS_SAN)
+# The one copy of ai-glib (see config.mk): its whole archive and its
+# mcp-glib in a shared library; yaml-glib stays undefined, resolved from
+# the host like every module's.
+$(AI_SHARED): $(AI_GLIB_LIB)
+	@echo "  SHLIB   $@"
+	$(Q)$(CC) -shared -Wl,-soname,$(AI_SHARED_NAME) -o $@ \
+	    -Wl,--whole-archive $(AI_GLIB_LIB) $(MCP_GLIB_LIB) -Wl,--no-whole-archive \
+	    $(AI_PKG_LIBS) $(LDFLAGS_DEPS) $(LDFLAGS_SAN)
 
-$(OUTDIR)/modules/decide.so: $(filter $(OBJDIR)/modules/decide/%,$(AI_MODULE_OBJS)) $(AI_GLIB_LIB)
+# AI modules find it one directory up from their own: build/<type>/ in
+# the tree, $(LIBDIR)/libresearch/ once installed.
+$(OUTDIR)/modules/ai.so: $(filter $(OBJDIR)/modules/ai/%,$(AI_MODULE_OBJS)) $(AI_SHARED)
 	@$(MKDIR_P) $(dir $@)
 	@echo "  MODULE  $@"
-	$(Q)$(CC) -shared -o $@ $(filter %.o,$^) $(LDFLAGS_AI) $(LDFLAGS_SAN)
+	$(Q)$(CC) -shared -o $@ $(filter %.o,$^) $(AI_SHARED) -Wl,-rpath,'$$ORIGIN/..' $(LDFLAGS_SAN)
+
+$(OUTDIR)/modules/decide.so: $(filter $(OBJDIR)/modules/decide/%,$(AI_MODULE_OBJS)) $(AI_SHARED)
+	@$(MKDIR_P) $(dir $@)
+	@echo "  MODULE  $@"
+	$(Q)$(CC) -shared -o $@ $(filter %.o,$^) $(AI_SHARED) -Wl,-rpath,'$$ORIGIN/..' $(LDFLAGS_SAN)
 
 # test-ai links the modules' objects directly (minus their entry points),
 # so it can test their internals as well as load the .so files like the
 # daemon does.
 $(OUTDIR)/tests/test-ai: $(OBJDIR)/tests/test-ai.o $(AI_MODULE_TEST_OBJS) $(TEST_SUPPORT_OBJS) $(WEB_LIB_OBJS) \
                         $(CLI_LIB_OBJS) $(WEB_RES_OBJ) $(LIB_OBJS) $(LIB_RES_OBJ) \
-                        $(DEP_LIBS) $(HTMX_GLIB_LIB) $(AI_GLIB_LIB)
+                        $(DEP_LIBS) $(HTMX_GLIB_LIB) $(AI_SHARED)
 	@$(MKDIR_P) $(dir $@)
 	@echo "  LD      $@"
 	$(Q)$(CC) -o $@ $< $(AI_MODULE_TEST_OBJS) $(TEST_SUPPORT_OBJS) $(WEB_LIB_OBJS) $(CLI_LIB_OBJS) \
-	    $(WEB_RES_OBJ) $(HTMX_GLIB_LIB) $(HOST_LINK) $(LDFLAGS_AI) $(LDFLAGS) $(LDFLAGS_DEPS)
+	    $(WEB_RES_OBJ) $(HTMX_GLIB_LIB) $(HOST_LINK) $(AI_SHARED) -Wl,-rpath,$(CURDIR)/$(OUTDIR) \
+	    $(LDFLAGS) $(LDFLAGS_DEPS)
 
 # `make tests` builds and runs the hermetic suite. It depends on the
 # modules, the test module and the CLI so the plugin and CLI tests can
@@ -220,7 +232,7 @@ $(OUTDIR)/tests/test-ai: $(OBJDIR)/tests/test-ai.o $(AI_MODULE_TEST_OBJS) $(TEST
 tests: $(TEST_BINS) $(TEST_MODULE_SOS) $(MODULE_SOS) $(CLI_BIN) $(WEB_BIN)
 	@pass=0; fail=0; failed=""; \
 	for t in $(TEST_BINS); do \
-		if LRS_TEST_LIVE=0 $$t $(TEST_ARGS) > $$t.log 2>&1; then \
+		if LRS_TEST_LIVE=0 LSAN_OPTIONS=suppressions=$(CURDIR)/tests/lsan.supp $$t $(TEST_ARGS) > $$t.log 2>&1; then \
 			pass=$$((pass + 1)); echo "  PASS    $$(basename $$t)"; \
 		else \
 			fail=$$((fail + 1)); failed="$$failed $$(basename $$t)"; \
@@ -297,6 +309,8 @@ install: all
 		$(INSTALL) -D -m 644 $$h $(DESTDIR)$(INCLUDEDIR)/$(LIB_NAME)/$$h; done
 	$(INSTALL) -m 644 $(VERSION_H) $(DESTDIR)$(INCLUDEDIR)/$(LIB_NAME)/
 	for m in $(MODULE_SOS); do $(INSTALL) -m 755 $$m $(DESTDIR)$(MODULEDIR)/; done
+	if [ -f $(AI_SHARED) ] && [ "$(AI)" = 1 ]; then \
+		$(INSTALL) -m 755 $(AI_SHARED) $(DESTDIR)$(MODULEDIR)/../; fi
 	$(INSTALL) -m 644 data/default-config.yaml $(DESTDIR)$(PKGDATADIR)/
 	$(INSTALL) -m 644 docs/*.org $(DESTDIR)$(DATADIR)/doc/libresearch/
 	@if [ -f $(TYPELIB_FILE) ]; then \
@@ -308,6 +322,7 @@ uninstall:
 	rm -f $(DESTDIR)$(BINDIR)/libresearch $(DESTDIR)$(BINDIR)/libresearchd
 	rm -f $(DESTDIR)$(LIBDIR)/$(LIB_NAME).a $(DESTDIR)$(LIBDIR)/$(LIB_NAME).so*
 	rm -f $(DESTDIR)$(PKGCONFIGDIR)/$(LIB_NAME).pc
+	rm -f $(DESTDIR)$(MODULEDIR)/../$(AI_SHARED_NAME)
 	rm -rf $(DESTDIR)$(INCLUDEDIR)/$(LIB_NAME) $(DESTDIR)$(MODULEDIR) \
 	    $(DESTDIR)$(PKGDATADIR) $(DESTDIR)$(DATADIR)/doc/libresearch
 	rm -f $(DESTDIR)$(GIRDIR)/$(notdir $(GIR_FILE)) $(DESTDIR)$(TYPELIBDIR)/$(notdir $(TYPELIB_FILE))
