@@ -638,8 +638,19 @@ apply_root(
 			gboolean reset;
 
 			if (k == NULL) {
-				g_set_error(error, LRS_ERROR, LRS_ERROR_CONFIG,
-				            "%s: unknown key '%s'", source, path);
+				YamlNode *member = yaml_mapping_get_value(members, j);
+
+				/* an indented block under a strict section is almost always a
+				 * free-form section (modules:, engines:, ...) whose header line
+				 * was left commented out, so YAML nested it here */
+				if (member != NULL && yaml_node_get_node_type(member) == YAML_NODE_MAPPING)
+					g_set_error(error, LRS_ERROR, LRS_ERROR_CONFIG,
+					            "%s: unknown key '%s': this block landed inside '%s:'; is the section "
+					            "line above it (e.g. 'modules:' for modules.%s) still commented out?",
+					            source, path, section, (const gchar *)yaml_mapping_get_key(members, j));
+				else
+					g_set_error(error, LRS_ERROR, LRS_ERROR_CONFIG,
+					            "%s: unknown key '%s'", source, path);
 				return FALSE;
 			}
 			v = value_from_node(k, yaml_mapping_get_value(members, j), source, &reset, error);
@@ -1569,6 +1580,7 @@ lrs_config_generate_defaults(void)
 		"#\n"
 		"#   # AI summaries and follow-up chat on results pages (docs/ai.org).\n"
 		"#   # Built only with `make AI=1`; opt-in: nothing runs without enabled: true.\n"
+		"#   # Uncomment the `modules:` line above too, or these lines nest under plugins:.\n"
 		"#   ai:\n"
 		"#     enabled: true\n"
 		"#     provider: \"\"               # ai-glib provider; empty uses the app scope's (ai-tui)\n"
