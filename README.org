@@ -15,6 +15,7 @@ libresearch asks many search engines at once, merges and ranks what they say, ad
 - Instant answers: calculator, units, currency, colours, UNIX time, dictionary, Wikipedia.
 - Bangs (=!w=, =!gh=, =!img=, your own) and lenses (block, boost, rewrite domains).
 - =libresearch fetch=: readable text of any page, behind an SSRF guard, so an agent can read what it found; =--archive= reads the Wayback Machine copy of dead links.
+- =libresearch search --fzf=: for people, pick results in fzf and read the picked pages in the terminal.
 - Archive links (Wayback Machine, archive.today) under every result.
 - Plugins as GModule =.so= modules or crispy C scripts compiled at startup, one contract for both.
 - Catppuccin Mocha by default; Macchiato, Frappé, Latte, system, light, dark, Gruvbox, Nord, Tokyo Night; 14 accents; your own themes.
@@ -27,6 +28,7 @@ make -j8 && make tests
 ./build/release/libresearch search glib gobject tutorial
 ./build/release/libresearch search --json -n 5 'rust async runtime comparison'
 ./build/release/libresearch fetch --plain https://docs.gtk.org/gobject/concepts.html
+./build/release/libresearch search --fzf emacs     # pick results in fzf, read them on stdout
 ./build/release/libresearchd       # then open http://127.0.0.1:8087/
 #+end_src
 Fedora build packages: =gcc make pkgconf-pkg-config glib2-devel libsoup3-devel json-glib-devel libxml2-devel libyaml-devel= (plus =gobject-introspection-devel= for =make gir=).

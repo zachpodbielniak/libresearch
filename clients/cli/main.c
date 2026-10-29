@@ -17,7 +17,8 @@
  *
  * Contract for scripts and LLM agents (docs/cli.org):
  *   - machine formats (json, jsonl, yaml, csv) put only the document on
- *     stdout; diagnostics go to stderr; nothing ever prompts
+ *     stdout; diagnostics go to stderr; nothing prompts unless the
+ *     caller asks for the fzf picker (search --fzf)
  *   - exit codes: 0 results, 1 no results, 2 usage, 3 every engine
  *     failed, 4 configuration, 5 network/remote/fetch failure
  */
@@ -75,6 +76,7 @@ typedef struct
 	gchar      *safesearch;
 	gboolean    no_cache;
 	gboolean    no_infobox;
+	gboolean    fzf;
 	/* fetch */
 	gint        max_chars;
 	gboolean    archive;
@@ -124,6 +126,8 @@ static GOptionEntry search_entries[] = {
 	{ "safesearch", 0, 0, G_OPTION_ARG_STRING, &opt.safesearch, "off, moderate or strict", "LEVEL" },
 	{ "no-cache", 0, 0, G_OPTION_ARG_NONE, &opt.no_cache, "Ignore cached engine responses", NULL },
 	{ "no-infobox", 0, 0, G_OPTION_ARG_NONE, &opt.no_infobox, "Skip instant answers", NULL },
+	{ "fzf", 'i', 0, G_OPTION_ARG_NONE, &opt.fzf,
+	  "Pick results in fzf (Tab marks several) and print the picked pages' text", NULL },
 	{ NULL }
 };
 
@@ -148,8 +152,10 @@ typedef struct
 } Command;
 
 static const Command commands[] = {
-	{ "search", "QUERY...", "Search the web, images, videos, news or code", TRUE, FALSE,
+	{ "search", "QUERY...", "Search the web, images, videos, news or code", TRUE, TRUE,
 	  "  libresearch search glib gobject tutorial\n"
+	  "  libresearch search --fzf emacs                 # pick in fzf, read the page\n"
+	  "  libresearch search -i -a emacs | less          # same; Wayback copy for dead links\n"
 	  "  libresearch search --json -n 5 'rust async runtime comparison'\n"
 	  "  libresearch search -C code -e github,crates 'yaml parser'\n"
 	  "  libresearch search -C news -t week --jsonl --fields url,title,published fedora\n"
@@ -218,6 +224,7 @@ general_help(void)
 		"  libresearch search glib gobject tutorial\n"
 		"  libresearch search --json -n 5 'best practices for libsoup3 async'\n"
 		"  libresearch fetch --plain https://docs.gtk.org/glib/\n"
+		"  libresearch search --fzf emacs     # pick results in fzf and read them\n"
 		"  libresearch infobox '3 ft to cm'\n"
 		"  libresearch --server http://127.0.0.1:8087 search -C news linux\n"
 		"\nFor agents: search with --json (or --jsonl --fields url,title,snippet), then\n"
@@ -261,7 +268,7 @@ print_document(
 	if (output_format == LRS_OUTPUT_FORMAT_YAML)
 		text = lrs_json_to_yaml(node);
 	else
-		text = lrs_json_to_string(node, TRUE);
+		text = lrs_json_to_string(node, output_format != LRS_OUTPUT_FORMAT_JSONL);
 	print_text(text);
 }
 
@@ -490,6 +497,140 @@ build_context(
 /* ------------------------------------------------------------------------ */
 
 static gint
+cmd_fetch(
+	const gchar  *url
+);
+
+/* Makes @text safe for one tab-separated fzf field: tabs, newlines and
+ * other control characters become spaces. */
+static gchar *
+picker_field(
+	const gchar  *text
+){
+	gchar *out = g_strdup(text != NULL ? text : "");
+	gchar *p;
+
+	for (p = out; *p != '\0'; p++) {
+		if ((guchar)*p < 0x20 || *p == 0x7f)
+			*p = ' ';
+	}
+	return out;
+}
+
+/*
+ * search --fzf: hands the results to fzf (or $LIBRESEARCH_FZF), then
+ * fetches every picked result with the fetch options and prints it.
+ *
+ * Each input line is "INDEX \t TITLE \t dim URL \t URL \t SNIPPET"; fzf
+ * shows fields 2-3, previews the title, URL and snippet, and prints the
+ * picked lines, whose leading index maps back into @response. fzf draws
+ * its interface on the terminal, so stdout stays the pages' text.
+ */
+static gint
+cmd_pick(
+	LrsSearchResponse  *response
+){
+	g_autoptr(GSubprocessLauncher) launcher = NULL;
+	g_autoptr(GSubprocess) process = NULL;
+	g_autoptr(GString) input = g_string_new(NULL);
+	g_autoptr(GError) error = NULL;
+	g_autoptr(GPtrArray) argv = g_ptr_array_new_with_free_func(g_free);
+	g_auto(GStrv) picker = NULL;
+	g_auto(GStrv) lines = NULL;
+	g_autofree gchar *picked = NULL;
+	g_autofree gchar *header = NULL;
+	const gchar *program = g_getenv("LIBRESEARCH_FZF");
+	gint status;
+	gint code = EXIT_NO_RESULTS;
+	guint fetched = 0;
+	guint i;
+
+	/* the picker command: LIBRESEARCH_FZF may carry its own arguments */
+	if (program == NULL || program[0] == '\0')
+		program = "fzf";
+	if (!g_shell_parse_argv(program, NULL, &picker, &error)) {
+		g_printerr("libresearch: LIBRESEARCH_FZF: %s\n", error->message);
+		return EXIT_USAGE;
+	}
+	for (i = 0; picker[i] != NULL; i++)
+		g_ptr_array_add(argv, g_strdup(picker[i]));
+	header = g_strdup_printf("%s: %u results. Enter reads, Tab marks several, Esc quits",
+	                         response->query->text, response->results->len);
+	g_ptr_array_add(argv, g_strdup("--multi"));
+	g_ptr_array_add(argv, g_strdup("--ansi"));
+	g_ptr_array_add(argv, g_strdup("--delimiter=\t"));
+	g_ptr_array_add(argv, g_strdup("--with-nth=2,3"));
+	g_ptr_array_add(argv, g_strdup("--prompt=libresearch> "));
+	g_ptr_array_add(argv, g_strconcat("--header=", header, NULL));
+	g_ptr_array_add(argv, g_strdup("--preview=printf '%s\\n\\n%s\\n\\n%s\\n' {2} {4} {5}"));
+	g_ptr_array_add(argv, g_strdup("--preview-window=down,35%,wrap"));
+	g_ptr_array_add(argv, NULL);
+
+	/* one line per result, in rank order */
+	for (i = 0; i < response->results->len; i++) {
+		LrsResult *result = g_ptr_array_index(response->results, i);
+		g_autofree gchar *title = picker_field(result->title != NULL && result->title[0] != '\0' ?
+		                                       result->title : result->url);
+		g_autofree gchar *url = picker_field(result->url);
+		g_autofree gchar *snippet = picker_field(result->snippet);
+
+		g_string_append_printf(input, "%u\t%s\t\033[2m%s\033[0m\t%s\t%s\n",
+		                       i, title, url, url, snippet);
+	}
+
+	/* run the picker: our pipe on its stdin, the picked lines on its stdout */
+	launcher = g_subprocess_launcher_new(G_SUBPROCESS_FLAGS_STDIN_PIPE | G_SUBPROCESS_FLAGS_STDOUT_PIPE);
+	process = g_subprocess_launcher_spawnv(launcher, (const gchar * const *)argv->pdata, &error);
+	if (process == NULL) {
+		g_printerr("libresearch: cannot run %s: %s\n"
+		           "  --fzf needs fzf on PATH (Fedora package: fzf), or LIBRESEARCH_FZF set to a picker\n",
+		           picker[0], error->message);
+		return EXIT_USAGE;
+	}
+	if (!g_subprocess_communicate_utf8(process, input->str, NULL, &picked, NULL, &error)) {
+		g_printerr("libresearch: %s: %s\n", picker[0], error->message);
+		return EXIT_USAGE;
+	}
+	status = g_subprocess_get_if_exited(process) ? g_subprocess_get_exit_status(process) : 130;
+	/* fzf: 1 = no match, 130 = Esc / Ctrl-C; nothing picked is not an error */
+	if (status == 1 || status == 130 || picked == NULL || picked[0] == '\0') {
+		if (!opt.quiet)
+			g_printerr("libresearch: nothing picked\n");
+		return EXIT_NO_RESULTS;
+	}
+	if (status != 0) {
+		g_printerr("libresearch: %s exited with status %d\n", picker[0], status);
+		return EXIT_USAGE;
+	}
+
+	/* fetch every picked result; the first failure decides the exit code */
+	lines = g_strsplit(picked, "\n", -1);
+	for (i = 0; lines[i] != NULL; i++) {
+		gchar *end = NULL;
+		guint64 index;
+		LrsResult *result;
+		gint one;
+
+		if (lines[i][0] == '\0')
+			continue;
+		index = g_ascii_strtoull(lines[i], &end, 10);
+		if (end == lines[i] || *end != '\t' || index >= response->results->len) {
+			g_printerr("libresearch: %s returned a line that is not a result: %s\n", picker[0], lines[i]);
+			continue;
+		}
+		result = g_ptr_array_index(response->results, (guint)index);
+		/* separate several pages in the human format */
+		if (fetched > 0 && !is_machine_format())
+			g_print("\n");
+		one = cmd_fetch(result->url);
+		fetched++;
+		if (code == EXIT_NO_RESULTS || (code == EXIT_OK && one != EXIT_OK))
+			code = one;
+	}
+	return code;
+}
+
+static gint
 cmd_search(
 	const gchar  *text,
 	gboolean      infobox_only
@@ -501,6 +642,10 @@ cmd_search(
 	if (text == NULL || text[0] == '\0') {
 		g_printerr("libresearch: %s needs a query (try `libresearch help %s`)\n",
 		           infobox_only ? "infobox" : "search", infobox_only ? "infobox" : "search");
+		return EXIT_USAGE;
+	}
+	if (infobox_only && opt.fzf) {
+		g_printerr("libresearch: --fzf picks search results; infobox has none\n");
 		return EXIT_USAGE;
 	}
 
@@ -617,6 +762,9 @@ cmd_search(
 		/* only the infoboxes matter; render them through the same paths */
 		g_ptr_array_set_size(response->results, 0);
 	}
+	/* --fzf: the picker replaces the listing whenever there is something to pick */
+	if (opt.fzf && response->redirect == NULL && response->results->len > 0)
+		return cmd_pick(response);
 	rendered = lrs_serialize_response(response, output_format, (const gchar * const *)field_list, NULL);
 	print_text(rendered);
 

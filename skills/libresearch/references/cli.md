@@ -1,6 +1,6 @@
 # libresearch CLI reference
 
-`libresearch COMMAND [OPTIONS] [ARGS]` — in-process by default; `--server URL` (or `LIBRESEARCH_SERVER`) talks to a `libresearchd` and prints the identical document. Machine formats print only the document on stdout; diagnostics go to stderr; nothing prompts.
+`libresearch COMMAND [OPTIONS] [ARGS]` — in-process by default; `--server URL` (or `LIBRESEARCH_SERVER`) talks to a `libresearchd` and prints the identical document. Machine formats print only the document on stdout; diagnostics go to stderr; nothing prompts (except `search --fzf`, the interactive picker for people; never use it from an agent).
 
 ## Global options
 
@@ -96,6 +96,7 @@ libresearch search --json -n 5 'rust async runtime comparison' | jq -r '.results
 libresearch search -C news -t week --jsonl --fields url,title,published 'fedora 44'
 libresearch search -C images --json 'catppuccin wallpaper' | jq -r '.results[].image'
 libresearch fetch --plain https://docs.gtk.org/gobject/concepts.html
+libresearch search --fzf emacs | less   # people: pick in fzf, read picked pages (LIBRESEARCH_FZF overrides the picker)
 libresearch --server http://127.0.0.1:8087 search -C code 'yaml parser'
 libresearch -s search.timeout_ms=1500 -s engines.brave.enabled=false search q
 ```

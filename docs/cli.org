@@ -9,7 +9,7 @@
 * Overview
 =libresearch COMMAND [OPTIONS] [ARGS]=. Every command runs in-process by default, building the same engine stack =libresearchd= uses from the same configuration. With =--server URL= (or =LIBRESEARCH_SERVER=) it calls a running =libresearchd= instead and prints exactly what the local run would.
 
-The CLI is designed to be driven by scripts and LLM agents as well as people: machine formats print one document and nothing else on stdout, diagnostics go to stderr, exit codes are stable, and nothing ever prompts.
+The CLI is designed to be driven by scripts and LLM agents as well as people: machine formats print one document and nothing else on stdout, diagnostics go to stderr, exit codes are stable, and nothing prompts unless you ask for the fzf picker (=search --fzf=).
 
 * Global options
 | Option                  | Meaning                                                                 |
@@ -56,6 +56,21 @@ libresearch search 'gobject signals !'         # lucky: redirect is the first re
 | =--safesearch LEVEL=  | =off=, =moderate=, =strict=                         |
 | =--no-cache=          | always ask the engines                               |
 | =--no-infobox=        | skip instant answers                                 |
+| =-i, --fzf=           | pick results in fzf and print the picked pages (see below) |
+
+*** Picking results with fzf
+=--fzf= (=-i=) is the way to use the CLI by hand: instead of the result list, the results open in [[https://github.com/junegunn/fzf][fzf]], and every result you pick is fetched and its readable text printed on stdout, exactly as =libresearch fetch= would print it.
+#+begin_src sh
+libresearch search --fzf emacs                # Enter reads the highlighted result
+libresearch search -i emacs | less            # page through what you picked
+libresearch search -i -a -m 8000 'gtk4 list view'   # Wayback copy for dead links, longer text
+libresearch search -i --jsonl rust async > picked.jsonl   # one fetch document per picked page
+#+end_src
+- *In fzf:* each line shows the title and the URL; the preview pane shows the title, URL and snippet. Type to filter, Enter reads the highlighted result, Tab marks several (all are read, in the order fzf returns them), Esc quits.
+- *Output:* the fetch options (=-a, --archive=, =--archive-only=, =-m, --max-chars=) and the output format apply to the pages. In plain format the pages are separated by a blank line; =--jsonl= prints one =libresearch.fetch/1= document per line; =--json= and =--yaml= print one document per page.
+- *Exit code:* 0 when every picked page was read, 1 when nothing was picked (Esc, or no match), otherwise the first failing fetch's code (usually 5). With no results, or a bang redirect, the normal listing is printed instead.
+- *Picker:* =fzf= from =PATH= (Fedora package =fzf=). =LIBRESEARCH_FZF= names another command, with arguments if needed (for example =LIBRESEARCH_FZF='fzf --height 40%'=); it must accept fzf's options, read lines on stdin and print the picked lines. Your =FZF_DEFAULT_OPTS= still applies. fzf draws on the terminal, so stdout can be piped or redirected.
+- Not for agents: it waits for a person. Agents use =search --jsonl= and =fetch=.
 
 ** fetch URL
 Fetches a page through the SSRF guard and prints its readable text: title, URL, then paragraphs (navigation, scripts, forms and hidden elements removed).
