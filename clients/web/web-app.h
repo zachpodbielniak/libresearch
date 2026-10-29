@@ -166,6 +166,26 @@ web_safe_url(
 	const gchar  *url
 );
 
+/* web-ext.c */
+void
+web_ext_render_panels(
+	GString            *out,
+	WebApp             *app,
+	LrsSearchResponse  *response
+);
+
+void
+web_ext_append_css(
+	GString  *css,
+	WebApp   *app
+);
+
+void
+web_ext_register(
+	WebApp      *app,
+	HtmxRouter  *router
+);
+
 gchar *
 web_highlight(
 	const gchar  *text,

@@ -56,6 +56,7 @@ STATIC_LIB := $(OUTDIR)/$(LIB_NAME).a
 SHARED_LIB := $(OUTDIR)/$(LIB_NAME).so
 CLI_BIN    := $(OUTDIR)/libresearch
 WEB_BIN    := $(OUTDIR)/libresearchd
+BUILD_CONFIG_H := $(OUTDIR)/include/lrs-build-config.h
 PC_FILE    := $(OUTDIR)/$(LIB_NAME).pc
 
 DEP_LIBS := $(YAML_GLIB_LIB) $(CRISPY_LIB)
@@ -77,7 +78,7 @@ lib: $(STATIC_LIB) $(SHARED_LIB) $(PC_FILE)
 cli: $(CLI_BIN)
 server: $(WEB_BIN)
 modules: $(MODULE_SOS)
-deps: dep-yaml-glib dep-htmx-glib dep-crispy
+deps: dep-yaml-glib dep-htmx-glib dep-crispy $(if $(filter 1,$(AI)),dep-ai-glib)
 
 include rules.mk
 

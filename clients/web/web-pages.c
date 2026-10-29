@@ -574,6 +574,7 @@ render_results_page(
 	                       response->results->len, query->page, response->elapsed_ms);
 	render_results_body(out, app, response, prefs);
 	g_string_append(out, "</section><aside>");
+	web_ext_render_panels(out, app, response);
 	for (i = 0; i < response->infoboxes->len; i++)
 		render_infobox(out, g_ptr_array_index(response->infoboxes, i), prefs);
 	render_engine_status(out, response);
@@ -740,18 +741,11 @@ handle_autocomplete(
 /* Settings                                                                 */
 /* ------------------------------------------------------------------------ */
 
+/* the CSRF token: 24 bytes from the kernel's CSPRNG, 48 hex digits */
 static gchar *
 random_token(void)
 {
-	guint8 bytes[24];
-	GString *out = g_string_new(NULL);
-	guint i;
-
-	for (i = 0; i < sizeof bytes; i++) {
-		bytes[i] = (guint8)g_random_int_range(0, 256);
-		g_string_append_printf(out, "%02x", bytes[i]);
-	}
-	return g_string_free(out, FALSE);
+	return lrs_random_token(24);
 }
 
 static gchar *

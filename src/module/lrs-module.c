@@ -13,6 +13,7 @@ typedef struct
 	GStrv      dependencies;
 	gint       priority;
 	gboolean   active;
+	gboolean   opt_in;
 } LrsModulePrivate;
 
 G_DEFINE_ABSTRACT_TYPE_WITH_PRIVATE(LrsModule, lrs_module, G_TYPE_OBJECT)
@@ -429,4 +430,43 @@ lrs_module_deactivate(
 		return;
 	priv->active = FALSE;
 	LRS_MODULE_GET_CLASS(self)->deactivate(self);
+}
+
+/**
+ * lrs_module_set_opt_in:
+ * @self: a module
+ * @opt_in: %TRUE to stay inactive unless enabled explicitly
+ *
+ * An opt-in module is loaded but neither configured nor activated unless
+ * the configuration says `modules.<name>.enabled: true`. Set it in the
+ * module's instance init; meant for modules with a cost or a privacy
+ * impact (the AI assistant), so installing one never turns it on.
+ */
+void
+lrs_module_set_opt_in(
+	LrsModule  *self,
+	gboolean    opt_in
+){
+	LrsModulePrivate *priv;
+
+	g_return_if_fail(LRS_IS_MODULE(self));
+	priv = lrs_module_get_instance_private(self);
+	priv->opt_in = opt_in;
+}
+
+/**
+ * lrs_module_get_opt_in:
+ * @self: a module
+ *
+ * Returns: whether @self needs `enabled: true` to run
+ */
+gboolean
+lrs_module_get_opt_in(
+	LrsModule  *self
+){
+	LrsModulePrivate *priv;
+
+	g_return_val_if_fail(LRS_IS_MODULE(self), FALSE);
+	priv = lrs_module_get_instance_private(self);
+	return priv->opt_in;
 }

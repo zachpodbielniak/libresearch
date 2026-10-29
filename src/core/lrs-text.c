@@ -3,7 +3,9 @@
 
 #include "core/lrs-text.h"
 
+#include <errno.h>
 #include <string.h>
+#include <sys/random.h>
 
 /**
  * lrs_text_normalize_space:
@@ -242,4 +244,44 @@ lrs_text_escape_html(
 	const gchar  *text
 ){
 	return g_markup_escape_text(text != NULL ? text : "", -1);
+}
+
+/**
+ * lrs_random_token:
+ * @n_bytes: how many random bytes, 1 to 64 (16 gives 128 bits)
+ *
+ * A secret for URLs, cookies and forms: @n_bytes from the kernel's
+ * cryptographic generator (getrandom(2)), as lowercase hex. GLib's
+ * g_random_*() is a Mersenne Twister and must not be used for secrets.
+ * Aborts if the kernel cannot supply randomness, rather than return a
+ * guessable token.
+ *
+ * Returns: (transfer full): 2 * @n_bytes hex digits
+ */
+gchar *
+lrs_random_token(
+	guint  n_bytes
+){
+	guint8 bytes[64];
+	GString *out;
+	gsize filled = 0;
+	guint i;
+
+	g_return_val_if_fail(n_bytes >= 1 && n_bytes <= sizeof bytes, NULL);
+
+	/* getrandom may return short reads or be interrupted by a signal */
+	while (filled < n_bytes) {
+		gssize got = getrandom(bytes + filled, n_bytes - filled, 0);
+
+		if (got < 0) {
+			if (errno == EINTR)
+				continue;
+			g_error("libresearch: getrandom failed: %s", g_strerror(errno));
+		}
+		filled += (gsize)got;
+	}
+	out = g_string_sized_new(n_bytes * 2);
+	for (i = 0; i < n_bytes; i++)
+		g_string_append_printf(out, "%02x", bytes[i]);
+	return g_string_free(out, FALSE);
 }

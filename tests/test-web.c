@@ -4,7 +4,9 @@
 #include "support/lrs-test-support.h"
 #include "web-app.h"
 
+#include <errno.h>
 #include <string.h>
+#include <unistd.h>
 
 /*
  * Each test runs the real WebApp (the same routes and middleware that
@@ -34,12 +36,26 @@ fixture_setup(
 	Fixture        *f,
 	gconstpointer   data
 ){
+	g_autofree gchar *extra_owned = NULL;
 	const gchar *extra = data;
 	g_autoptr(LrsConfig) config = NULL;
 	g_autoptr(GError) error = NULL;
 	g_autofree gchar *yaml = NULL;
 	GSList *uris;
 
+	/* "@EXTDIR@": a module directory holding only web-ext.so (tests/modules
+	 * also has deliberately broken modules), in this test's isolated dirs */
+	if (extra != NULL && strstr(extra, "@EXTDIR@") != NULL) {
+		g_auto(GStrv) parts = g_strsplit(extra, "@EXTDIR@", -1);
+		g_autofree gchar *ext_dir = g_build_filename(g_get_user_data_dir(), "ext-modules", NULL);
+		g_autofree gchar *target = g_build_filename(LRS_TEST_BUILDDIR, "tests", "modules", "web-ext.so", NULL);
+		g_autofree gchar *link = g_build_filename(ext_dir, "web-ext.so", NULL);
+
+		g_assert_cmpint(g_mkdir_with_parents(ext_dir, 0700), ==, 0);
+		g_assert_true(symlink(target, link) == 0 || errno == EEXIST);
+		extra_owned = g_strjoinv(ext_dir, parts);
+		extra = extra_owned;
+	}
 	f->engines = lrs_test_server_new();
 	lrs_test_server_add(f->engines, "/fake", 200, "application/json", hostile_json);
 	lrs_test_server_add_fixture(f->engines, "/article", 200, "text/html; charset=utf-8", "pages/article.html");
@@ -68,7 +84,10 @@ fixture_setup(
 	g_assert_true(g_file_set_contents(f->config_path, yaml, -1, NULL));
 	config = lrs_context_load_config(f->config_path, NULL, &error);
 	g_assert_no_error(error);
-	f->app = web_app_new(config, f->config_path, NULL, LRS_CONTEXT_NO_MODULES | LRS_CONTEXT_NO_USER_ENGINES,
+	/* fixtures that configure plugins load the test modules; others load none */
+	f->app = web_app_new(config, f->config_path, NULL,
+	                     (extra != NULL && strstr(extra, "plugins:") != NULL ? 0 : LRS_CONTEXT_NO_MODULES) |
+	                     LRS_CONTEXT_NO_USER_ENGINES,
 	                     &error);
 	g_assert_no_error(error);
 	g_assert_true(web_app_listen(f->app, "127.0.0.1", 0, &error));
@@ -720,6 +739,59 @@ test_proxy_and_static(
 	}
 }
 
+/* LrsWebExtension modules: opt-in, routes, panel, CSS, refusals. */
+static void
+test_web_extension(
+	Fixture        *f,
+	gconstpointer   data
+){
+	g_autofree gchar *page = NULL;
+	g_autofree gchar *themes = NULL;
+	g_autofree gchar *echo = NULL;
+	g_autofree gchar *failed = NULL;
+	g_autoptr(SoupMessageHeaders) h = NULL;
+
+	(void)data;
+	g_assert_cmpuint(get(f, "/search?q=hello&engines=fake", NULL, &page, NULL), ==, 200);
+	g_assert_nonnull(strstr(page, "<aside><section class=\"demo-panel\" data-mount=\"/x/demo\">2 results for hello</section>"));
+	g_assert_cmpuint(get(f, "/static/themes.css", NULL, &themes, NULL), ==, 200);
+	g_assert_nonnull(strstr(themes, "/* from module demo */\n.demo-panel"));
+
+	g_assert_cmpuint(get(f, "/x/demo/echo?q=%3Cb%3E", NULL, &echo, &h), ==, 201);
+	g_assert_cmpstr(echo, ==, "GET echo q=&lt;b&gt; x= client=127.0.0.1");
+	g_assert_cmpstr(header(h, "Cache-Control"), ==, "no-store");
+	g_assert_cmpuint(get(f, "/x/demo/fail", NULL, &failed, NULL), ==, 403);
+	g_assert_nonnull(strstr(failed, "&lt;b&gt;no&lt;/b&gt; way"));
+	g_assert_cmpuint(get(f, "/x/nope/echo", NULL, NULL, NULL), ==, 404);
+
+	/* POST: form fields arrive; a cross-site POST never reaches the module */
+	{
+		g_autofree gchar *url = g_strconcat(f->base, "/x/demo/echo", NULL);
+		const gchar *cross_site[] = { "Sec-Fetch-Site", "cross-site", NULL };
+		g_autofree gchar *posted = NULL;
+
+		g_assert_cmpuint(lrs_test_http("POST", url, NULL, "x=1%262", "application/x-www-form-urlencoded",
+		                               &posted, NULL), ==, 201);
+		g_assert_cmpstr(posted, ==, "POST echo q= x=1&amp;2 client=127.0.0.1");
+		g_assert_cmpuint(lrs_test_http("POST", url, cross_site, "x=1", "application/x-www-form-urlencoded",
+		                               NULL, NULL), ==, 403);
+	}
+}
+
+/* Installed but not enabled: an opt-in extension contributes nothing. */
+static void
+test_web_extension_opt_in(
+	Fixture        *f,
+	gconstpointer   data
+){
+	g_autofree gchar *page = NULL;
+
+	(void)data;
+	g_assert_cmpuint(get(f, "/search?q=hello&engines=fake", NULL, &page, NULL), ==, 200);
+	g_assert_null(strstr(page, "demo-panel"));
+	g_assert_cmpuint(get(f, "/x/demo/echo", NULL, NULL, NULL), ==, 404);
+}
+
 static void
 test_reload(
 	Fixture        *f,
@@ -858,6 +930,12 @@ main(
 	g_test_add("/web/proxy-static", Fixture, NULL, fixture_setup, test_proxy_and_static, fixture_teardown);
 	g_test_add_func("/web/systemd-unit", test_systemd_unit);
 	g_test_add_func("/web/systemd-binary", test_systemd_binary);
+	g_test_add("/web/extension", Fixture,
+	           "plugins:\n  dirs: [\"@EXTDIR@\"]\n"
+	           "modules:\n  web-ext:\n    enabled: true\n", fixture_setup, test_web_extension, fixture_teardown);
+	g_test_add("/web/extension-opt-in", Fixture,
+	           "plugins:\n  dirs: [\"@EXTDIR@\"]\n",
+	           fixture_setup, test_web_extension_opt_in, fixture_teardown);
 	g_test_add("/web/reload", Fixture, NULL, fixture_setup, test_reload, fixture_teardown);
 	return g_test_run();
 }

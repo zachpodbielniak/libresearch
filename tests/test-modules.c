@@ -233,6 +233,37 @@ test_activation_failure(void)
 	g_assert_cmpuint(filters->len, ==, 0);
 }
 
+/* An opt-in module runs only when modules.<name>.enabled says true. */
+static void
+test_opt_in(void)
+{
+	static const struct { const gchar *yaml; gboolean active; } cases[] = {
+		{ NULL, FALSE },
+		{ "modules:\n  web-ext:\n    other: 1\n", FALSE },
+		{ "modules:\n  web-ext:\n    enabled: maybe\n", FALSE },
+		{ "modules:\n  web-ext:\n    enabled: false\n", FALSE },
+		{ "modules:\n  web-ext:\n    enabled: true\n", TRUE },
+		{ "modules:\n  web-ext:\n    enabled: yes\n", TRUE },
+	};
+	g_autofree gchar *path = module_path("web-ext.so");
+	guint i;
+
+	for (i = 0; i < G_N_ELEMENTS(cases); i++) {
+		g_autoptr(LrsModuleManager) manager = lrs_module_manager_new();
+		g_autoptr(LrsConfig) config = cases[i].yaml != NULL ? lrs_test_config(cases[i].yaml) : NULL;
+		g_autoptr(GPtrArray) extensions = NULL;
+		LrsModule *module;
+
+		g_assert_true(lrs_module_manager_load_file(manager, path, NULL));
+		module = lrs_module_manager_find(manager, "web-ext");
+		g_assert_true(lrs_module_get_opt_in(module));
+		lrs_module_manager_activate_all(manager, config, NULL);
+		g_assert_cmpint(lrs_module_is_active(module), ==, cases[i].active);
+		extensions = lrs_module_manager_get_implementors(manager, LRS_TYPE_WEB_EXTENSION);
+		g_assert_cmpuint(extensions->len, ==, cases[i].active ? 1 : 0);
+	}
+}
+
 /* Directory loading skips other files and collects errors per module. */
 static void
 test_directory(void)
@@ -240,8 +271,8 @@ test_directory(void)
 	g_autoptr(LrsModuleManager) manager = lrs_module_manager_new();
 	g_autofree gchar *dir = module_path("");
 
-	/* test-module.so loads; bad-abi.so and no-entry.so are errors */
-	g_assert_cmpuint(lrs_module_manager_load_directory(manager, dir), ==, 1);
+	/* test-module.so and web-ext.so load; bad-abi.so and no-entry.so are errors */
+	g_assert_cmpuint(lrs_module_manager_load_directory(manager, dir), ==, 2);
 	g_assert_true(errors_mention(manager, "bad-abi.so"));
 	g_assert_true(errors_mention(manager, "no-entry.so"));
 	g_assert_cmpuint(lrs_module_manager_load_directory(manager, "/nonexistent"), ==, 0);
@@ -345,6 +376,7 @@ main(
 	g_test_add_func("/modules/shared-objects", test_shared_objects);
 	g_test_add_func("/modules/activation-failure", test_activation_failure);
 	g_test_add_func("/modules/directory", test_directory);
+	g_test_add_func("/modules/opt-in", test_opt_in);
 	g_test_add_func("/modules/script-plugin", test_script_plugin);
 	g_test_add_func("/modules/context-integration", test_context_integration);
 	return g_test_run();
