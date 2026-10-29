@@ -55,6 +55,6 @@ Everything accent-coloured is derived from =--accent= with =color-mix()=, so a t
 - *As the operator*: drop =NAME.css= into =~/.config/libresearch/themes/= (names are =[a-z0-9-]=). It appears in settings after a restart or =SIGHUP=, and can be the default with =ui.theme: NAME=.
 - *From a module*: implement =LrsThemeProvider= and return name → CSS ([[file:plugins.org][plugins.org]]).
 - *Built in*: add =data/web/themes/NAME.css= and rebuild.
-Later sources replace earlier ones of the same name (built in, then modules, then the user directory). All themes are concatenated into =/static/themes.css=.
+Later sources replace earlier ones of the same name (built in, then modules, then the user directory). All themes are concatenated into =/static/themes.css=. Pages link it (and =main.css= and the scripts) with a =?v== token derived from their content, so after an upgrade or a =SIGHUP= that changes a theme, browsers fetch the new files at once instead of showing a cached copy.
 
 Theme CSS is trusted operator input served from your own origin; the Content-Security-Policy forbids inline styles but allows the instance's own stylesheets.

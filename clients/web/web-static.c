@@ -106,6 +106,41 @@ web_theme_exists(
 	return name != NULL && g_hash_table_contains(app->themes, name);
 }
 
+/* the files a page links with ?v= (themes.css is generated) */
+static const gchar * const versioned_assets[] = { "main.css", "app.js", "htmx.min.js", NULL };
+
+/*
+ * Recomputes app->asset_version: the first 16 hex digits of a SHA-256
+ * over the version, the git revision, every linked static file and the
+ * generated themes.css. Pages link /static/NAME?v=TOKEN; a new release,
+ * a rebuilt stylesheet or a theme reloaded with SIGHUP gives a new token,
+ * so browsers fetch the new file instead of a cached old one.
+ */
+static void
+update_asset_version(
+	WebApp  *app
+){
+	g_autoptr(GChecksum) sum = g_checksum_new(G_CHECKSUM_SHA256);
+	guint i;
+
+	g_checksum_update(sum, (const guchar *)LRS_VERSION, -1);
+	g_checksum_update(sum, (const guchar *)LRS_GIT_SHA, -1);
+	for (i = 0; versioned_assets[i] != NULL; i++) {
+		g_autofree gchar *path = g_strconcat(WEB_RESOURCE, versioned_assets[i], NULL);
+		g_autoptr(GBytes) data = g_resources_lookup_data(path, 0, NULL);
+		gsize size = 0;
+		gconstpointer bytes;
+
+		if (data == NULL)
+			continue;
+		bytes = g_bytes_get_data(data, &size);
+		g_checksum_update(sum, bytes, (gssize)size);
+	}
+	g_checksum_update(sum, (const guchar *)app->themes_css, -1);
+	g_free(app->asset_version);
+	app->asset_version = g_strndup(g_checksum_get_string(sum), 16);
+}
+
 /**
  * web_themes_load:
  * @app: the application
@@ -182,6 +217,7 @@ web_themes_load(
 	}
 	g_free(app->themes_css);
 	app->themes_css = g_string_free(css, FALSE);
+	update_asset_version(app);
 }
 
 static const gchar *
@@ -197,18 +233,30 @@ content_type_for(
 	return "application/octet-stream";
 }
 
+/*
+ * A static response. @cache_control: pages link their assets with the
+ * current ?v= token, which may be cached for good ("immutable"); any
+ * other URL (no token, or one from an older page) must be revalidated
+ * ("no-cache"), so an upgrade is never hidden behind a stale copy.
+ */
 static HtmxResponse *
 static_bytes(
 	GBytes       *data,
-	const gchar  *content_type
+	const gchar  *content_type,
+	const gchar  *cache_control
 ){
 	HtmxResponse *response = htmx_response_new();
 
 	htmx_response_set_bytes(response, data);
 	htmx_response_set_content_type(response, content_type);
-	htmx_response_add_header(response, "Cache-Control", "public, max-age=86400");
+	htmx_response_add_header(response, "Cache-Control", cache_control);
 	return response;
 }
+
+#define CACHE_IMMUTABLE    "public, max-age=31536000, immutable"
+#define CACHE_REVALIDATE   "no-cache"
+#define CACHE_DAY          "public, max-age=86400"
+
 
 static HtmxResponse *
 handle_static(
@@ -220,12 +268,13 @@ handle_static(
 	const gchar *name = params != NULL ? g_hash_table_lookup(params, "name") : NULL;
 	g_autofree gchar *path = NULL;
 	g_autoptr(GBytes) data = NULL;
+	const gchar *cache = g_strcmp0(htmx_request_get_query_param(request, "v"), app->asset_version) == 0 ?
+		CACHE_IMMUTABLE : CACHE_REVALIDATE;
 
-	(void)request;
 	if (g_strcmp0(name, "themes.css") == 0) {
 		g_autoptr(GBytes) css = g_bytes_new(app->themes_css, strlen(app->themes_css));
 
-		return static_bytes(css, "text/css; charset=utf-8");
+		return static_bytes(css, "text/css; charset=utf-8", cache);
 	}
 	/* only flat names: no traversal into other resources */
 	if (name == NULL || strchr(name, '/') != NULL || name[0] == '.')
@@ -234,7 +283,7 @@ handle_static(
 	data = g_resources_lookup_data(path, 0, NULL);
 	if (data == NULL)
 		return htmx_response_not_found();
-	return static_bytes(data, content_type_for(name));
+	return static_bytes(data, content_type_for(name), cache);
 }
 
 static HtmxResponse *
@@ -248,7 +297,7 @@ handle_favicon(
 	(void)request;
 	(void)params;
 	(void)user_data;
-	return data != NULL ? static_bytes(data, "image/svg+xml") : htmx_response_not_found();
+	return data != NULL ? static_bytes(data, "image/svg+xml", CACHE_DAY) : htmx_response_not_found();
 }
 
 /**

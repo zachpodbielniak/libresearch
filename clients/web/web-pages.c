@@ -46,7 +46,9 @@ static const gchar *logo_svg =
  * @prefs: the visitor's preferences (theme, accent)
  * @title: the page title, or "" for the site name alone
  *
- * Appends the document head and opens the body.
+ * Appends the document head and opens the body. The stylesheet and
+ * script URLs carry ?v=@app's asset version, so a browser fetches them
+ * again as soon as they change (an upgrade, or themes reloaded).
  */
 void
 web_page_open(
@@ -68,13 +70,14 @@ web_page_open(
 		"<meta name=\"htmx-config\" content='{\"includeIndicatorStyles\":false,\"allowEval\":false}'>\n"
 		"<title>%s%s%s</title>\n"
 		"<link rel=\"icon\" href=\"/favicon.svg\" type=\"image/svg+xml\">\n"
-		"<link rel=\"stylesheet\" href=\"/static/themes.css\">\n"
-		"<link rel=\"stylesheet\" href=\"/static/main.css\">\n"
+		"<link rel=\"stylesheet\" href=\"/static/themes.css?v=%s\">\n"
+		"<link rel=\"stylesheet\" href=\"/static/main.css?v=%s\">\n"
 		"<link rel=\"search\" type=\"application/opensearchdescription+xml\" href=\"/opensearch.xml\" title=\"%s\">\n"
-		"<script src=\"/static/htmx.min.js\" defer></script>\n"
-		"<script src=\"/static/app.js\" defer></script>\n"
+		"<script src=\"/static/htmx.min.js?v=%s\" defer></script>\n"
+		"<script src=\"/static/app.js?v=%s\" defer></script>\n"
 		"</head>\n<body>\n",
-		theme, accent, page_title, page_title[0] != '\0' ? " \xe2\x80\x94 " : "", site, site);
+		theme, accent, page_title, page_title[0] != '\0' ? " \xe2\x80\x94 " : "", site,
+		app->asset_version, app->asset_version, site, app->asset_version, app->asset_version);
 }
 
 /**

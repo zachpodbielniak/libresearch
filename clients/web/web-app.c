@@ -445,6 +445,7 @@ web_app_free(
 	g_clear_object(&app->context);
 	g_hash_table_unref(app->themes);
 	g_free(app->themes_css);
+	g_free(app->asset_version);
 	g_free(app->config_path);
 	g_strfreev(app->overrides);
 	g_free(app);
