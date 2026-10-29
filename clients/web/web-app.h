@@ -166,6 +166,17 @@ web_safe_url(
 );
 
 gchar *
+web_highlight(
+	const gchar  *text,
+	const gchar  *query
+);
+
+gchar *
+web_friendly_date(
+	const gchar  *timestamp
+);
+
+gchar *
 web_proxy_url(
 	const gchar  *url
 );

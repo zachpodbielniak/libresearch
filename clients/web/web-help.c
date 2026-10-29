@@ -327,6 +327,9 @@ section_tips(
 		"<div class=\"card\"><h3>Dead or changed page?</h3><p>Use the <em>archived: Wayback \xc2\xb7 "
 		"archive.today</em> links under a result to open its newest saved copy. Turn them off in "
 		"<a href=\"/settings\">settings</a> if you never need them.</p></div>"
+		"<div class=\"card\"><h3>Reading a result</h3><p>Your words are <mark>marked</mark> in each snippet. "
+		"The chips list the engines that found it; when they light up in the accent colour, several "
+		"engines agree, which is usually a good sign.</p></div>"
 		"<div class=\"card\"><h3>Hide sites you dislike</h3><p>Add domains under <em>Blocked sites</em> in "
 		"<a href=\"/settings\">settings</a>; subdomains are included.</p></div>"
 		"</div>");

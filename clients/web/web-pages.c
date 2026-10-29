@@ -366,18 +366,27 @@ render_archive_links(
 	g_string_append(out, "</span>");
 }
 
+/*
+ * One result card: favicon and breadcrumb (host emphasised), title,
+ * snippet with the query words marked, then a facts row. The engine
+ * chips are tinted when several engines agree on the result ("agree" for
+ * two, "agree strong" for three or more), and dates read "Oct 17, 2026"
+ * with the original timestamp kept in <time datetime>.
+ */
 static void
 render_result(
-	GString     *out,
-	WebApp      *app,
-	LrsResult   *result,
-	WebPrefs    *prefs
+	GString      *out,
+	WebApp       *app,
+	LrsResult    *result,
+	WebPrefs     *prefs,
+	const gchar  *query
 ){
 	g_autofree gchar *url = web_safe_url(result->url);
 	g_autofree gchar *title = web_escape(result->title);
 	g_autofree gchar *display_raw = lrs_url_display(result->url);
-	g_autofree gchar *display = web_escape(display_raw);
 	g_autofree gchar *host = lrs_url_get_host(result->url);
+	const gchar *path_sep = display_raw != NULL ? strstr(display_raw, " \xe2\x80\xba ") : NULL;
+	const gchar *agree = result->engines->len >= 3 ? " agree strong" : result->engines->len == 2 ? " agree" : "";
 	const gchar *target = prefs->new_tab ? " target=\"_blank\"" : "";
 	gboolean media = result->thumbnail != NULL &&
 		(result->category == LRS_CATEGORY_VIDEOS || result->category == LRS_CATEGORY_NEWS);
@@ -403,14 +412,26 @@ render_result(
 
 		g_string_append_printf(out, "<img src=\"%s\" alt=\"\" loading=\"lazy\">", favicon);
 	}
-	g_string_append_printf(out, "<span>%s</span></div>", display);
+	/* "host › path › parts": the host stands out, the path is quieter */
+	{
+		g_autofree gchar *site_raw = path_sep != NULL ? g_strndup(display_raw, (gsize)(path_sep - display_raw)) :
+			g_strdup(display_raw);
+		g_autofree gchar *site = web_escape(site_raw);
+		g_autofree gchar *path = web_escape(path_sep);
+
+		g_string_append_printf(out, "<span class=\"site\">%s</span>", site);
+		if (path_sep != NULL)
+			g_string_append_printf(out, "<span class=\"path\">%s</span>", path);
+		g_string_append(out, "</div>");
+	}
 	g_string_append_printf(out, "<h3><a href=\"%s\" rel=\"noreferrer\"%s>%s</a></h3>", url, target, title);
 	if (result->snippet != NULL) {
-		g_autofree gchar *snippet = web_escape(result->snippet);
+		g_autofree gchar *snippet = web_highlight(result->snippet, query);
 
 		g_string_append_printf(out, "<p>%s</p>", snippet);
 	}
-	g_string_append(out, "<div class=\"facts\"><span class=\"engines\">");
+	g_string_append_printf(out, "<div class=\"facts\"><span class=\"engines%s\" title=\"Found by %u engine%s\">",
+	                       agree, result->engines->len, result->engines->len == 1 ? "" : "s");
 	for (i = 0; i < result->engines->len; i++) {
 		g_autofree gchar *engine = web_escape(g_ptr_array_index(result->engines, i));
 
@@ -419,8 +440,10 @@ render_result(
 	g_string_append(out, "</span>");
 	if (result->published != NULL) {
 		g_autofree gchar *published = web_escape(result->published);
+		g_autofree gchar *friendly = web_friendly_date(result->published);
 
-		g_string_append_printf(out, "<span>%s</span>", published);
+		g_string_append_printf(out, "<time datetime=\"%s\">%s</time>", published,
+		                       friendly != NULL ? friendly : published);
 	}
 	if (result->author != NULL) {
 		g_autofree gchar *author = web_escape(result->author);
@@ -496,7 +519,7 @@ render_results_body(
 		if (images)
 			render_image(out, g_ptr_array_index(response->results, i), prefs);
 		else
-			render_result(out, app, g_ptr_array_index(response->results, i), prefs);
+			render_result(out, app, g_ptr_array_index(response->results, i), prefs, query->text);
 	}
 	if (images)
 		g_string_append(out, "</div>");
@@ -543,8 +566,9 @@ render_results_page(
 		                     "They may be rate limiting this server; see the engine list for details.</div>");
 	else if (response->results->len == 0 && response->infoboxes->len == 0)
 		g_string_append(out, "<div class=\"notice\">No results.</div>");
-	g_string_append_printf(out, "<p class=\"meta\">%u results \xc2\xb7 page %u</p>",
-	                       response->results->len, query->page);
+	g_string_append_printf(out, "<p class=\"meta\"><span><strong>%u</strong> results</span>"
+	                       "<span>page %u</span><span>%" G_GINT64_FORMAT " ms</span></p>",
+	                       response->results->len, query->page, response->elapsed_ms);
 	render_results_body(out, app, response, prefs);
 	g_string_append(out, "</section><aside>");
 	for (i = 0; i < response->infoboxes->len; i++)
