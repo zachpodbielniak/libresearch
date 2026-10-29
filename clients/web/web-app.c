@@ -256,6 +256,8 @@ rate_middleware(
 		limiter = app->limit_api;
 	else if (g_strcmp0(path, "/search") == 0 || g_strcmp0(path, "/autocomplete") == 0)
 		limiter = app->limit_search;
+	else if (g_str_has_prefix(path, "/x/") && htmx_request_get_method(request) == HTMX_METHOD_POST)
+		limiter = app->limit_search; /* module actions; their polls (GET) are not limited here */
 	else if (g_strcmp0(path, "/proxy") == 0)
 		limiter = app->limit_proxy;
 	if (limiter == NULL) {
@@ -354,6 +356,7 @@ web_app_new(
 	web_proxy_register(app, router);
 	web_pages_register(app, router);
 	web_help_register(app, router);
+	web_ext_register(app, router);
 
 	app->sweep_source = g_timeout_add_seconds(600, sweep_cache, app);
 	return app;

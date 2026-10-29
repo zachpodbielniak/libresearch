@@ -22,15 +22,18 @@ libxml2-devel libyaml-devel gobject-introspection-devel
 | libxml-2.0        | libxml2-devel      | HTML/XML engines, extraction     |
 | yaml-0.1          | libyaml-devel      | yaml-glib's parser               |
 
+With =AI=1= (the AI module, [[file:ai.org][ai.org]]) also: =libdex-devel gstreamer1-devel gstreamer1-plugins-base-devel= (=libdex-1=, =gstreamer-1.0=, =gstreamer-app-1.0=: ai-glib's own dependencies).
+
 ** Vendored submodules
 | Path             | Library    | Built with      | Linked into                         |
 |------------------+------------+-----------------+-------------------------------------|
 | =deps/yaml-glib= | yaml-glib  | =make lib=      | library, CLI, daemon (whole-archive) |
 | =deps/htmx-glib= | htmx-glib  | =make static=   | libresearchd and tests               |
 | =deps/crispy=    | crispy     | =make lib=      | library (script plugins, config.c)   |
+| =deps/ai-glib=   | ai-glib (+ its mcp-glib) | =make static= | =modules/ai/ai.so= and =test-ai=, only with =AI=1= |
 
 #+begin_src sh
-git submodule update --init
+git submodule update --init --recursive   # --recursive fetches ai-glib's own submodules
 make deps            # force-rebuild the vendored archives after a submodule bump
 #+end_src
 Archives are otherwise built once, when missing. Exactly one copy of each library is linked.
@@ -57,6 +60,7 @@ Archives are otherwise built once, when missing. Exactly one copy of each librar
 | =SANITIZE=1=  | AddressSanitizer + UndefinedBehaviorSanitizer                        |
 | =V=1=         | show full compiler command lines                                     |
 | =GIR=1=       | allow the =gir= target                                               |
+| =AI=1=        | build =deps/ai-glib=, the opt-in =ai= module and =test-ai= ([[file:ai.org][ai.org]]); nothing else links ai-glib |
 | =SKILLS_LINK=1= | =install-skills= symlinks the skill from this tree instead of copying |
 
 Combine sanitizers with a separate output tree so objects do not mix: =make DEBUG=1 SANITIZE=1 tests=.

@@ -9,6 +9,22 @@
 /* URLs                                                                     */
 /* ------------------------------------------------------------------------ */
 
+/* Secret tokens: hex of the requested length, never repeating. */
+static void
+test_random_token(void)
+{
+	g_autofree gchar *a = lrs_random_token(16);
+	g_autofree gchar *b = lrs_random_token(16);
+	g_autofree gchar *one = lrs_random_token(1);
+	const gchar *p;
+
+	g_assert_cmpuint(strlen(a), ==, 32);
+	g_assert_cmpuint(strlen(one), ==, 2);
+	g_assert_cmpstr(a, !=, b);
+	for (p = a; *p != '\0'; p++)
+		g_assert_true(g_ascii_isxdigit(*p) && !g_ascii_isupper(*p));
+}
+
 static void
 test_url_normalize(void)
 {
@@ -386,6 +402,7 @@ main(
 	char  **argv
 ){
 	lrs_test_init(&argc, &argv);
+	g_test_add_func("/text/random-token", test_random_token);
 	g_test_add_func("/url/normalize", test_url_normalize);
 	g_test_add_func("/url/unwrap", test_url_unwrap);
 	g_test_add_func("/url/misc", test_url_misc);

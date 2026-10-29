@@ -5,6 +5,7 @@
 #include "module/lrs-module-manager.h"
 #include "module/lrs-script-loader.h"
 #include "interfaces/lrs-interfaces.h"
+#include "interfaces/lrs-web-extension.h"
 
 #include <gmodule.h>
 #include <string.h>
@@ -33,7 +34,7 @@ static const GType *
 hook_interfaces(
 	guint  *n
 ){
-	static GType types[5];
+	static GType types[6];
 	static gsize initialized = 0;
 
 	if (g_once_init_enter(&initialized)) {
@@ -42,6 +43,7 @@ hook_interfaces(
 		types[2] = LRS_TYPE_QUERY_REWRITER;
 		types[3] = LRS_TYPE_RESULT_FILTER;
 		types[4] = LRS_TYPE_THEME_PROVIDER;
+		types[5] = LRS_TYPE_WEB_EXTENSION;
 		g_once_init_leave(&initialized, 1);
 	}
 	*n = G_N_ELEMENTS(types);
@@ -359,23 +361,32 @@ lrs_module_manager_load_directory(
 	return loaded;
 }
 
+/*
+ * Whether @module runs under @config. modules.<name>.enabled decides;
+ * when it is absent an ordinary module runs and an opt-in module
+ * (lrs_module_set_opt_in()) does not.
+ */
 static gboolean
 module_enabled(
-	LrsConfig    *config,
-	const gchar  *name
+	LrsConfig  *config,
+	LrsModule  *module
 ){
 	YamlMapping *settings;
 	const gchar *enabled;
+	gboolean opt_in = lrs_module_get_opt_in(module);
 
-	if (config == NULL)
+	settings = config != NULL ? lrs_config_get_module_config(config, lrs_module_get_name(module)) : NULL;
+	enabled = settings != NULL ? yaml_mapping_get_string_member(settings, "enabled") : NULL;
+	if (enabled == NULL)
+		return !opt_in;
+	if (g_ascii_strcasecmp(enabled, "true") == 0 || g_ascii_strcasecmp(enabled, "yes") == 0 ||
+	    g_ascii_strcasecmp(enabled, "on") == 0)
 		return TRUE;
-	settings = lrs_config_get_module_config(config, name);
-	if (settings == NULL)
-		return TRUE;
-	enabled = yaml_mapping_get_string_member(settings, "enabled");
-	return enabled == NULL || !(g_ascii_strcasecmp(enabled, "false") == 0 ||
-	                            g_ascii_strcasecmp(enabled, "no") == 0 ||
-	                            g_ascii_strcasecmp(enabled, "off") == 0);
+	if (g_ascii_strcasecmp(enabled, "false") == 0 || g_ascii_strcasecmp(enabled, "no") == 0 ||
+	    g_ascii_strcasecmp(enabled, "off") == 0)
+		return FALSE;
+	/* anything else: the module's own default */
+	return !opt_in;
 }
 
 typedef enum
@@ -527,7 +538,7 @@ lrs_module_manager_activate_all(
 	for (i = 0; i < self->modules->len; i++) {
 		LrsModule *module = g_ptr_array_index(self->modules, i);
 
-		if (module_enabled(config, lrs_module_get_name(module)))
+		if (module_enabled(config, module))
 			g_hash_table_add(enabled, module);
 	}
 	for (i = 0; i < self->modules->len; i++) {

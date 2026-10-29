@@ -215,6 +215,8 @@ web_themes_load(
 		g_string_append(css, g_hash_table_lookup(app->themes, g_ptr_array_index(names, i)));
 		g_string_append_c(css, '\n');
 	}
+	/* modules' own markup styles (LrsWebExtension) */
+	web_ext_append_css(css, app);
 	g_free(app->themes_css);
 	app->themes_css = g_string_free(css, FALSE);
 	update_asset_version(app);

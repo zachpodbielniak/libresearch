@@ -19,6 +19,7 @@ It is in the spirit of omnisearch, rebuilt as a reusable library (=libresearch-1
 | =libresearchd=    | the web UI and REST API server                                    | [[file:running.org][running.org]], [[file:api.org][api.org]] |
 | engines          | 26 YAML-defined engines across web, images, videos, news, code    | [[file:engines.org][engines.org]]             |
 | modules          | GModule =.so= modules and crispy C script plugins                 | [[file:plugins.org][plugins.org]]             |
+| AI assistant     | opt-in =ai= module (=make AI=1=): result summaries and follow-up chat via ai-glib | [[file:ai.org][ai.org]] |
 
 * Reading order
 1. [[file:building.org][building.org]]: dependencies (Fedora packages), submodules, make targets.
@@ -28,6 +29,7 @@ It is in the spirit of omnisearch, rebuilt as a reusable library (=libresearch-1
 5. [[file:engines.org][engines.org]], [[file:plugins.org][plugins.org]], [[file:themes.org][themes.org]], [[file:bangs-and-lenses.org][bangs-and-lenses.org]]: extending and shaping results.
 6. [[file:architecture.org][architecture.org]]: how a search flows through the code.
 7. [[file:security.org][security.org]]: SSRF guard, headers, cookies, tokens, privacy defaults.
+8. [[file:ai.org][ai.org]]: the optional AI assistant module and its file policy.
 8. [[file:testing.org][testing.org]]: the test suite and fixture workflow.
 9. [[file:troubleshooting.org][troubleshooting.org]]: when engines fail or plugins will not load.
 

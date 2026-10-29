@@ -13,6 +13,7 @@ typedef struct
 	gchar   *location;
 	guint    delay_ms;
 	guint    hits;
+	gchar   *last_body;   /* request body of the latest hit */
 } Route;
 
 struct _LrsTestServer
@@ -32,6 +33,7 @@ route_free(
 	if (route->body != NULL)
 		g_bytes_unref(route->body);
 	g_free(route->location);
+	g_free(route->last_body);
 	g_free(route);
 }
 
@@ -90,6 +92,13 @@ handler(
 		return;
 	}
 	route->hits++;
+	{
+		SoupMessageBody *request_body = soup_server_message_get_request_body(message);
+		g_autoptr(GBytes) flat = soup_message_body_flatten(request_body);
+
+		g_free(route->last_body);
+		route->last_body = g_strndup(g_bytes_get_data(flat, NULL), g_bytes_get_size(flat));
+	}
 	if (route->delay_ms > 0) {
 		Delayed *d = g_new0(Delayed, 1);
 
@@ -214,6 +223,17 @@ lrs_test_server_hits(
 	Route *route = g_hash_table_lookup(self->routes, path);
 
 	return route != NULL ? route->hits : 0;
+}
+
+/* The body of the latest request to @path, or NULL; owned by the server. */
+const gchar *
+lrs_test_server_last_body(
+	LrsTestServer  *self,
+	const gchar    *path
+){
+	Route *route = g_hash_table_lookup(self->routes, path);
+
+	return route != NULL ? route->last_body : NULL;
 }
 
 gchar *

@@ -8,8 +8,8 @@
 
 PROJECT_NAME  := libresearch
 VERSION_MAJOR := 0
-VERSION_MINOR := 1
-VERSION_MICRO := 9
+VERSION_MINOR := 2
+VERSION_MICRO := 0
 VERSION       := $(VERSION_MAJOR).$(VERSION_MINOR).$(VERSION_MICRO)
 API_VERSION   := 1.0
 LIB_NAME      := libresearch-$(API_VERSION)
@@ -111,6 +111,28 @@ CRISPY_LIB    := $(CRISPY_DIR)/build/$(BUILD_TYPE)/libcrispy.a
 CFLAGS_YAML_GLIB := -I$(YAML_GLIB_DIR)/src
 CFLAGS_HTMX_GLIB := -I$(HTMX_GLIB_DIR)/src -I$(HTMX_GLIB_DIR)/build/$(BUILD_TYPE)
 CFLAGS_CRISPY    := -I$(CRISPY_DIR)/src -I$(CRISPY_DIR)/build/$(BUILD_TYPE)
+
+# ---------------------------------------------------------------------------
+# Optional AI assistant (AI=1): result summaries and follow-up chat in the
+# web UI through ai-glib. Off by default; nothing of ai-glib is built or
+# linked without it. ai-glib's own mcp-glib is linked from its submodule;
+# its bundled yaml-glib is not: ours (newer) is the one copy linked.
+# ---------------------------------------------------------------------------
+
+AI ?= 0
+AI_GLIB_DIR  := $(DEPS_DIR)/ai-glib
+AI_GLIB_LIB  := $(AI_GLIB_DIR)/build/$(BUILD_TYPE)/libai-glib-1.0.a
+MCP_GLIB_LIB := $(AI_GLIB_DIR)/deps/mcp-glib/build/libmcp-glib-1.0.a
+AI_PKG_DEPS  := libdex-1 gstreamer-1.0 gstreamer-app-1.0 gio-unix-2.0
+
+ifeq ($(AI),1)
+    CFLAGS_AI  := -I$(AI_GLIB_DIR)/src -I$(AI_GLIB_DIR)/build/$(BUILD_TYPE) \
+                  -I$(AI_GLIB_DIR)/deps/mcp-glib/src \
+                  $(shell $(PKG_CONFIG) --cflags $(AI_PKG_DEPS) 2>/dev/null)
+    LDFLAGS_AI := $(AI_GLIB_LIB) $(MCP_GLIB_LIB) \
+                  $(shell $(PKG_CONFIG) --libs $(AI_PKG_DEPS) 2>/dev/null)
+    AI_LIBS    := $(AI_GLIB_LIB)
+endif
 
 # ---------------------------------------------------------------------------
 # Compiler flags

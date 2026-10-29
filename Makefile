@@ -38,10 +38,19 @@ CLI_OBJS := $(patsubst %.c,$(OBJDIR)/%.o,$(CLI_SRCS))
 WEB_SRCS := $(sort $(wildcard clients/web/*.c))
 WEB_OBJS := $(patsubst %.c,$(OBJDIR)/%.o,$(WEB_SRCS))
 
+# modules/ai (ai-glib) is built only with AI=1
 MODULE_NAMES := $(notdir $(patsubst %/,%,$(sort $(dir $(wildcard modules/*/*.c)))))
+ifneq ($(AI),1)
+    MODULE_NAMES := $(filter-out ai,$(MODULE_NAMES))
+endif
+AI_MODULE_SRCS := $(sort $(wildcard modules/ai/*.c))
+AI_MODULE_OBJS := $(patsubst %.c,$(OBJDIR)/%.o,$(AI_MODULE_SRCS))
 MODULE_SOS   := $(foreach m,$(MODULE_NAMES),$(OUTDIR)/modules/$(m).so)
 
 TEST_SRCS := $(sort $(wildcard tests/test-*.c))
+ifneq ($(AI),1)
+    TEST_SRCS := $(filter-out tests/test-ai.c,$(TEST_SRCS))
+endif
 TEST_BINS := $(patsubst tests/%.c,$(OUTDIR)/tests/%,$(TEST_SRCS))
 TEST_SUPPORT_SRCS := $(sort $(wildcard tests/support/*.c))
 TEST_SUPPORT_OBJS := $(patsubst %.c,$(OBJDIR)/%.o,$(TEST_SUPPORT_SRCS))
@@ -77,7 +86,7 @@ lib: $(STATIC_LIB) $(SHARED_LIB) $(PC_FILE)
 cli: $(CLI_BIN)
 server: $(WEB_BIN)
 modules: $(MODULE_SOS)
-deps: dep-yaml-glib dep-htmx-glib dep-crispy
+deps: dep-yaml-glib dep-htmx-glib dep-crispy $(if $(filter 1,$(AI)),dep-ai-glib)
 
 include rules.mk
 

@@ -27,6 +27,7 @@ void           lrs_test_server_add_redirect (LrsTestServer *server, const gchar 
 void           lrs_test_server_set_delay    (LrsTestServer *server, const gchar *path, guint delay_ms);
 gchar *        lrs_test_server_url          (LrsTestServer *server, const gchar *path);
 guint          lrs_test_server_hits         (LrsTestServer *server, const gchar *path);
+const gchar *  lrs_test_server_last_body    (LrsTestServer *server, const gchar *path);
 const gchar *  lrs_test_server_base         (LrsTestServer *server);
 
 G_DEFINE_AUTOPTR_CLEANUP_FUNC(LrsTestServer, lrs_test_server_free)

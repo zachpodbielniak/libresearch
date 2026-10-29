@@ -38,6 +38,11 @@ lrs_text_escape_html(
 	const gchar  *text
 );
 
+gchar *
+lrs_random_token(
+	guint  n_bytes
+);
+
 G_END_DECLS
 
 #endif /* LRS_TEXT_H */

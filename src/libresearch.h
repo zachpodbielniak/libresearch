@@ -34,6 +34,7 @@
 #include "lens/lrs-lens.h"
 #include "bang/lrs-bang-table.h"
 #include "interfaces/lrs-interfaces.h"
+#include "interfaces/lrs-web-extension.h"
 #include "infobox/lrs-calculator.h"
 #include "infobox/lrs-infobox-builtin.h"
 #include "extract/lrs-extractor.h"

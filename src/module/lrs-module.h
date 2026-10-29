@@ -133,6 +133,17 @@ lrs_module_set_dependencies(
 	const gchar * const  *dependencies
 );
 
+void
+lrs_module_set_opt_in(
+	LrsModule  *self,
+	gboolean    opt_in
+);
+
+gboolean
+lrs_module_get_opt_in(
+	LrsModule  *self
+);
+
 const gchar *
 lrs_module_get_path(
 	LrsModule  *self

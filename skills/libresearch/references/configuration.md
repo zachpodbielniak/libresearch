@@ -82,6 +82,7 @@ bangs:
   - { trigger: rs, name: Rust, category: code, engines: [crates, github] }
 modules:
   infobox-hash: { enabled: true, uppercase: true }
+  ai: { enabled: true, auto_summary: true }   # opt-in; needs `make AI=1`; see references/ai.md
 ```
 
 ## config.c

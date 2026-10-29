@@ -63,6 +63,8 @@ libresearch is a private metasearch engine written in C on GLib/GObject. It quer
 
 7. **Plugins** — read [references/plugins.md](references/plugins.md). Copy [templates/plugin.c.template](templates/plugin.c.template); drop the `.c` into `~/.config/libresearch/plugins/` (compiled by crispy at start) or build a `.so`. Check `libresearch modules` for load errors. Restart (not reload) after editing plugin code.
 
+7a. **AI summaries** — read [references/ai.md](references/ai.md). The optional `ai` module (built with `make AI=1`, enabled with `modules.ai.enabled: true`) summarizes results in the web UI with ai-tui's provider/model and answers follow-ups. Never set `allow_files: true` or `allow_public: true` without the user asking: they let the model read local files or let every visitor spend the user's credit.
+
 8. **Themes, bangs, lenses** — read [references/themes.md](references/themes.md). Themes define 26 Catppuccin-named colour roles under `:root[data-theme="NAME"]`; the default is `catppuccin-mocha` with the `mauve` accent. Bangs and lenses are configuration (`bangs:`, `lenses:`).
 
 9. **Building and testing the source** — read [references/build.md](references/build.md). `make -j8 && make tests` must stay warning-free and green; add or update a test with every behaviour change; update the matching `docs/*.org` in the same change; run `make generate` after editing the configuration schema.

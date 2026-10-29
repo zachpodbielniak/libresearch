@@ -68,6 +68,8 @@ dep-htmx-glib:
 	$(Q)$(MAKE) --no-print-directory -C $(HTMX_GLIB_DIR) DEBUG=$(DEBUG) static
 dep-crispy:
 	$(Q)$(MAKE) --no-print-directory -C $(CRISPY_DIR) DEBUG=$(DEBUG) lib
+dep-ai-glib:
+	$(Q)$(MAKE) --no-print-directory -C $(AI_GLIB_DIR) DEBUG=$(DEBUG) static
 
 $(YAML_GLIB_LIB):
 	@test -f $(YAML_GLIB_DIR)/Makefile || { echo "deps/yaml-glib missing: run 'git submodule update --init'"; exit 1; }
@@ -78,6 +80,11 @@ $(HTMX_GLIB_LIB):
 $(CRISPY_LIB):
 	@test -f $(CRISPY_DIR)/Makefile || { echo "deps/crispy missing: run 'git submodule update --init'"; exit 1; }
 	$(Q)$(MAKE) --no-print-directory -C $(CRISPY_DIR) DEBUG=$(DEBUG) lib
+$(AI_GLIB_LIB):
+	@test -f $(AI_GLIB_DIR)/Makefile || { echo "deps/ai-glib missing: run 'git submodule update --init --recursive'"; exit 1; }
+	$(Q)$(MAKE) --no-print-directory -C $(AI_GLIB_DIR) DEBUG=$(DEBUG) static
+
+.PHONY: dep-ai-glib
 
 # ---------------------------------------------------------------------------
 # Objects
@@ -160,10 +167,10 @@ $(OUTDIR)/tests/modules/%.so: tests/modules/%.c $(VERSION_H) | $(YAML_GLIB_LIB)
 	@echo "  MODULE  $@"
 	$(Q)$(CC) $(CFLAGS) -shared -o $@ $< $(LDFLAGS_SAN)
 
-$(OBJDIR)/tests/%.o: tests/%.c $(VERSION_H) | $(HTMX_GLIB_LIB) $(YAML_GLIB_LIB)
+$(OBJDIR)/tests/%.o: tests/%.c $(VERSION_H) | $(HTMX_GLIB_LIB) $(YAML_GLIB_LIB) $(AI_LIBS)
 	@$(MKDIR_P) $(dir $@)
 	@echo "  CC      $<"
-	$(Q)$(CC) $(CFLAGS) $(CFLAGS_HTMX_GLIB) -Itests -Iclients/web -Iclients/cli \
+	$(Q)$(CC) $(CFLAGS) $(CFLAGS_HTMX_GLIB) $(CFLAGS_AI) -Itests -Iclients/web -Iclients/cli -Imodules/ai \
 	    -DLRS_TEST_SRCDIR=\"$(CURDIR)/tests\" \
 	    -DLRS_TEST_BUILDDIR=\"$(CURDIR)/$(OUTDIR)\" -c $< -o $@
 
@@ -177,6 +184,29 @@ $(OUTDIR)/tests/test-%: $(OBJDIR)/tests/test-%.o $(TEST_SUPPORT_OBJS) $(WEB_LIB_
 	@echo "  LD      $@"
 	$(Q)$(CC) -o $@ $< $(TEST_SUPPORT_OBJS) $(WEB_LIB_OBJS) $(CLI_LIB_OBJS) \
 	    $(WEB_RES_OBJ) $(HTMX_GLIB_LIB) $(HOST_LINK) $(LDFLAGS) $(LDFLAGS_DEPS)
+
+# The AI module (AI=1): its own objects with ai-glib's headers, linked
+# into ai.so with ai-glib and mcp-glib. yaml-glib, the library and GLib
+# resolve against the host, as for every module.
+$(OBJDIR)/modules/ai/%.o: modules/ai/%.c $(VERSION_H) | $(YAML_GLIB_LIB) $(AI_GLIB_LIB)
+	@$(MKDIR_P) $(dir $@)
+	@echo "  CC      $<"
+	$(Q)$(CC) $(CFLAGS) $(CFLAGS_AI) -Imodules/ai -c $< -o $@
+
+$(OUTDIR)/modules/ai.so: $(AI_MODULE_OBJS) $(AI_GLIB_LIB)
+	@$(MKDIR_P) $(dir $@)
+	@echo "  MODULE  $@"
+	$(Q)$(CC) -shared -o $@ $(AI_MODULE_OBJS) $(LDFLAGS_AI) $(LDFLAGS_SAN)
+
+# test-ai links the module's objects directly, so it can test their
+# internals (policy, rendering) as well as load ai.so like the daemon.
+$(OUTDIR)/tests/test-ai: $(OBJDIR)/tests/test-ai.o $(AI_MODULE_OBJS) $(TEST_SUPPORT_OBJS) $(WEB_LIB_OBJS) \
+                        $(CLI_LIB_OBJS) $(WEB_RES_OBJ) $(LIB_OBJS) $(LIB_RES_OBJ) \
+                        $(DEP_LIBS) $(HTMX_GLIB_LIB) $(AI_GLIB_LIB)
+	@$(MKDIR_P) $(dir $@)
+	@echo "  LD      $@"
+	$(Q)$(CC) -o $@ $< $(AI_MODULE_OBJS) $(TEST_SUPPORT_OBJS) $(WEB_LIB_OBJS) $(CLI_LIB_OBJS) \
+	    $(WEB_RES_OBJ) $(HTMX_GLIB_LIB) $(HOST_LINK) $(LDFLAGS_AI) $(LDFLAGS) $(LDFLAGS_DEPS)
 
 # `make tests` builds and runs the hermetic suite. It depends on the
 # modules, the test module and the CLI so the plugin and CLI tests can
@@ -339,11 +369,14 @@ distclean: clean
 	-$(MAKE) -C $(YAML_GLIB_DIR) clean
 	-$(MAKE) -C $(HTMX_GLIB_DIR) clean
 	-$(MAKE) -C $(CRISPY_DIR) clean
+	-test ! -f $(AI_GLIB_DIR)/Makefile || $(MAKE) -C $(AI_GLIB_DIR) clean
 
 list-packages:
 	@echo "Fedora build packages:"
 	@echo "  gcc make pkgconf-pkg-config glib2-devel libsoup3-devel json-glib-devel"
 	@echo "  libxml2-devel libyaml-devel gobject-introspection-devel"
+	@echo "With AI=1 (ai-glib) also:"
+	@echo "  libdex-devel gstreamer1-devel gstreamer1-plugins-base-devel"
 
 help:
 	@echo "libresearch $(VERSION) targets:"
@@ -360,4 +393,4 @@ help:
 	@echo "  install-skills   install the /libresearch agent skill"
 	@echo "  container        build the podman image"
 	@echo "  list-packages    print the Fedora build packages"
-	@echo "Flags: DEBUG=1 SANITIZE=1 V=1 SKILLS_LINK=1"
+	@echo "Flags: DEBUG=1 SANITIZE=1 V=1 SKILLS_LINK=1 AI=1 (AI summaries and chat via ai-glib)"
