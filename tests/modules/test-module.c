@@ -9,7 +9,8 @@
  *   fail_activate: true   activation fails with an error
  * Hooks:
  *   query rewriter   "rewrite me" -> "rewritten"
- *   result filter    tags every result with extra.tested = "yes"
+ *   result filter    tags every result with extra.tested = "yes" (asynchronously,
+ *                    from an idle callback; the sync variant does the same)
  *   theme provider   contributes "test-theme"
  *   engine provider  contributes the JSON engine "module-engine"
  *   infobox          answers "module answer"
@@ -67,10 +68,61 @@ filter(
 		lrs_result_set_extra(g_ptr_array_index(results, i), "tested", "yes");
 }
 
+/* The async variant: tags the results from an idle callback, so the
+ * search service really has to wait for it. */
+typedef struct
+{
+	GTask      *task;
+	GPtrArray  *results;
+} FilterJob;
+
+static gboolean
+filter_later(
+	gpointer  data
+){
+	FilterJob *job = data;
+
+	filter(LRS_RESULT_FILTER(g_task_get_source_object(job->task)), NULL, job->results);
+	g_task_return_boolean(job->task, TRUE);
+	g_object_unref(job->task);
+	g_ptr_array_unref(job->results);
+	g_free(job);
+	return G_SOURCE_REMOVE;
+}
+
+static void
+filter_async(
+	LrsResultFilter      *self,
+	LrsQuery             *query,
+	GPtrArray            *results,
+	GCancellable         *cancellable,
+	GAsyncReadyCallback   callback,
+	gpointer              user_data
+){
+	FilterJob *job = g_new0(FilterJob, 1);
+
+	(void)query;
+	job->task = g_task_new(self, cancellable, callback, user_data);
+	job->results = g_ptr_array_ref(results);
+	g_idle_add(filter_later, job);
+}
+
+static gboolean
+filter_finish(
+	LrsResultFilter  *self,
+	GAsyncResult     *result,
+	GError          **error
+){
+	(void)self;
+	return g_task_propagate_boolean(G_TASK(result), error);
+}
+
 static void
 filter_init(LrsResultFilterInterface *iface)
 {
 	iface->filter = filter;
+	iface->filter_async = filter_async;
+	iface->filter_finish = filter_finish;
 }
 
 static GHashTable *

@@ -170,7 +170,7 @@ $(OUTDIR)/tests/modules/%.so: tests/modules/%.c $(VERSION_H) | $(YAML_GLIB_LIB)
 $(OBJDIR)/tests/%.o: tests/%.c $(VERSION_H) | $(HTMX_GLIB_LIB) $(YAML_GLIB_LIB) $(AI_LIBS)
 	@$(MKDIR_P) $(dir $@)
 	@echo "  CC      $<"
-	$(Q)$(CC) $(CFLAGS) $(CFLAGS_HTMX_GLIB) $(CFLAGS_AI) -Itests -Iclients/web -Iclients/cli -Imodules/ai \
+	$(Q)$(CC) $(CFLAGS) $(CFLAGS_HTMX_GLIB) $(CFLAGS_AI) -Itests -Iclients/web -Iclients/cli -Imodules/ai -Imodules/decide \
 	    -DLRS_TEST_SRCDIR=\"$(CURDIR)/tests\" \
 	    -DLRS_TEST_BUILDDIR=\"$(CURDIR)/$(OUTDIR)\" -c $< -o $@
 
@@ -185,27 +185,33 @@ $(OUTDIR)/tests/test-%: $(OBJDIR)/tests/test-%.o $(TEST_SUPPORT_OBJS) $(WEB_LIB_
 	$(Q)$(CC) -o $@ $< $(TEST_SUPPORT_OBJS) $(WEB_LIB_OBJS) $(CLI_LIB_OBJS) \
 	    $(WEB_RES_OBJ) $(HTMX_GLIB_LIB) $(HOST_LINK) $(LDFLAGS) $(LDFLAGS_DEPS)
 
-# The AI module (AI=1): its own objects with ai-glib's headers, linked
-# into ai.so with ai-glib and mcp-glib. yaml-glib, the library and GLib
-# resolve against the host, as for every module.
-$(OBJDIR)/modules/ai/%.o: modules/ai/%.c $(VERSION_H) | $(YAML_GLIB_LIB) $(AI_GLIB_LIB)
+# Modules linking ai-glib (AI=1): their objects use ai-glib's headers and
+# are linked with ai-glib and mcp-glib into <name>.so. yaml-glib, the
+# library and GLib resolve against the host, as for every module.
+$(AI_MODULE_OBJS): $(OBJDIR)/%.o: %.c $(VERSION_H) | $(YAML_GLIB_LIB) $(AI_GLIB_LIB)
 	@$(MKDIR_P) $(dir $@)
 	@echo "  CC      $<"
-	$(Q)$(CC) $(CFLAGS) $(CFLAGS_AI) -Imodules/ai -c $< -o $@
+	$(Q)$(CC) $(CFLAGS) $(CFLAGS_AI) -I$(dir $<) -c $< -o $@
 
-$(OUTDIR)/modules/ai.so: $(AI_MODULE_OBJS) $(AI_GLIB_LIB)
+$(OUTDIR)/modules/ai.so: $(filter $(OBJDIR)/modules/ai/%,$(AI_MODULE_OBJS)) $(AI_GLIB_LIB)
 	@$(MKDIR_P) $(dir $@)
 	@echo "  MODULE  $@"
-	$(Q)$(CC) -shared -o $@ $(AI_MODULE_OBJS) $(LDFLAGS_AI) $(LDFLAGS_SAN)
+	$(Q)$(CC) -shared -o $@ $(filter %.o,$^) $(LDFLAGS_AI) $(LDFLAGS_SAN)
 
-# test-ai links the module's objects directly, so it can test their
-# internals (policy, rendering) as well as load ai.so like the daemon.
-$(OUTDIR)/tests/test-ai: $(OBJDIR)/tests/test-ai.o $(AI_MODULE_OBJS) $(TEST_SUPPORT_OBJS) $(WEB_LIB_OBJS) \
+$(OUTDIR)/modules/decide.so: $(filter $(OBJDIR)/modules/decide/%,$(AI_MODULE_OBJS)) $(AI_GLIB_LIB)
+	@$(MKDIR_P) $(dir $@)
+	@echo "  MODULE  $@"
+	$(Q)$(CC) -shared -o $@ $(filter %.o,$^) $(LDFLAGS_AI) $(LDFLAGS_SAN)
+
+# test-ai links the modules' objects directly (minus their entry points),
+# so it can test their internals as well as load the .so files like the
+# daemon does.
+$(OUTDIR)/tests/test-ai: $(OBJDIR)/tests/test-ai.o $(AI_MODULE_TEST_OBJS) $(TEST_SUPPORT_OBJS) $(WEB_LIB_OBJS) \
                         $(CLI_LIB_OBJS) $(WEB_RES_OBJ) $(LIB_OBJS) $(LIB_RES_OBJ) \
                         $(DEP_LIBS) $(HTMX_GLIB_LIB) $(AI_GLIB_LIB)
 	@$(MKDIR_P) $(dir $@)
 	@echo "  LD      $@"
-	$(Q)$(CC) -o $@ $< $(AI_MODULE_OBJS) $(TEST_SUPPORT_OBJS) $(WEB_LIB_OBJS) $(CLI_LIB_OBJS) \
+	$(Q)$(CC) -o $@ $< $(AI_MODULE_TEST_OBJS) $(TEST_SUPPORT_OBJS) $(WEB_LIB_OBJS) $(CLI_LIB_OBJS) \
 	    $(WEB_RES_OBJ) $(HTMX_GLIB_LIB) $(HOST_LINK) $(LDFLAGS_AI) $(LDFLAGS) $(LDFLAGS_DEPS)
 
 # `make tests` builds and runs the hermetic suite. It depends on the

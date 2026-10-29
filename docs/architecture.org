@@ -47,7 +47,7 @@ libresearch is one library with thin surfaces. Every surface (HTML pages, REST A
 5. *Fetch* every engine concurrently, each with its own deadline (=timeout_ms= or =search.timeout_ms=), size cap and retry policy. A fresh cached response is used instead when available.
 6. *Parse and classify*: =ok=, =empty=, =blocked= (captcha, 403/429/503), =timeout=, =fetch-error=, =parse-mismatch= (a results page that no longer matches the selectors). Health is updated; only =ok= / =empty= bodies are cached.
 7. *Infoboxes* run concurrently with the engines (page 1 only).
-8. *Merge* with weighted reciprocal-rank fusion, apply the lens (block, rewrite, boost), run module =LrsResultFilter= hooks, sort, cut to the page size.
+8. *Merge* with weighted reciprocal-rank fusion, apply the lens (block, rewrite, boost), run module =LrsResultFilter= hooks one after another (each awaited: a filter may be asynchronous, e.g. the =decide= module asking a decision model; a failing filter is logged and skipped), sort, cut to the page size.
 
 Partial failure is normal and visible: every response carries one status per selected engine.
 

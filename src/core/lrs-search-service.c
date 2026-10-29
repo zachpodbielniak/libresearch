@@ -178,6 +178,9 @@ struct _SearchOp
 	gint64              started;
 	gboolean            lucky;
 	gboolean            finished;
+	GPtrArray          *merged;         /* LrsResult, while the filters run */
+	GPtrArray          *filters;        /* LrsResultFilter (owned refs) */
+	guint               next_filter;
 };
 
 static void
@@ -208,6 +211,10 @@ search_op_free(
 	g_ptr_array_unref(op->engine_lists);
 	g_ptr_array_unref(op->job_status);
 	g_ptr_array_unref(op->infoboxes);
+	if (op->merged != NULL)
+		g_ptr_array_unref(op->merged);
+	if (op->filters != NULL)
+		g_ptr_array_unref(op->filters);
 	g_free(op);
 }
 
@@ -227,6 +234,79 @@ null_safe_infobox_unref(
 		lrs_infobox_unref(data);
 }
 
+static void run_next_filter(SearchOp *op);
+
+/* Last stage: sort, page, attach infoboxes, answer the task. */
+static void
+finish_search(
+	SearchOp  *op
+){
+	LrsConfig *config = lrs_context_get_config(op->context);
+	LrsSearchResponse *response = op->response;
+	LrsQuery *query = response->query;
+	GPtrArray *merged = op->merged;
+	guint limit;
+	guint i;
+
+	if (g_task_return_error_if_cancelled(op->task)) {
+		g_object_unref(op->task);
+		return;
+	}
+	lrs_ranker_sort(merged);
+
+	limit = query->limit > 0 ? query->limit :
+		(guint)lrs_config_get_int(config, "search.results_per_page");
+	for (i = 0; i < merged->len && i < limit; i++)
+		g_ptr_array_add(response->results, lrs_result_ref(g_ptr_array_index(merged, i)));
+
+	for (i = 0; i < op->infoboxes->len; i++) {
+		LrsInfobox *box = g_ptr_array_index(op->infoboxes, i);
+
+		if (box != NULL)
+			g_ptr_array_add(response->infoboxes, lrs_infobox_ref(box));
+	}
+
+	if (op->lucky && response->results->len > 0)
+		response->redirect = g_strdup(((LrsResult *)g_ptr_array_index(response->results, 0))->url);
+
+	response->elapsed_ms = (g_get_monotonic_time() - op->started) / 1000;
+	g_task_return_pointer(op->task, lrs_search_response_ref(response),
+	                      (GDestroyNotify)lrs_search_response_unref);
+	g_object_unref(op->task);
+}
+
+static void
+on_filter_done(
+	GObject       *source,
+	GAsyncResult  *result,
+	gpointer       user_data
+){
+	SearchOp *op = user_data;
+	g_autoptr(GError) error = NULL;
+
+	/* a failing filter is logged; the search goes on without it */
+	if (!lrs_result_filter_filter_finish(LRS_RESULT_FILTER(source), result, &error) &&
+	    !g_error_matches(error, G_IO_ERROR, G_IO_ERROR_CANCELLED))
+		g_message("result filter %s: %s", G_OBJECT_TYPE_NAME(source), error->message);
+	run_next_filter(op);
+}
+
+/* Filters run one after another in priority order, each awaited. */
+static void
+run_next_filter(
+	SearchOp  *op
+){
+	LrsResultFilter *filter;
+
+	if (op->next_filter >= op->filters->len) {
+		finish_search(op);
+		return;
+	}
+	filter = g_ptr_array_index(op->filters, op->next_filter++);
+	lrs_result_filter_filter_async(filter, op->response->query, op->merged,
+	                               g_task_get_cancellable(op->task), on_filter_done, op);
+}
+
 /* Runs once every engine and infobox job has completed. */
 static void
 complete(
@@ -234,12 +314,8 @@ complete(
 ){
 	LrsConfig *config = lrs_context_get_config(op->context);
 	LrsSearchResponse *response = op->response;
-	LrsQuery *query = response->query;
 	g_autoptr(GHashTable) weights = NULL;
 	g_autoptr(GPtrArray) lists = NULL;
-	g_autoptr(GPtrArray) merged = NULL;
-	g_autoptr(GPtrArray) filters = NULL;
-	guint limit;
 	guint i;
 
 	if (op->finished)
@@ -268,35 +344,17 @@ complete(
 		if (g_ptr_array_index(op->engine_lists, i) != NULL)
 			g_ptr_array_add(lists, g_ptr_array_index(op->engine_lists, i));
 	}
-	merged = lrs_ranker_merge(lists, weights, (guint)lrs_config_get_int(config, "search.rrf_k"));
+	op->merged = lrs_ranker_merge(lists, weights, (guint)lrs_config_get_int(config, "search.rrf_k"));
 
 	if (op->lens != NULL)
-		lrs_lens_apply(op->lens, merged);
-	filters = lrs_module_manager_get_implementors(lrs_context_get_modules(op->context),
-	                                              LRS_TYPE_RESULT_FILTER);
-	for (i = 0; i < filters->len; i++)
-		lrs_result_filter_filter(g_ptr_array_index(filters, i), query, merged);
-	lrs_ranker_sort(merged);
+		lrs_lens_apply(op->lens, op->merged);
 
-	limit = query->limit > 0 ? query->limit :
-		(guint)lrs_config_get_int(config, "search.results_per_page");
-	for (i = 0; i < merged->len && i < limit; i++)
-		g_ptr_array_add(response->results, lrs_result_ref(g_ptr_array_index(merged, i)));
-
-	for (i = 0; i < op->infoboxes->len; i++) {
-		LrsInfobox *box = g_ptr_array_index(op->infoboxes, i);
-
-		if (box != NULL)
-			g_ptr_array_add(response->infoboxes, lrs_infobox_ref(box));
-	}
-
-	if (op->lucky && response->results->len > 0)
-		response->redirect = g_strdup(((LrsResult *)g_ptr_array_index(response->results, 0))->url);
-
-	response->elapsed_ms = (g_get_monotonic_time() - op->started) / 1000;
-	g_task_return_pointer(op->task, lrs_search_response_ref(response),
-	                      (GDestroyNotify)lrs_search_response_unref);
-	g_object_unref(op->task);
+	/* module filters, possibly asynchronous (a filter that asks a
+	 * service); the implementor list holds references for the run */
+	op->filters = lrs_module_manager_get_implementors(lrs_context_get_modules(op->context),
+	                                                  LRS_TYPE_RESULT_FILTER);
+	op->next_filter = 0;
+	run_next_filter(op);
 }
 
 static void

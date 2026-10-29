@@ -1601,7 +1601,33 @@ lrs_config_generate_defaults(void)
 		"#     per_minute: 6              # summaries + questions per client per minute\n"
 		"#     max_busy: 4                # answers generated at once\n"
 		"#     system_prompt: \"\"          # empty uses the built-in instructions\n"
-		"#     workdir: \"\"                # agent CLI working directory; empty: a private empty dir\n");
+		"#     workdir: \"\"                # agent CLI working directory; empty: a private empty dir\n"
+		"#\n"
+		"#   # Typed AI decisions on results: drops and demotes results a decision model\n"
+		"#   # judges irrelevant (docs/decide.org). Built only with `make AI=1`; opt-in.\n"
+		"#   # Two ready examples: a local Ollama decision model (free, private; run\n"
+		"#   # `ollama pull tev1` first), or TypeSafe Jev (hosted; results are sent to\n"
+		"#   # api.typesafe.ai). For Jev, comment the ollama lines and uncomment the jev ones.\n"
+		"#   # Uncomment the `modules:` line above too.\n"
+		"#   decide:\n"
+		"#     enabled: true\n"
+		"#     backend: ollama            # auto, ollama, jev (= typesafe), laya\n"
+		"#     # backend: jev\n"
+		"#     model: tev1                # Ollama: tev1, tev1:0.8b, any decision model you pulled\n"
+		"#     # model: jev-latest        # Jev: jev-latest, jev-preview, jev-1.14.0\n"
+		"#     api_key_file: \"\"           # Ollama needs none\n"
+		"#     # api_key_file: ~/.config/libresearch/typesafe.key   # Jev; or set TYPESAFE_API_KEY\n"
+		"#     base_url: \"\"               # empty: the backend's own (OLLAMA_HOST or localhost:11434; api.typesafe.ai)\n"
+		"#     ai_config: \"\"              # extra ai-glib config file (Ollama URL and key)\n"
+		"#     timeout_ms: 5000           # a slower answer leaves the results unfiltered\n"
+		"#     relevance: true            # judge each result: is it about what the query wants?\n"
+		"#     drop_below: 0.15           # remove results judged less likely than this\n"
+		"#     demote: true               # lower the rank of results the model is unsure about\n"
+		"#     annotate: false            # show each result's relevance (extra.relevance)\n"
+		"#     categories: [web, news, code]\n"
+		"#     max_results: 30            # results judged per search (top by rank)\n"
+		"#     cache_ttl: 86400           # seconds an answer is reused; 0 asks every time\n"
+		"#     allow_public: false        # required to run on a server.public instance\n");
 	return g_string_free(out, FALSE);
 }
 
@@ -1663,6 +1689,6 @@ lrs_config_generate_reference(void)
 	g_string_append(out,
 		"\n=engines=, =lenses=, =bangs= and =modules= are free-form sections: see [[file:engines.org][engines.org]], "
 		"[[file:bangs-and-lenses.org][bangs-and-lenses.org]] and [[file:plugins.org][plugins.org]]. "
-		"The AI module's keys (=modules.ai.*=) are listed in [[file:ai.org][ai.org]].\n");
+		"The AI modules' keys are listed in [[file:ai.org][ai.org]] (=modules.ai.*=) and [[file:decide.org][decide.org]] (=modules.decide.*=).\n");
 	return g_string_free(out, FALSE);
 }

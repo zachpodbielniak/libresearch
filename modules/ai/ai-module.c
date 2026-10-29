@@ -30,8 +30,7 @@
  * in total. Local file access and commands are denied (ai-policy.c).
  */
 
-#define LRS_AI_TYPE_MODULE (lrs_ai_module_get_type())
-G_DECLARE_FINAL_TYPE(LrsAiModule, lrs_ai_module, LRS_AI, MODULE, LrsModule)
+#include "ai-module.h"
 
 /* ------------------------------------------------------------------------ */
 /* Settings (modules.ai)                                                    */
@@ -1070,4 +1069,3 @@ lrs_ai_module_init(LrsAiModule *self)
 	self->rates = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_free);
 }
 
-LRS_MODULE_DEFINE_ENTRY(LRS_AI_TYPE_MODULE)

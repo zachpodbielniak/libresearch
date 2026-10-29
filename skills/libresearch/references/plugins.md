@@ -31,7 +31,7 @@ Errors never stop libresearch. Code is never unloaded: restart after editing plu
 | `LrsEngineProvider` | collector | `GPtrArray *get_engines(self)` — new `LrsEngine`s (same id replaces) |
 | `LrsInfoboxProvider` | collector | `get_id`, `matches` (cheap, sync), `compute` (local) or `fetch_async`/`fetch_finish` (network; gets shared `LrsHttpClient` and `LrsCache`, cache may be NULL) |
 | `LrsQueryRewriter` | transform | `gchar *rewrite(self, LrsQuery *q)` — new text or NULL |
-| `LrsResultFilter` | transform | `void filter(self, LrsQuery *q, GPtrArray *results)` — edit in place after merge + lens |
+| `LrsResultFilter` | transform | `void filter(self, LrsQuery *q, GPtrArray *results)` — edit in place after merge + lens; or `filter_async`/`filter_finish` for a filter that calls a service (search waits; failure logged, search continues) |
 | `LrsThemeProvider` | collector | `GHashTable *get_themes(self)` — name → CSS |
 | `LrsWebExtension` | collector | `get_mount` (→ `/x/<mount>/<action>`), `render_panel(self, response, page)` (trusted HTML at the top of the results sidebar; escape everything; htmx attributes, no inline JS/CSS), `get_css` (appended to themes.css), `handle_async`/`handle_finish` (`LrsWebRequest` → `LrsWebReply`) |
 

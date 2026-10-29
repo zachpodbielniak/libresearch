@@ -5,6 +5,8 @@
 #include "web-app.h"
 #include "ai-policy.h"
 #include "ai-render.h"
+#include "decide-backend.h"
+#include "decide-relevance.h"
 
 #include <ai-glib.h>
 #include <errno.h>
@@ -614,6 +616,409 @@ test_live_grok_canary(void)
 	g_rmdir(dir);
 }
 
+/* ------------------------------------------------------------------------ */
+/* The decide module                                                        */
+/* ------------------------------------------------------------------------ */
+
+/* One request per page: the query and r1..rN in the state, a Noul each. */
+static void
+test_decide_request(void)
+{
+	g_autoptr(GPtrArray) sources = two_sources();
+	g_autoptr(AiDecisionRequest) request = NULL;
+	g_autoptr(GError) error = NULL;
+	g_autofree gchar *json = NULL;
+
+	request = lrs_decide_relevance_request("gtk list view", "code", sources, &error);
+	g_assert_no_error(error);
+	json = ai_decision_request_dup_json(request);
+	g_assert_nonnull(strstr(json, "Search query: gtk list view\\nCategory: code\\n\\nSearch results:\\nr1: One <i>\\n"));
+	g_assert_nonnull(strstr(json, "r2: Two\\n    https://b.example/two\\n"));
+	g_assert_nonnull(strstr(json, "\"r1\":{"));
+	g_assert_nonnull(strstr(json, "\"r2\":{"));
+	g_assert_nonnull(strstr(json, "\"type\":\"noul\""));
+	g_assert_nonnull(strstr(json, "Is search result r2 relevant"));
+	g_assert_null(strstr(json, "\"r3\""));
+}
+
+/* What an answer does: drop, demote, annotate; nonsense is ignored. */
+static void
+test_decide_apply(void)
+{
+	g_autoptr(GPtrArray) all = two_sources();
+	LrsResult *one = g_ptr_array_index(all, 0);
+	LrsResult *two = g_ptr_array_index(all, 1);
+	LrsRelevancePolicy policy = { 0.15, TRUE, TRUE };
+	LrsRelevancePolicy plain = { 0.15, FALSE, FALSE };
+
+	one->score = 1.0;
+	g_assert_false(lrs_decide_relevance_apply(all, one, 0.5, &policy));
+	g_assert_cmpfloat_with_epsilon(one->score, 0.625, 1e-9);
+	g_assert_cmpstr(lrs_result_get_extra(one, "relevance"), ==, "0.50");
+	g_assert_false(lrs_decide_relevance_apply(all, one, 7.0, &policy));
+	g_assert_false(lrs_decide_relevance_apply(all, one, -1.0, &policy));
+	g_assert_cmpfloat_with_epsilon(one->score, 0.625, 1e-9);
+	g_assert_false(lrs_decide_relevance_apply(all, one, 0.9, &plain));
+	g_assert_cmpfloat_with_epsilon(one->score, 0.625, 1e-9);
+	g_assert_true(lrs_decide_relevance_apply(all, two, 0.05, &policy));
+	g_assert_cmpuint(all->len, ==, 1);
+	g_assert_true(g_ptr_array_index(all, 0) == one);
+}
+
+/* Backend names, auto selection and the API key requirement. */
+static void
+test_decide_backend(void)
+{
+	g_autoptr(AiConfig) config = ai_config_new();
+	g_autoptr(GError) error = NULL;
+	g_autofree gchar *label = NULL;
+	GObject *decider;
+
+	g_unsetenv("TYPESAFE_API_KEY");
+	g_unsetenv("LAYA_BASE_URL");
+	g_assert_cmpstr(lrs_decide_backend_resolve("auto"), ==, "ollama");
+	g_assert_cmpstr(lrs_decide_backend_resolve("jev"), ==, "typesafe");
+	g_assert_null(lrs_decide_backend_resolve("oracle"));
+	g_setenv("LAYA_BASE_URL", "http://127.0.0.1:9", TRUE);
+	g_assert_cmpstr(lrs_decide_backend_resolve(""), ==, "laya");
+	g_setenv("TYPESAFE_API_KEY", "k", TRUE);
+	g_assert_cmpstr(lrs_decide_backend_resolve(NULL), ==, "typesafe");
+	g_unsetenv("TYPESAFE_API_KEY");
+	g_unsetenv("LAYA_BASE_URL");
+
+	/* TypeSafe refuses to start without a key */
+	g_assert_null(lrs_decide_backend_new("jev", "", "", "", 1000, config, NULL, &error));
+	g_assert_error(error, LRS_ERROR, LRS_ERROR_CONFIG);
+	g_assert_nonnull(strstr(error->message, "TYPESAFE_API_KEY"));
+	g_clear_error(&error);
+
+	decider = lrs_decide_backend_new("jev", "", "", "secret", 1000, config, &label, &error);
+	g_assert_no_error(error);
+	g_assert_true(AI_IS_DECIDER(decider));
+	g_assert_cmpstr(label, ==, "typesafe / jev-latest");
+	g_object_unref(decider);
+	g_clear_pointer(&label, g_free);
+
+	decider = lrs_decide_backend_new("ollama", "", "", "", 1000, config, &label, &error);
+	g_assert_no_error(error);
+	g_assert_cmpstr(label, ==, "ollama / tev1");
+	g_object_unref(decider);
+	g_clear_pointer(&label, g_free);
+
+	decider = lrs_decide_backend_new("laya", "english", "", "", 1000, config, &label, &error);
+	g_assert_no_error(error);
+	g_assert_cmpstr(label, ==, "laya / english");
+	g_object_unref(decider);
+	g_clear_pointer(&label, g_free);
+
+	g_assert_null(lrs_decide_backend_new("oracle", "", "", "", 1000, config, NULL, &error));
+	g_assert_error(error, LRS_ERROR, LRS_ERROR_CONFIG);
+}
+
+/* A decision answer for the fixture's two results: r1 relevant, r2 junk. */
+static const gchar *decision_answer =
+	"{\"model\":\"tev1\",\"answers\":{\"r1\":{\"type\":\"noul\",\"noul\":0.93},"
+	"\"r2\":{\"type\":\"noul\",\"noul\":0.04}}}";
+
+static void
+decide_setup(
+	Fixture        *f,
+	gconstpointer   data
+){
+	const gchar *module_yaml = data;
+	g_autofree gchar *results = NULL;
+	g_autofree gchar *ai_yaml = NULL;
+	g_autofree gchar *ai_path = NULL;
+	g_autofree gchar *yaml = NULL;
+	g_autofree gchar *path = NULL;
+	g_autofree gchar *ext_dir = g_build_filename(g_get_user_data_dir(), "decide-modules", NULL);
+	g_autofree gchar *target = g_build_filename(LRS_TEST_BUILDDIR, "modules", "decide.so", NULL);
+	g_autofree gchar *link = g_build_filename(ext_dir, "decide.so", NULL);
+	g_autofree gchar *key_dir = g_build_filename(g_get_home_dir(), ".config", "libresearch", NULL);
+	g_autofree gchar *key_path = g_build_filename(key_dir, "typesafe.key", NULL);
+	g_auto(GStrv) parts = NULL;
+	g_autoptr(LrsConfig) config = NULL;
+	g_autoptr(GError) error = NULL;
+	GSList *uris;
+
+	f->server = lrs_test_server_new();
+	results = g_strdup_printf("{\"results\":[{\"url\":\"%s/article\",\"title\":\"GObject guide\",\"snippet\":\"s1\"},"
+	                          "{\"url\":\"https://two.example/\",\"title\":\"Two\"}]}",
+	                          lrs_test_server_base(f->server));
+	lrs_test_server_add(f->server, "/fake", 200, "application/json", results);
+	lrs_test_server_add(f->server, "/v1/systemone", 200, "application/json", decision_answer);
+	lrs_test_server_add(f->server, "/broken/v1/systemone", 500, "application/json", "{\"detail\":\"down\"}");
+
+	/* ai-glib: Ollama at the fixture server; a TypeSafe key in ~/.config */
+	ai_yaml = g_strdup_printf("providers:\n  ollama:\n    base_url: \"%s\"\n", lrs_test_server_base(f->server));
+	ai_path = write_config("ai-glib-decide.yaml", ai_yaml);
+	g_assert_cmpint(g_mkdir_with_parents(key_dir, 0700), ==, 0);
+	g_assert_true(g_file_set_contents(key_path, "test-key\n", -1, NULL));
+	g_assert_cmpint(g_mkdir_with_parents(ext_dir, 0700), ==, 0);
+	g_assert_true(symlink(target, link) == 0 || errno == EEXIST);
+
+	/* @BASE@ and @AICONFIG@ in the module YAML */
+	parts = g_strsplit(module_yaml, "@BASE@", -1);
+	{
+		g_autofree gchar *with_base = g_strjoinv(lrs_test_server_base(f->server), parts);
+		g_auto(GStrv) more = g_strsplit(with_base, "@AICONFIG@", -1);
+		g_autofree gchar *module_text = g_strjoinv(ai_path, more);
+
+		yaml = g_strdup_printf(
+			"search:\n  autocomplete: none\n  infoboxes: false\n"
+			"plugins:\n  dirs: [\"%s\"]\n"
+			"engines:\n  fake:\n    categories: [web]\n    format: json\n    url: \"%s/fake?q={query}\"\n"
+			"    results: results\n    fields: { url: url, title: title, snippet: snippet }\n"
+			"modules:\n  decide:\n    enabled: true\n%s",
+			ext_dir, lrs_test_server_base(f->server), module_text);
+	}
+	path = write_config("decide-test.yaml", yaml);
+	config = lrs_context_load_config(path, NULL, &error);
+	g_assert_no_error(error);
+	f->app = web_app_new(config, path, NULL, LRS_CONTEXT_NO_USER_ENGINES, &error);
+	g_assert_no_error(error);
+	g_assert_true(web_app_listen(f->app, "127.0.0.1", 0, &error));
+	g_assert_no_error(error);
+	uris = htmx_server_get_listen_uris(f->app->server);
+	{
+		g_autoptr(GUri) uri = g_uri_parse(uris->data, G_URI_FLAGS_NONE, NULL);
+
+		f->base = g_strdup_printf("http://127.0.0.1:%d", g_uri_get_port(uri));
+	}
+	g_slist_free_full(uris, g_free);
+}
+
+/* The JSON API's results for a search through the module. */
+static gchar *
+search_json(
+	Fixture      *f,
+	const gchar  *q
+){
+	g_autofree gchar *path = g_strdup_printf("/api/v1/search?q=%s&engines=fake", q);
+	gchar *body = NULL;
+
+	g_assert_cmpuint(request(f, "GET", path, NULL, &body), ==, 200);
+	return body;
+}
+
+/* Ollama: the junk result is dropped, the answer cached, the probability shown. */
+static void
+test_decide_ollama(
+	Fixture        *f,
+	gconstpointer   data
+){
+	g_autofree gchar *first = NULL;
+	g_autofree gchar *again = NULL;
+	g_autofree gchar *other = NULL;
+	const gchar *sent;
+
+	(void)data;
+	first = search_json(f, "gobject");
+	g_assert_nonnull(strstr(first, "/article\""));
+	g_assert_null(strstr(first, "two.example"));
+	g_assert_nonnull(strstr(first, "\"relevance\" : \"0.93\""));
+	g_assert_cmpuint(lrs_test_server_hits(f->server, "/v1/systemone"), ==, 1);
+	sent = lrs_test_server_last_body(f->server, "/v1/systemone");
+	g_assert_nonnull(strstr(sent, "\"model\":\"tev1\""));
+	g_assert_nonnull(strstr(sent, "Search query: gobject"));
+	g_assert_nonnull(strstr(sent, "\"r1\""));
+	g_assert_nonnull(strstr(sent, "\"r2\""));
+
+	/* the same search again: answered from the cache */
+	again = search_json(f, "gobject");
+	g_assert_null(strstr(again, "two.example"));
+	g_assert_cmpuint(lrs_test_server_hits(f->server, "/v1/systemone"), ==, 1);
+	/* another query is a new decision */
+	other = search_json(f, "glib");
+	g_assert_cmpuint(lrs_test_server_hits(f->server, "/v1/systemone"), ==, 2);
+}
+
+/* TypeSafe Jev: the key from api_key_file (~ expanded), jev-latest. */
+static void
+test_decide_jev(
+	Fixture        *f,
+	gconstpointer   data
+){
+	g_autofree gchar *body = NULL;
+	const gchar *sent;
+
+	(void)data;
+	body = search_json(f, "gobject");
+	g_assert_null(strstr(body, "two.example"));
+	sent = lrs_test_server_last_body(f->server, "/v1/systemone");
+	g_assert_nonnull(sent);
+	g_assert_nonnull(strstr(sent, "\"model\":\"jev-latest\""));
+}
+
+/* A failing decision never fails the search: results go out unfiltered. */
+static void
+test_decide_fail_open(
+	Fixture        *f,
+	gconstpointer   data
+){
+	g_autofree gchar *body = NULL;
+
+	(void)data;
+	body = search_json(f, "gobject");
+	g_assert_nonnull(strstr(body, "two.example"));
+	g_assert_nonnull(strstr(body, "/article\""));
+	g_assert_cmpuint(lrs_test_server_hits(f->server, "/broken/v1/systemone"), ==, 1);
+}
+
+/* Configuration errors keep the module inactive, with a named reason. */
+static void
+test_decide_refusals(void)
+{
+	static const struct { const gchar *yaml; const gchar *message; } cases[] = {
+		{ "modules:\n  decide:\n    enabled: true\n    colour: 1\n", "unknown key 'colour'" },
+		{ "modules:\n  decide:\n    enabled: true\n    backend: oracle\n", "unknown backend 'oracle'" },
+		{ "modules:\n  decide:\n    enabled: true\n    drop_below: 2\n", "drop_below" },
+		{ "modules:\n  decide:\n    enabled: true\n    categories: [books]\n", "unknown category 'books'" },
+		{ "modules:\n  decide:\n    enabled: true\n    categories: web\n", "must be a list" },
+		{ "modules:\n  decide:\n    enabled: true\n    backend: jev\n", "TYPESAFE_API_KEY" },
+		{ "modules:\n  decide:\n    enabled: true\n    backend: jev\n    api_key_file: /nonexistent/key\n",
+		  "api_key_file" },
+		{ "server:\n  public: true\nmodules:\n  decide:\n    enabled: true\n", "allow_public" },
+	};
+	g_autofree gchar *path = g_build_filename(LRS_TEST_BUILDDIR, "modules", "decide.so", NULL);
+	guint i;
+
+	g_unsetenv("TYPESAFE_API_KEY");
+	for (i = 0; i < G_N_ELEMENTS(cases); i++) {
+		g_autoptr(LrsConfig) config = lrs_test_config(cases[i].yaml);
+		g_autoptr(LrsContext) context = lrs_context_new(config, NULL, LRS_CONTEXT_NO_MODULES, NULL);
+		LrsModuleManager *manager = lrs_context_get_modules(context);
+		const gchar * const *errors;
+		gboolean found = FALSE;
+		guint j;
+
+		g_assert_true(lrs_module_manager_load_file(manager, path, NULL));
+		lrs_module_manager_activate_all(manager, config, context);
+		g_assert_false(lrs_module_is_active(lrs_module_manager_find(manager, "decide")));
+		errors = lrs_module_manager_get_errors(manager);
+		for (j = 0; errors != NULL && errors[j] != NULL; j++)
+			found = found || strstr(errors[j], cases[i].message) != NULL;
+		if (!found)
+			g_test_message("case %u: no error mentions '%s'", i, cases[i].message);
+		g_assert_true(found);
+	}
+}
+
+/*
+ * Both examples in data/default-config.yaml's commented decide block work
+ * as written: uncommented it is the Ollama example; swapping the paired
+ * "# backend: jev" lines gives the Jev example.
+ */
+static gboolean
+decide_block_activates(
+	gboolean  jev
+){
+	g_autofree gchar *path = g_build_filename(LRS_TEST_SRCDIR, "..", "data", "default-config.yaml", NULL);
+	g_autofree gchar *module = g_build_filename(LRS_TEST_BUILDDIR, "modules", "decide.so", NULL);
+	g_autofree gchar *key_dir = g_build_filename(g_get_home_dir(), ".config", "libresearch", NULL);
+	g_autofree gchar *key_path = g_build_filename(key_dir, "typesafe.key", NULL);
+	g_autofree gchar *text = NULL;
+	g_autoptr(GString) yaml = g_string_new("modules:\n");
+	g_autoptr(LrsConfig) config = NULL;
+	g_autoptr(LrsContext) context = NULL;
+	g_auto(GStrv) lines = NULL;
+	gboolean inside = FALSE;
+	guint keys = 0;
+	guint i;
+
+	g_assert_cmpint(g_mkdir_with_parents(key_dir, 0700), ==, 0);
+	g_assert_true(g_file_set_contents(key_path, "test-key\n", -1, NULL));
+	g_assert_true(g_file_get_contents(path, &text, NULL, NULL));
+	lines = g_strsplit(text, "\n", -1);
+	for (i = 0; lines[i] != NULL; i++) {
+		const gchar *line = lines[i];
+
+		if (g_strcmp0(line, "#   decide:") == 0) {
+			inside = TRUE;
+			g_string_append(yaml, "  decide:\n");
+			continue;
+		}
+		if (!inside)
+			continue;
+		if (!g_str_has_prefix(line, "#     "))
+			break;
+		line += 2;
+		/* the Jev example: swap each paired line */
+		if (jev && (g_str_has_prefix(line, "    backend: ") || g_str_has_prefix(line, "    model: ") ||
+		            g_str_has_prefix(line, "    api_key_file: ")))
+			continue;
+		if (jev && g_str_has_prefix(line, "    # backend: jev"))
+			line = "    backend: jev";
+		else if (jev && g_str_has_prefix(line, "    # model: jev-latest"))
+			line = "    model: jev-latest";
+		else if (jev && g_str_has_prefix(line, "    # api_key_file: ~/"))
+			line = "    api_key_file: ~/.config/libresearch/typesafe.key";
+		if (strstr(line, ": ") != NULL && !g_str_has_prefix(line, "    #"))
+			keys++;
+		g_string_append_printf(yaml, "%s\n", line);
+	}
+	g_assert_cmpuint(keys, ==, 15);
+	g_unsetenv("TYPESAFE_API_KEY");
+	config = lrs_test_config(yaml->str);
+	context = lrs_context_new(config, NULL, LRS_CONTEXT_NO_MODULES, NULL);
+	g_assert_true(lrs_module_manager_load_file(lrs_context_get_modules(context), module, NULL));
+	lrs_module_manager_activate_all(lrs_context_get_modules(context), config, context);
+	return lrs_module_is_active(lrs_module_manager_find(lrs_context_get_modules(context), "decide"));
+}
+
+static void
+test_decide_default_config(void)
+{
+	g_assert_true(decide_block_activates(FALSE));
+	g_assert_true(decide_block_activates(TRUE));
+}
+
+/* Live (opt-in): TypeSafe Jev judges an obvious mismatch. */
+static void
+on_live_decision(
+	GObject       *source,
+	GAsyncResult  *result,
+	gpointer       user_data
+){
+	(void)source;
+	*(GAsyncResult **)user_data = g_object_ref(result);
+}
+
+static void
+test_live_jev(void)
+{
+	g_autoptr(AiConfig) config = ai_config_new();
+	g_autoptr(GPtrArray) results = g_ptr_array_new_with_free_func((GDestroyNotify)lrs_result_unref);
+	g_autoptr(GObject) decider = NULL;
+	g_autoptr(AiDecisionRequest) request = NULL;
+	g_autoptr(AiDecisionResponse) response = NULL;
+	g_autoptr(GError) error = NULL;
+	GAsyncResult *result = NULL;
+	gdouble emacs;
+	gdouble video;
+
+	g_ptr_array_add(results, lrs_result_new("https://www.gnu.org/software/emacs/", "GNU Emacs - GNU Project",
+	                                        "An extensible, customizable, free/libre text editor"));
+	g_ptr_array_add(results, lrs_result_new("https://www.clipfly.ai/", "Clipfly - AI Creative Platform",
+	                                        "Generate videos, images and music with AI"));
+	decider = lrs_decide_backend_new("jev", "", "", "", 20000, config, NULL, &error);
+	g_assert_no_error(error);
+	request = lrs_decide_relevance_request("what is emacs", "web", results, &error);
+	g_assert_no_error(error);
+	ai_decider_decide_async(AI_DECIDER(decider), request, NULL, on_live_decision, &result);
+	while (result == NULL)
+		g_main_context_iteration(NULL, TRUE);
+	response = ai_decider_decide_finish(AI_DECIDER(decider), result, &error);
+	g_object_unref(result);
+	g_assert_no_error(error);
+	emacs = ai_decision_response_get_probability(response, "r1", NULL);
+	video = ai_decision_response_get_probability(response, "r2", NULL);
+	g_test_message("jev: emacs %.3f, clipfly %.3f, %.0f ms", emacs, video,
+	               ai_decision_response_get_elapsed_ms(response));
+	g_assert_cmpfloat(emacs, >, 0.7);
+	g_assert_cmpfloat(video, <, 0.3);
+}
+
 int
 main(
 	int     argc,
@@ -631,7 +1036,23 @@ main(
 	g_test_add("/ai/web-flow", Fixture, NULL, fixture_setup, test_web_flow, fixture_teardown);
 	g_test_add("/ai/auto-summary", Fixture, "    auto_summary: true\n", fixture_setup, test_auto_summary,
 	           fixture_teardown);
-	if (g_strcmp0(g_getenv("LIBRESEARCH_TEST_LIVE_AI"), "1") == 0)
+	g_test_add_func("/decide/request", test_decide_request);
+	g_test_add_func("/decide/apply", test_decide_apply);
+	g_test_add_func("/decide/backend", test_decide_backend);
+	g_test_add_func("/decide/refusals", test_decide_refusals);
+	g_test_add_func("/decide/default-config", test_decide_default_config);
+	g_test_add("/decide/ollama", Fixture,
+	           "    backend: ollama\n    ai_config: \"@AICONFIG@\"\n    annotate: true\n",
+	           decide_setup, test_decide_ollama, fixture_teardown);
+	g_test_add("/decide/jev", Fixture,
+	           "    backend: jev\n    base_url: \"@BASE@\"\n    api_key_file: ~/.config/libresearch/typesafe.key\n",
+	           decide_setup, test_decide_jev, fixture_teardown);
+	g_test_add("/decide/fail-open", Fixture,
+	           "    backend: ollama\n    base_url: \"@BASE@/broken\"\n",
+	           decide_setup, test_decide_fail_open, fixture_teardown);
+	if (g_strcmp0(g_getenv("LIBRESEARCH_TEST_LIVE_AI"), "1") == 0) {
 		g_test_add_func("/ai/live/grok-canary", test_live_grok_canary);
+		g_test_add_func("/decide/live/jev", test_live_jev);
+	}
 	return g_test_run();
 }
