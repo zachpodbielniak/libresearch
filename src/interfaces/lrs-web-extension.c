@@ -245,7 +245,7 @@ lrs_web_extension_get_css(
  * @request: the request
  * @cancellable: (nullable): cancels the request
  * @callback: (scope async): called with the reply
- * @user_data: (closure): data for @callback
+ * @user_data: data for @callback
  */
 void
 lrs_web_extension_handle_async(

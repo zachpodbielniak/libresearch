@@ -38,10 +38,19 @@ CLI_OBJS := $(patsubst %.c,$(OBJDIR)/%.o,$(CLI_SRCS))
 WEB_SRCS := $(sort $(wildcard clients/web/*.c))
 WEB_OBJS := $(patsubst %.c,$(OBJDIR)/%.o,$(WEB_SRCS))
 
+# modules/ai (ai-glib) is built only with AI=1
 MODULE_NAMES := $(notdir $(patsubst %/,%,$(sort $(dir $(wildcard modules/*/*.c)))))
+ifneq ($(AI),1)
+    MODULE_NAMES := $(filter-out ai,$(MODULE_NAMES))
+endif
+AI_MODULE_SRCS := $(sort $(wildcard modules/ai/*.c))
+AI_MODULE_OBJS := $(patsubst %.c,$(OBJDIR)/%.o,$(AI_MODULE_SRCS))
 MODULE_SOS   := $(foreach m,$(MODULE_NAMES),$(OUTDIR)/modules/$(m).so)
 
 TEST_SRCS := $(sort $(wildcard tests/test-*.c))
+ifneq ($(AI),1)
+    TEST_SRCS := $(filter-out tests/test-ai.c,$(TEST_SRCS))
+endif
 TEST_BINS := $(patsubst tests/%.c,$(OUTDIR)/tests/%,$(TEST_SRCS))
 TEST_SUPPORT_SRCS := $(sort $(wildcard tests/support/*.c))
 TEST_SUPPORT_OBJS := $(patsubst %.c,$(OBJDIR)/%.o,$(TEST_SUPPORT_SRCS))
@@ -56,7 +65,6 @@ STATIC_LIB := $(OUTDIR)/$(LIB_NAME).a
 SHARED_LIB := $(OUTDIR)/$(LIB_NAME).so
 CLI_BIN    := $(OUTDIR)/libresearch
 WEB_BIN    := $(OUTDIR)/libresearchd
-BUILD_CONFIG_H := $(OUTDIR)/include/lrs-build-config.h
 PC_FILE    := $(OUTDIR)/$(LIB_NAME).pc
 
 DEP_LIBS := $(YAML_GLIB_LIB) $(CRISPY_LIB)

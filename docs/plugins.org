@@ -58,7 +58,7 @@ LRS_MODULE_DEFINE_ENTRY(MY_TYPE_MODULE)
 | Phase      | What happens                                                                 |
 |------------+------------------------------------------------------------------------------|
 | load       | =.c= files compile with crispy; the =.so= is opened, the ABI checked, the module made resident, the type registered and instantiated; duplicate names refused |
-| enable     | =modules.<name>.enabled: false= skips a module (default: enabled)            |
+| enable     | =modules.<name>.enabled: false= skips a module (default: enabled). An *opt-in* module (=lrs_module_set_opt_in(self, TRUE)= in its instance init) is the reverse: it runs only with =enabled: true=, so installing it never turns it on. The =ai= module is opt-in |
 | order      | dependencies first (=lrs_module_set_dependencies=); a missing or disabled dependency, or a cycle, is reported by name and those modules are skipped |
 | configure  | =configure(self, YamlMapping *config)= receives =modules.<name>=; returning =FALSE= with an error refuses the configuration |
 | activate   | =activate(self, LrsContext *context)=; failure leaves the module inactive and skips its dependents |
@@ -76,6 +76,7 @@ Code is never unloaded: modules register static GTypes, so they stay resident. O
 | =LrsQueryRewriter=   | transform  | =gchar *rewrite(self, LrsQuery *query)=        | rewrite query text before bangs/engines; return NULL to leave it |
 | =LrsResultFilter=    | transform  | =void filter(self, LrsQuery *q, GPtrArray *r)= | drop, edit, re-score or annotate merged results |
 | =LrsThemeProvider=   | collector  | =GHashTable *get_themes(self)=                 | add web themes (name → CSS)                  |
+| =LrsWebExtension=    | collector  | =get_mount=, =render_panel=, =get_css=, =handle_async/finish= | add web actions, a results panel and CSS (see below) |
 Collectors gather every active module's contribution; transforms run in priority order, each seeing the previous result.
 
 ** Infobox providers
@@ -83,6 +84,14 @@ Collectors gather every active module's contribution; transforms run in priority
 
 ** Engine providers
 Subclass =LrsEngine= and implement =build_message=, =parse= and optionally =classify= and =configure=, or build an =LrsDeclarativeEngine= from YAML text as =tests/modules/test-module.c= does. Engines from modules are configured by =engines.<id>= like any other.
+
+* Web extensions
+=LrsWebExtension= lets a module add to the web UI without linking htmx-glib (the contract is transport neutral):
+- *Actions:* every request to =/x/<mount>/<action>= (GET or POST) becomes an =LrsWebRequest= (=method=, =action=, =mount_url=, =query=, =form=, =client=) handed to =handle_async=; the module answers an =LrsWebReply= (=status=, =content_type=, =body=). The daemon adds =Cache-Control: no-store= and its security headers, refuses POSTs carrying =Sec-Fetch-Site: cross-site=, and applies the search rate limit to POSTs (GETs, used for polling, are not limited by the daemon).
+- *Panel:* =render_panel(self, response, page)= returns HTML placed at the top of the results page sidebar, or =NULL=. It is trusted markup: escape everything you insert (=lrs_text_escape_html=). The Content-Security-Policy forbids inline scripts and styles, so use htmx attributes (=hx-get=, =hx-post=, =hx-trigger=) and classes.
+- *CSS:* =get_css= is appended to =/static/themes.css=; build colours from the theme variables (=var(--accent)=, =var(--mantle)=, ...).
+- *State:* there is no session. Address per-visitor state by an unguessable id from =lrs_random_token(16)=, never by something a third party could guess.
+=tests/modules/web-ext.c= is a minimal complete example; =modules/ai/= is the real one ([[file:ai.org][ai.org]]).
 
 * Building a native module
 Out of tree, against an installed libresearch:

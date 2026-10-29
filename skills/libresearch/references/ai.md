@@ -1,0 +1,50 @@
+# libresearch AI assistant module
+
+Full documentation: `docs/ai.org`.
+
+## What it is
+
+An opt-in GModule module (`modules/ai/ai.so`) that adds an **AI summary** panel to the results page: the top results (plus the readable text of the first pages) go to a model through ai-glib; the answer cites results as `[n]` links; visitors can ask follow-up questions. Conversations live in memory only, under 128-bit random ids, and expire.
+
+## Build and enable
+
+```sh
+git submodule update --init --recursive
+make AI=1 && make AI=1 tests            # Fedora: libdex-devel gstreamer1-devel gstreamer1-plugins-base-devel
+```
+```yaml
+modules:
+  ai:
+    enabled: true          # required: the module is opt-in
+```
+Check with `libresearch modules` (`ai active`, or `inactive` + reason) and the daemon log line `ai: using PROVIDER / MODEL`.
+
+## Model selection
+
+Default: ai-glib's `apps.ai-tui` scope (`~/.config/ai-glib/config.yaml`), resolved as ai-tui does. Override with `app:`, `provider:`, `model:`, or load an extra ai-glib file with `ai_config:`. Credentials and CLI logins are ai-glib's; the daemon's user pays.
+
+## File policy (allow_files: false by default)
+
+| Provider | Enforcement |
+|---|---|
+| claude, openai, openai-compatible, gemini, grok, ollama | no tools are passed |
+| grok-build | `--tools ""`, file/command/web tools denied, `dontAsk` |
+| claude-code | file/command/web built-ins disallowed, `dontAsk`, `--strict-mcp-config` |
+| opencode | every permission `deny` via `OPENCODE_CONFIG_CONTENT`, `--pure` |
+| codex-cli, cursor, antigravity, claude-tmux | refused (reads cannot be disabled) unless `allow_files: true` |
+
+Agent CLIs always run in a private empty directory, never auto-approve, never resume sessions. Live proof: `LIBRESEARCH_TEST_LIVE_AI=1 make AI=1 tests` (grok-build canary file).
+
+## Keys (modules.ai)
+
+`provider`, `model`, `app` (ai-tui), `ai_config`, `allow_files` (false), `allow_public` (false; required on `server.public`), `auto_summary` (false), `max_results` (8), `read_pages` (3), `page_chars` (4000), `max_tokens` (1024), `timeout` (180 s), `ttl` (3600 s), `max_conversations` (200), `max_turns` (20), `per_minute` (6), `max_busy` (4), `system_prompt`, `workdir`. Unknown keys or bad values keep it inactive with a named error.
+
+## Endpoints (htmx, from the panel)
+
+`POST /x/ai/start c=ID`, `GET /x/ai/poll?c=ID`, `POST /x/ai/ask c=ID message=…`. Errors: 404 expired, 400 empty, 409 busy, 429 limits, 503 `max_busy`.
+
+## Troubleshooting
+
+- No panel: not built with `AI=1`, not enabled, or inactive (`libresearch modules`).
+- "cannot be kept from reading local files": pick another `provider:` (or, only if the user asks, `allow_files: true`).
+- "The assistant could not answer: …": provider error (login, API key, model, timeout); see the daemon log.

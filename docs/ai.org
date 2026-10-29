@@ -1,0 +1,132 @@
+#+title: The AI assistant module
+#+description: Summaries of search results and follow-up chat through ai-glib: building, enabling, configuring, the file policy, privacy and cost
+#+authors: Zach Podbielniak
+#+categories: libresearch documentation
+#+created: 2026-10-28T00:00:00-04:00
+#+updated: 2026-10-28T00:00:00-04:00
+#+version: 0.2.0
+
+* Overview
+The =ai= module adds an *AI summary* panel to the results page. It sends the top results (and the readable text of the first few pages) to a language model through [[https://git.podbielniak.com/zachpodbielniak/ai-glib][ai-glib]], shows the answer with numbered citations that link to the results, and lets you ask follow-up questions about them.
+
+It is a loadable module, off twice over:
+- it is only *built* with =make AI=1=, and
+- once built and installed it is only *loaded* when the configuration says =modules.ai.enabled: true= (it is an opt-in module, see [[file:plugins.org][plugins.org]]).
+
+By default it uses the same provider and model as =ai-tui= (=apps.ai-tui= in ai-glib's =config.yaml=), and it never lets the model read or write local files or run commands.
+
+* Building
+#+begin_src sh
+git submodule update --init --recursive     # deps/ai-glib and its own submodules
+make AI=1                                   # builds deps/ai-glib and build/release/modules/ai.so
+make AI=1 tests                             # adds the test-ai suite
+sudo make AI=1 install                      # installs ai.so with the other modules
+#+end_src
+Fedora packages needed on top of the usual ones (=make list-packages=): =libdex-devel=, =gstreamer1-devel=, =gstreamer1-plugins-base-devel= (ai-glib's own dependencies).
+
+What gets linked: ai-glib's static archive and its bundled mcp-glib go into =ai.so= only. The daemon, CLI and library do not link ai-glib at all; =ai.so= resolves libresearch and yaml-glib against the running host like every module. ai-glib's bundled copy of yaml-glib is not built: libresearch's (newer, compatible) copy is the one in the process.
+
+* Enabling
+#+begin_src yaml
+modules:
+  ai:
+    enabled: true
+#+end_src
+Restart =libresearchd= (or send =SIGHUP=). The log says which provider it picked:
+#+begin_example
+ai: using grok-build / grok-4.7 for summaries
+#+end_example
+=libresearch modules= lists =ai= as =active=, or as =inactive= with the reason (a configuration error, a refused provider, a public instance).
+
+* Which model answers
+- *Default:* the =ai-tui= scope of ai-glib's configuration, read from the usual chain (=/usr/share/ai-glib/config.yaml=, =/etc/ai-glib/config.yaml=, =~/.config/ai-glib/config.yaml=), exactly as =ai-tui= resolves it. Credentials (=providers:= section, API key environment variables, CLI logins) are ai-glib's; libresearch stores none.
+- *Another scope:* =app: ai= (or =ai-gui=, =ai-call=) follows that app's defaults instead.
+- *Explicit:* =provider:= and =model:= override the scope. Provider names are ai-glib's: =claude=, =openai=, =openai-compatible=, =gemini=, =grok=, =ollama=, =claude-code=, =grok-build=, =opencode=, and the CLI providers listed under the file policy.
+- *An extra config file:* =ai_config: /path/config.yaml= is loaded on top of the chain (for a dedicated Ollama URL, say).
+
+The daemon runs as you (a user service) or as a service user; CLI providers (=grok-build=, =claude-code=, ...) use that user's CLI login, so run =libresearchd= as the user whose login should pay for it.
+
+* Local files and commands
+Searching must not give a model your files. Unless =allow_files: true=, the module denies file reads, file writes and commands (which can do both), and the network tools of agent CLIs:
+
+| Provider kind | How file access is denied |
+|---------------+---------------------------|
+| HTTP APIs: =claude=, =openai=, =openai-compatible=, =gemini=, =grok=, =ollama= | a model only gets tools its caller passes; the module passes none |
+| =grok-build= | =--tools ""= (no built-in tools), every file, command, sub-agent and web tool in =--deny=, =--permission-mode dontAsk=, web search off |
+| =claude-code= | every file, command, notebook, sub-agent and web built-in in =--disallowedTools=, =--permission-mode dontAsk=, =--strict-mcp-config= (your MCP servers are not loaded) |
+| =opencode= | =OPENCODE_CONFIG_CONTENT= with every permission (=*=, =read=, =edit=, =bash=, =webfetch=, ...) set to =deny=, =--pure= |
+| =codex-cli=, =cursor=, =antigravity=, =claude-tmux= | *refused*: ai-glib can make them read-only at best, and reading cannot be switched off. The module does not start; =libresearch modules= says why |
+
+Whatever =allow_files= says, every agent CLI runs in a private empty working directory (=$XDG_RUNTIME_DIR/libresearch/ai-empty=, or =workdir:=), sends the whole conversation each turn instead of resuming a CLI session, and is never started with "skip permissions"/auto-approve.
+
+=allow_files: true= lifts the denials (and allows the refused providers). The CLI then applies its own defaults, which in headless mode generally allow reading and refuse anything that would need approval.
+
+This is verified, not assumed: =LIBRESEARCH_TEST_LIVE_AI=1 make AI=1 tests= runs a live test that asks your real =grok-build= to read a canary file. Locked down, its file and shell tools are refused by the permission policy and it cannot quote the file; the same request with =allow_files= does return the contents, which proves the test can see a leak.
+
+* Configuration (modules.ai)
+| Key | Default | Meaning |
+|-----+---------+---------|
+| =enabled= | (absent: off) | must be =true= for the module to run |
+| =provider= | =""= | ai-glib provider name; empty: the app scope's |
+| =model= | =""= | model name; empty: the app scope's (or the provider's native one) |
+| =app= | =ai-tui= | which ai-glib application defaults to follow |
+| =ai_config= | =""= | extra ai-glib config file loaded on top of the usual chain |
+| =allow_files= | =false= | let agent CLIs read/write local files and run commands (see above) |
+| =allow_public= | =false= | run on a =server.public= instance (see below) |
+| =auto_summary= | =false= | summarize as soon as a results page loads, without the button |
+| =max_results= | =8= | results given to the model (1-30) |
+| =read_pages= | =3= | top pages whose text is fetched for the model (0-10), through the SSRF guard |
+| =page_chars= | =4000= | characters kept per page (200-50000) |
+| =max_tokens= | =1024= | answer length cap (64-32000; some CLI providers ignore it) |
+| =timeout= | =180= | seconds before an answer is abandoned (5-1800) |
+| =ttl= | =3600= | seconds a conversation lives unused (60-86400) |
+| =max_conversations= | =200= | conversations kept; the least recently used is dropped |
+| =max_turns= | =20= | follow-up questions per conversation |
+| =per_minute= | =6= | summaries + questions per client address per minute |
+| =max_busy= | =4= | answers generated at the same time |
+| =system_prompt= | =""= | replaces the built-in instructions |
+| =workdir= | =""= | agent CLI working directory; empty: a private empty directory |
+Unknown keys and out-of-range values keep the module inactive with an error naming the key.
+
+#+begin_src yaml
+modules:
+  ai:
+    enabled: true
+    auto_summary: true          # no click needed
+    read_pages: 2
+    # provider: ollama          # use a local model instead of ai-tui's
+    # model: qwen2.5:14b
+#+end_src
+
+* Privacy and cost
+- The query, the top results and the fetched page text go to the model's provider. With a hosted provider that is a third party; with =ollama= it stays local.
+- Nothing is generated until a visitor presses the button, unless =auto_summary= is on.
+- Conversations are kept in memory only, under a 128-bit random id that only the visitor's page knows; they are never written to disk or logged, and expire after =ttl=.
+- Every summary and question counts against =per_minute= for the client address, and at most =max_busy= answers run at once.
+
+* Public instances
+On a =server.public= instance the module refuses to start unless =allow_public: true=: every visitor would be spending your provider credit and sending your instance's results to that provider. If you allow it, keep =per_minute= and =max_busy= low and consider a local =ollama= model.
+
+* How it works
+1. Rendering a results page creates a conversation with a snapshot of the top =max_results= results and puts the panel (=LrsWebExtension::render_panel=) at the top of the sidebar.
+2. *Summarize* posts to =/x/ai/start=. The module fetches the text of the top =read_pages= pages (=lrs_context_fetch_async=, the same SSRF guard as =libresearch fetch=), builds the grounding prompt (numbered results, then page excerpts) and asks the model, with the system prompt telling it to cite =[n]= and to answer from the material only.
+3. The answer streams in when the provider supports it; the panel polls =/x/ai/poll= about once a second and shows the text so far.
+4. The answer is rendered from a Markdown subset into HTML after escaping, so model output can never inject markup: paragraphs, headings, lists, code, bold, =[n]= citations (links to the results) and =http(s)= links only.
+5. *Ask* posts to =/x/ai/ask=; the whole conversation (prompt, answers, questions) is sent again with the new question.
+
+| Action | Method | Answers |
+|--------+--------+---------|
+| =/x/ai/start= | POST =c= | starts the summary; the chat body |
+| =/x/ai/poll= | GET =c= | the chat body; it polls again while an answer is being written |
+| =/x/ai/ask= | POST =c=, =message= | adds a question (up to 2000 characters); the chat body |
+Errors: =404= expired or unknown conversation, =400= empty question, =409= an answer is still being written, =429= rate or question limit, =503= =max_busy= reached. Cross-site POSTs are refused by the daemon before they reach the module.
+
+* Troubleshooting
+| Symptom | Cause and fix |
+|---------+---------------|
+| no panel | the module is not built (=make AI=1=), not enabled, or inactive: run =libresearch modules= |
+| "cannot be kept from reading local files" | the provider is one of the refused CLIs; pick another (=provider:=) or set =allow_files: true= |
+| "does not run on a server.public instance" | set =allow_public: true= if you mean it |
+| "The assistant could not answer: ..." | the provider's error (no login, no API key, model not found, timeout); the daemon log has it |
+| answers ignore =max_tokens= | some CLI providers do not support a length cap |
+| the summary mentions irrelevant results | it summarizes what the engines returned; better queries or a lens give it better material |

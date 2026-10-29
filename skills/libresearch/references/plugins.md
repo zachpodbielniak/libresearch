@@ -15,7 +15,7 @@ A module name loads once; later copies are reported as duplicates. `plugins.enab
 | Phase | Behaviour |
 |---|---|
 | load | `.c` compiled (cached by source+flags+compiler); ABI checked (`libresearch_module_abi()` must equal `LRS_MODULE_ABI_VERSION`); made resident; type registered and instantiated |
-| enable | `modules.<name>.enabled: false` skips it (default enabled) |
+| enable | `modules.<name>.enabled: false` skips it (default enabled); an opt-in module (`lrs_module_set_opt_in(self, TRUE)`, e.g. `ai`) runs only with `enabled: true` |
 | order | dependencies first; missing/disabled dependency or a cycle → skipped with a named error |
 | configure | `configure(self, YamlMapping *config)` gets `modules.<name>`; return FALSE + GError to refuse |
 | activate | `activate(self, LrsContext *context)`; failure → inactive, dependents skipped |
@@ -33,6 +33,9 @@ Errors never stop libresearch. Code is never unloaded: restart after editing plu
 | `LrsQueryRewriter` | transform | `gchar *rewrite(self, LrsQuery *q)` — new text or NULL |
 | `LrsResultFilter` | transform | `void filter(self, LrsQuery *q, GPtrArray *results)` — edit in place after merge + lens |
 | `LrsThemeProvider` | collector | `GHashTable *get_themes(self)` — name → CSS |
+| `LrsWebExtension` | collector | `get_mount` (→ `/x/<mount>/<action>`), `render_panel(self, response, page)` (trusted HTML at the top of the results sidebar; escape everything; htmx attributes, no inline JS/CSS), `get_css` (appended to themes.css), `handle_async`/`handle_finish` (`LrsWebRequest` → `LrsWebReply`) |
+
+Web extensions: the daemon refuses cross-site POSTs, rate-limits POSTs, adds `Cache-Control: no-store`. There is no session: key per-visitor state by `lrs_random_token(16)`. Example: `tests/modules/web-ext.c`; real one: `modules/ai/`.
 
 Infobox content is plain text (renderers escape it). Results added by a filter need an http(s) URL, a title and engines.
 

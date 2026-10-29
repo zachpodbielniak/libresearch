@@ -33,9 +33,10 @@ Each suite's output is kept in =build/<type>/tests/<suite>.log=. =make tests= de
 | =test-engines=  | every built-in definition loads; every engine parses its real captured response; blocked, empty, layout-changed and malformed pages; hostile values; definition errors; request building; overrides; live mode |
 | =test-features= | calculator (values, errors, nesting, steps, threads), local infoboxes, matching, rank fusion, lenses, bangs, health/suspension with a fake clock |
 | =test-search=   | the search service end to end: merging, partial failure, all failed, suspension, cache, cancellation, bangs, lucky, errors, limits, explicit engines |
-| =test-modules=  | dependency order, cycles, missing/disabled dependencies, priorities incl. =G_MININT=/=G_MAXINT=, real =.so= loading, duplicate/ABI/missing-entry refusal, activation failure, directory scans, a crispy script plugin, context integration |
+| =test-modules=  | dependency order, cycles, missing/disabled dependencies, priorities incl. =G_MININT=/=G_MAXINT=, real =.so= loading, duplicate/ABI/missing-entry refusal, activation failure, directory scans, opt-in modules, a crispy script plugin, context integration |
 | =test-output=   | every output format against golden files, JSON round trip, field selection, error documents, page extraction (boilerplate, charset, plain text, truncation) |
-| =test-web=      | security headers, escaping, fragments, redirects, API formats and errors, SearXNG shape, introspection, fetch policy, auth, CORS, rate limits, CSRF and cookie flags, proxy refusal, static assets, reload |
+| =test-web=      | security headers, escaping, fragments, redirects, API formats and errors, SearXNG shape, introspection, fetch policy, auth, CORS, rate limits, CSRF and cookie flags, proxy refusal, static assets, web extension modules (opt-in, routes, panel, CSS, cross-site refusal), reload |
+| =test-ai=       | only with =AI=1=: Markdown rendering of hostile model output, the grounding prompt, the file policy for every provider kind, configuration refusals, and the whole web flow through the real =ai.so= against ai-glib's Ollama client and a fixture server (panel, start, page fetch, streaming, follow-up history, limits). =LIBRESEARCH_TEST_LIVE_AI=1= adds a live canary test against the real =grok-build= CLI ([[file:ai.org][ai.org]]) |
 | =test-cli=      | help/version/license, usage errors, config commands, infobox, search formats and exit codes, fetch, listings, =--server= mode |
 
 * Fixtures

@@ -34,7 +34,7 @@ Every response: =Content-Security-Policy= (=default-src 'none'=; scripts, styles
 
 * Cookies and CSRF
 - =lrs_prefs= (preferences): =HttpOnly=, =SameSite=Lax=, =Path=/=, one year, =Secure= when public. Every value is validated when read; unknown themes or accents fall back to the defaults.
-- =lrs_csrf=: a random 192-bit token, =HttpOnly=, =SameSite=Strict=.
+- =lrs_csrf=: a random 192-bit token from the kernel's CSPRNG (=lrs_random_token()=, =getrandom(2)=), =HttpOnly=, =SameSite=Strict=.
 - Saving settings requires the form token to equal the cookie (constant-time comparison) and, when the browser sends =Origin=, that it names this instance.
 No cookie identifies a visitor or is needed to search.
 
@@ -50,6 +50,9 @@ Rate limits are token buckets per client address and scope (=rate_limit.*=), alw
 - With the image proxy (always on for public instances) thumbnails and favicons are fetched by the server, so image hosts never see visitors.
 - Engines receive the query, a rotated browser User-Agent and an =Accept-Language=; never visitor addresses, cookies or referrers.
 - Outbound proxies or Tor (=proxy.*=, =proxy.randomize_credentials=) hide the instance's own address from engines.
+
+* The AI module
+The optional =ai= module ([[file:ai.org][ai.org]]) sends queries, results and page text to a language model provider. It is opt-in twice (built with =AI=1=, enabled with =modules.ai.enabled=), refuses to run on =server.public= instances unless =allow_public=, never lets the model read or write local files or run commands unless =allow_files= (and refuses providers where that cannot be enforced), runs agent CLIs in a private empty directory, renders model output only after escaping it, keeps conversations in memory under 128-bit random ids, and rate-limits generation per client and in total.
 
 * Reporting
 Report security problems privately to the maintainer rather than in a public issue.
