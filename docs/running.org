@@ -38,7 +38,7 @@ Visit the instance and use the browser's "add search engine" option: libresearch
 Every page links =/help= (top bar and footer): a guide for visitors covering searching, categories, every bang, instant answers, settings, privacy, the API/CLI and running an instance. It is rendered from the running instance, so it lists that instance's actual bangs (including =bangs:= from the configuration), enabled engines, themes and module-provided answers, and uses its own base URL in examples.
 
 ** systemd service
-=libresearchd --generate-systemd-service= prints a unit file on stdout and exits. The unit runs the absolute path of the binary that generated it, with the options given alongside the flag (=--config= made absolute, =--host=, =--port=, every =--set=, =--verbose=), so the service starts exactly like that command line. A header comment says where to install the file and how to enable it. Nothing is loaded or started.
+=libresearchd --generate-systemd-service= prints a unit file on stdout and exits. The unit runs the absolute path of the binary that generated it, with the options given alongside the flag (=--config= made absolute, =--host=, =--port=, every =--set=, =--verbose=), so the service starts exactly like that command line. It also records the =PATH= of the shell that ran it as =Environment="PATH=..."=: systemd's default PATH lacks =~/.local/bin= and similar directories, and the AI module ([[file:ai.org][ai.org]]) runs agent CLIs such as =grok= or =claude= found on PATH, as do crispy script plugins with =gcc=. A header comment says where to install the file and how to enable it. Nothing is loaded or started.
 
 User service (=~/.config/systemd/user/=, =WantedBy=default.target=):
 #+begin_src sh
@@ -55,7 +55,7 @@ libresearchd --generate-systemd-service --system -p 8087 \
 sudo systemctl daemon-reload && sudo systemctl enable --now libresearchd
 #+end_src
 
-Both units reload on =systemctl [--user] reload libresearchd= (=SIGHUP=) and restart on failure. Arguments are quoted for systemd, including doubling =%= and =$=, which =ExecStart= would otherwise expand. Regenerate the unit after moving the binary or changing its options. =--system= without =--generate-systemd-service= is a usage error (exit 2).
+Both units reload on =systemctl [--user] reload libresearchd= (=SIGHUP=) and restart on failure. Arguments are quoted for systemd, including doubling =%= and =$=, which =ExecStart= would otherwise expand. Regenerate the unit after moving the binary, changing its options, or installing a CLI somewhere new on your PATH. In =Environment== only =%= is doubled (systemd does not expand =$= there). =--system= without =--generate-systemd-service= is a usage error (exit 2).
 
 =data/libresearchd.service= is a static user unit for packaging that expects the binary in =~/.local/bin=.
 

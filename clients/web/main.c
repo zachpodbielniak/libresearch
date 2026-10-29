@@ -96,7 +96,9 @@ print_systemd_unit(
 	if (opt_verbose)
 		g_ptr_array_add(args, g_strdup("--verbose"));
 	g_ptr_array_add(args, NULL);
-	unit = web_systemd_unit(exe, (const gchar * const *)args->pdata, opt_system);
+	/* the generating shell's PATH, so agent CLIs (grok, claude, ...) the AI
+	 * module runs are found under systemd's minimal default PATH too */
+	unit = web_systemd_unit(exe, (const gchar * const *)args->pdata, g_getenv("PATH"), opt_system);
 	fputs(unit, stdout);
 	return 0;
 }

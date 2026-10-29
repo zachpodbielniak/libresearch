@@ -8,8 +8,10 @@
 /*
  * `libresearchd --generate-systemd-service` prints a unit file that runs
  * this very binary (its absolute path) with the options given alongside
- * (--config, --host, --port, --set), so the service starts exactly as the
- * command line that generated it. A header comment says where to install
+ * (--config, --host, --port, --set), and the PATH of the shell that ran
+ * it, so the service starts exactly as the command line that generated
+ * it and finds the same programs (the AI module's agent CLIs, crispy's
+ * gcc). A header comment says where to install
  * it and how to enable it. --system switches from a user unit to a
  * system-wide one with an unprivileged account and hardening.
  */
@@ -53,9 +55,46 @@ web_systemd_quote(
 }
 
 /**
+ * web_systemd_environment:
+ * @name: a variable name
+ * @value: its value
+ *
+ * Formats an Environment= line. The assignment is double-quoted so
+ * spaces survive; systemd expands "%" specifiers in Environment= (but not
+ * "$" variables), so only "%" is doubled, and quotes, backslashes and
+ * control characters are C-escaped.
+ *
+ * Returns: (transfer full): e.g. `Environment="PATH=/usr/bin:/bin"`
+ */
+gchar *
+web_systemd_environment(
+	const gchar  *name,
+	const gchar  *value
+){
+	GString *out = g_string_new("Environment=\"");
+	const gchar *p;
+
+	g_string_append_printf(out, "%s=", name);
+	for (p = value; *p != '\0'; p++) {
+		switch (*p) {
+		case '%':  g_string_append(out, "%%"); break;
+		case '"':  g_string_append(out, "\\\""); break;
+		case '\\': g_string_append(out, "\\\\"); break;
+		case '\n': g_string_append(out, "\\n"); break;
+		case '\t': g_string_append(out, "\\t"); break;
+		default:   g_string_append_c(out, *p); break;
+		}
+	}
+	g_string_append(out, "\"\n");
+	return g_string_free(out, FALSE);
+}
+
+/**
  * web_systemd_unit:
  * @exe: absolute path of libresearchd
  * @args: (nullable) (array zero-terminated=1): arguments for ExecStart
+ * @path: (nullable): PATH for the service, normally the generating
+ *   shell's; %NULL or "" leaves systemd's default
  * @system_wide: generate a system unit instead of a user unit
  *
  * Returns: (transfer full): the unit file text, ending in a newline
@@ -64,6 +103,7 @@ gchar *
 web_systemd_unit(
 	const gchar          *exe,
 	const gchar * const  *args,
+	const gchar          *path,
 	gboolean              system_wide
 ){
 	GString *out = g_string_new(NULL);
@@ -123,6 +163,14 @@ web_systemd_unit(
 		"RestartSec=5\n"
 		"NoNewPrivileges=true\n"
 		"PrivateTmp=true\n");
+	/* systemd's default PATH lacks ~/.local/bin and friends, where agent
+	 * CLIs live; keep the PATH of the shell that generated the unit */
+	if (path != NULL && path[0] != '\0') {
+		g_autofree gchar *line = web_systemd_environment("PATH", path);
+
+		g_string_append(out, "# PATH of the shell that generated this unit; regenerate the unit after changing it\n");
+		g_string_append(out, line);
+	}
 	if (system_wide)
 		g_string_append(out,
 			"DynamicUser=true\n"
