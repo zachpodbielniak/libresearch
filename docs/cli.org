@@ -20,6 +20,7 @@ The CLI is designed to be driven by scripts and LLM agents as well as people: ma
 | =--token TOKEN=         | bearer token for remote mode (also =LIBRESEARCH_TOKEN=)                 |
 | =-q, --quiet=           | only errors on stderr                                                   |
 | =-v, --verbose=         | debug diagnostics on stderr                                             |
+| =--color WHEN=          | colour plain output: =auto= (default), =always=, =never= (see [[*Colour]]) |
 | =-V, --version=         | version and git revision                                                |
 | =--license=             | the license (AGPLv3)                                                     |
 | =-h, --help=            | help; =libresearch help COMMAND= or =COMMAND --help= for a command       |
@@ -66,7 +67,7 @@ libresearch search -i emacs | less            # page through what you picked
 libresearch search -i -a -m 8000 'gtk4 list view'   # Wayback copy for dead links, longer text
 libresearch search -i --jsonl rust async > picked.jsonl   # one fetch document per picked page
 #+end_src
-- *In fzf:* each line shows the title and the URL; the preview pane shows the title, URL and snippet. Type to filter, Enter reads the highlighted result, Tab marks several (all are read, in the order fzf returns them), Esc quits.
+- *In fzf:* each line is a row of aligned columns: rank, title (cut with … past 60 cells), the engines that returned it, and the URL without its scheme. The preview pane shows the full title, URL, snippet and engines. Rows are coloured unless =--color=never= or =NO_COLOR= is set; colour never reaches stdout here, since fzf draws on the terminal. Type to filter, Enter reads the highlighted result, Tab marks several (all are read, in the order fzf returns them), Esc quits.
 - *Output:* the fetch options (=-a, --archive=, =--archive-only=, =-m, --max-chars=) and the output format apply to the pages. In plain format the pages are separated by a blank line; =--jsonl= prints one =libresearch.fetch/1= document per line; =--json= and =--yaml= print one document per page.
 - *Exit code:* 0 when every picked page was read, 1 when nothing was picked (Esc, or no match), otherwise the first failing fetch's code (usually 5). With no results, or a bang redirect, the normal listing is printed instead.
 - *Picker:* =fzf= from =PATH= (Fedora package =fzf=). =LIBRESEARCH_FZF= names another command, with arguments if needed (for example =LIBRESEARCH_FZF='fzf --height 40%'=); it must accept fzf's options, read lines on stdin and print the picked lines. Your =FZF_DEFAULT_OPTS= still applies. fzf draws on the terminal, so stdout can be piped or redirected.
@@ -127,8 +128,21 @@ Prints the JSON Schema of an output document, so tools can validate or discover 
 | 4    | configuration or module error                                        |
 | 5    | network, remote server or fetch failure                              |
 
+* Colour
+Plain output can be painted for a terminal: the =search= header in bold with the counts dim, result ranks dim, titles bold blue, URLs green, engine lists dim, infobox providers magenta, blocked or suspended engines yellow and failed engines red; the =fetch= header shows the title in bold, the URL in green and an archived-copy note in yellow.
+- =--color=auto= (the default) colours only when stdout is a terminal, =NO_COLOR= is unset or empty ([[https://no-color.org]]) and =TERM= is not =dumb=. Piped or redirected output is never coloured, so scripts and agents see plain text.
+- =--color=always= colours anyway (for =less -R=); =--color=never= never colours.
+- Only the plain format is coloured: JSON, JSONL, YAML, CSV and RSS never carry escape sequences, whatever =--color= says.
+- The colours are the terminal's 8 basic ANSI colours, so your terminal theme (Catppuccin Mocha or anything else) decides the shades.
+- Stripping the escape sequences gives exactly the uncoloured text, and text from engines cannot carry escapes of its own: control characters become spaces.
+#+begin_src sh
+libresearch search emacs                         # coloured in a terminal
+libresearch --color=always search emacs | less -R
+NO_COLOR=1 libresearch search emacs              # plain
+#+end_src
+
 * Machine output contract
-- JSON, JSONL, YAML and CSV put only the document on stdout. Errors in those formats also print ={"error":{"code","message"}}= on stdout (and the message on stderr), so a caller reading stdout always gets JSON.
+- JSON, JSONL, YAML and CSV put only the document on stdout, never coloured. Errors in those formats also print ={"error":{"code","message"}}= on stdout (and the message on stderr), so a caller reading stdout always gets JSON.
 - The search document's =schema= member is =libresearch.search/1=; additions are backwards compatible, breaking changes bump the number.
 - =engines[]= reports every selected engine's outcome (=ok=, =empty=, =blocked=, =timeout=, =fetch-error=, =parse-mismatch=, =suspended=, =cancelled=), so callers can tell "no results" from "nothing answered".
 - =redirect= is set for bangs and lucky searches; no results are returned then.

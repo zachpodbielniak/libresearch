@@ -87,6 +87,7 @@ main(void)
 | =lrs_context_autocomplete_async= / =_finish=  | suggestions                                       |
 | =lrs_search_service_select_engines=           | which engines a query would use                   |
 | =lrs_serialize_response(resp, format, fields, url)= | JSON/JSONL/YAML/CSV/RSS/plain                |
+| =lrs_serialize_plain(resp, fields, color)= | plain text, optionally painted with ANSI colours |
 | =lrs_search_response_to_json= / =_from_json=  | the =libresearch.search/1= document               |
 | =lrs_search_response_to_searxng_json=         | SearXNG shape                                     |
 | =lrs_declarative_engine_new_from_data(yaml, …)= | build an engine from YAML text                 |

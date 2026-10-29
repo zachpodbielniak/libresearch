@@ -114,6 +114,58 @@ test_formats_golden(void)
 	}
 }
 
+/* Removes every "ESC [ ... m" sequence from @text. */
+static gchar *
+strip_sgr(
+	const gchar  *text
+){
+	GString *out = g_string_new(NULL);
+	const gchar *p;
+
+	for (p = text; *p != '\0'; p++) {
+		if (p[0] == '\033' && p[1] == '[') {
+			p += 2;
+			while (*p != '\0' && *p != 'm')
+				p++;
+			if (*p == '\0')
+				break;
+			continue;
+		}
+		g_string_append_c(out, *p);
+	}
+	return g_string_free(out, FALSE);
+}
+
+/* Colour only paints: stripped, it is exactly the plain text, and the
+ * response's own text cannot smuggle in escape sequences. */
+static void
+test_plain_color(void)
+{
+	g_autoptr(LrsSearchResponse) response = sample_response();
+	g_autofree gchar *plain = lrs_serialize_response(response, LRS_OUTPUT_FORMAT_PLAIN, NULL, NULL);
+	g_autofree gchar *uncoloured = lrs_serialize_plain(response, NULL, FALSE);
+	g_autofree gchar *coloured = NULL;
+	g_autofree gchar *stripped = NULL;
+	g_autofree gchar *hostile = NULL;
+	LrsResult *first = g_ptr_array_index(response->results, 0);
+
+	g_assert_cmpstr(plain, ==, uncoloured);
+	g_assert_null(strchr(uncoloured, '\033'));
+	coloured = lrs_serialize_plain(response, NULL, TRUE);
+	g_assert_nonnull(strstr(coloured, "\033[1;34mType System Concepts\033[0m"));
+	g_assert_nonnull(strstr(coloured, "\033[32mhttps://docs.gtk.org/gobject/concepts.html\033[0m"));
+	g_assert_nonnull(strstr(coloured, "\033[2m[ddg, bing]\033[0m"));
+	stripped = strip_sgr(coloured);
+	g_assert_cmpstr(stripped, ==, uncoloured);
+
+	/* a title carrying its own escape loses it: ESC becomes a space */
+	g_free(first->title);
+	first->title = g_strdup("evil \033[2J title");
+	hostile = lrs_serialize_plain(response, NULL, TRUE);
+	g_assert_nonnull(strstr(hostile, "evil  [2J title"));
+	g_assert_null(strstr(hostile, "\033[2J"));
+}
+
 static void
 test_json_roundtrip(void)
 {
@@ -253,6 +305,7 @@ main(
 	lrs_test_init(&argc, &argv);
 	g_test_add_func("/serialize/golden", test_formats_golden);
 	g_test_add_func("/serialize/json-roundtrip", test_json_roundtrip);
+	g_test_add_func("/serialize/plain-color", test_plain_color);
 	g_test_add_func("/serialize/fields-yaml", test_fields_and_yaml);
 	g_test_add_func("/serialize/error-document", test_error_document);
 	g_test_add_func("/extract/article", test_extract_article);

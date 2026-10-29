@@ -938,16 +938,52 @@ one_line(
 	return out;
 }
 
-static gchar *
-format_plain(
+/* SGR sequences for plain output in colour. They are plain ANSI colours
+ * (not 256-colour or RGB) so the terminal's own theme decides the
+ * actual shades: Catppuccin, Gruvbox or anything else maps them. */
+#define SGR_RESET    "\033[0m"
+#define SGR_BOLD     "\033[1m"
+#define SGR_DIM      "\033[2m"
+#define SGR_RED      "\033[31m"
+#define SGR_GREEN    "\033[32m"
+#define SGR_YELLOW   "\033[33m"
+#define SGR_BLUE     "\033[1;34m"
+#define SGR_MAGENTA  "\033[35m"
+#define SGR_CYAN     "\033[36m"
+
+/* @sgr when colouring, "" otherwise; keeps the format strings readable. */
+#define PAINT(sgr) (color ? (sgr) : "")
+#define RESET      (color ? SGR_RESET : "")
+
+/**
+ * lrs_serialize_plain:
+ * @response: a response
+ * @fields: (nullable) (array zero-terminated=1): result fields to include
+ * @color: paint the text with ANSI colours for a terminal
+ *
+ * Renders @response as the compact plain text of
+ * %LRS_OUTPUT_FORMAT_PLAIN. With @color the same text is painted: bold
+ * header, blue titles, green URLs, dim engine lists, coloured engine
+ * failures. Removing the escape sequences gives exactly the uncoloured
+ * text, and text from the response never carries escapes of its own
+ * (control characters become spaces).
+ *
+ * Returns: (transfer full): the rendered text, newline terminated
+ */
+gchar *
+lrs_serialize_plain(
 	const LrsSearchResponse  *response,
-	const gchar * const      *fields
+	const gchar * const      *fields,
+	gboolean                  color
 ){
-	GString *out = g_string_new(NULL);
+	GString *out;
 	guint answered = 0;
 	guint i;
 	guint j;
 
+	g_return_val_if_fail(response != NULL, NULL);
+
+	out = g_string_new(NULL);
 	for (i = 0; i < response->statuses->len; i++) {
 		LrsEngineStatus *s = g_ptr_array_index(response->statuses, i);
 
@@ -955,24 +991,29 @@ format_plain(
 			answered++;
 	}
 	if (response->redirect != NULL)
-		g_string_append_printf(out, "redirect: %s\n", response->redirect);
+		g_string_append_printf(out, "%sredirect:%s %s%s%s\n", PAINT(SGR_BOLD), RESET,
+		                       PAINT(SGR_GREEN), response->redirect, RESET);
+
+	/* header: the query in bold, the counts dim */
 	{
 		g_autofree gchar *query_line = one_line(response->query->text);
 
-	g_string_append_printf(out, "# \"%s\" (%s, page %u): %u results, %u/%u engines answered, %"
-		                       G_GINT64_FORMAT " ms\n",
-		                       query_line, lrs_category_to_string(response->query->category),
+		g_string_append_printf(out, "%s# \"%s\"%s%s (%s, page %u): %u results, %u/%u engines answered, %"
+		                       G_GINT64_FORMAT " ms%s\n",
+		                       PAINT(SGR_BOLD), query_line, RESET, PAINT(SGR_DIM),
+		                       lrs_category_to_string(response->query->category),
 		                       response->query->page, response->results->len, answered,
-		                       response->statuses->len, response->elapsed_ms);
-		}
+		                       response->statuses->len, response->elapsed_ms, RESET);
+	}
 
+	/* infoboxes: provider tag magenta, title bold, facts' keys dim */
 	for (i = 0; i < response->infoboxes->len; i++) {
 		LrsInfobox *box = g_ptr_array_index(response->infoboxes, i);
 		g_autofree gchar *title = one_line(box->title);
 		g_autofree gchar *subtitle = one_line(box->subtitle);
 
-		g_string_append_printf(out, "\n[%s] %s%s%s\n", box->provider, subtitle,
-		                       subtitle[0] != '\0' ? " " : "", title);
+		g_string_append_printf(out, "\n%s[%s]%s %s%s%s%s%s\n", PAINT(SGR_MAGENTA), box->provider, RESET,
+		                       subtitle, subtitle[0] != '\0' ? " " : "", PAINT(SGR_BOLD), title, RESET);
 		if (box->body != NULL) {
 			g_autofree gchar *body = one_line(box->body);
 
@@ -982,12 +1023,14 @@ format_plain(
 			g_autofree gchar *key = one_line(g_ptr_array_index(box->fact_keys, j));
 			g_autofree gchar *value = one_line(g_ptr_array_index(box->fact_values, j));
 
-			g_string_append_printf(out, "  %s%s%s\n", key, key[0] != '\0' ? ": " : "  ", value);
+			g_string_append_printf(out, "  %s%s%s%s%s%s\n", PAINT(SGR_DIM), key,
+			                       key[0] != '\0' ? ":" : "", RESET, key[0] != '\0' ? " " : "  ", value);
 		}
 		if (box->url != NULL)
-			g_string_append_printf(out, "  %s\n", box->url);
+			g_string_append_printf(out, "  %s%s%s\n", PAINT(SGR_GREEN), box->url, RESET);
 	}
 
+	/* results: dim rank, blue title, green URL, dim engines */
 	for (i = 0; i < response->results->len; i++) {
 		LrsResult *r = g_ptr_array_index(response->results, i);
 		g_autofree gchar *title = one_line(r->title);
@@ -995,11 +1038,12 @@ format_plain(
 
 		g_string_append_c(out, '\n');
 		if (want(fields, "title"))
-			g_string_append_printf(out, "%u. %s\n", i + 1, title);
+			g_string_append_printf(out, "%s%u.%s %s%s%s\n", PAINT(SGR_DIM), i + 1, RESET,
+			                       PAINT(SGR_BLUE), title, RESET);
 		else
-			g_string_append_printf(out, "%u.\n", i + 1);
+			g_string_append_printf(out, "%s%u.%s\n", PAINT(SGR_DIM), i + 1, RESET);
 		if (want(fields, "url"))
-			g_string_append_printf(out, "   %s\n", url);
+			g_string_append_printf(out, "   %s%s%s\n", PAINT(SGR_GREEN), url, RESET);
 		if (want(fields, "snippet") && r->snippet != NULL) {
 			g_autofree gchar *snippet = one_line(r->snippet);
 
@@ -1009,32 +1053,34 @@ format_plain(
 			if (want(fields, "published") && r->published != NULL) {
 				g_autofree gchar *v = one_line(r->published);
 
-				g_string_append_printf(out, "   published: %s\n", v);
+				g_string_append_printf(out, "   %spublished:%s %s\n", PAINT(SGR_DIM), RESET, v);
 			}
 			if (want(fields, "author") && r->author != NULL) {
 				g_autofree gchar *v = one_line(r->author);
 
-				g_string_append_printf(out, "   author: %s\n", v);
+				g_string_append_printf(out, "   %sauthor:%s %s\n", PAINT(SGR_DIM), RESET, v);
 			}
 			if (want(fields, "image") && r->image != NULL) {
 				g_autofree gchar *v = one_line(r->image);
 
-				g_string_append_printf(out, "   image: %s\n", v);
+				g_string_append_printf(out, "   %simage:%s %s\n", PAINT(SGR_DIM), RESET, v);
 			}
 		}
 		if (want(fields, "engines")) {
 			g_autofree gchar *engines = join_engines(r, ", ");
 
-			g_string_append_printf(out, "   [%s]\n", engines);
+			g_string_append_printf(out, "   %s[%s]%s\n", PAINT(SGR_DIM), engines, RESET);
 		}
 	}
 
+	/* engines that did not answer: blocked/suspended yellow, failures red */
 	{
 		gboolean header = FALSE;
 
 		for (i = 0; i < response->statuses->len; i++) {
 			LrsEngineStatus *s = g_ptr_array_index(response->statuses, i);
 			g_autofree gchar *message = one_line(s->message);
+			gboolean soft;
 
 			if (s->state == LRS_ENGINE_STATE_OK || s->state == LRS_ENGINE_STATE_EMPTY)
 				continue;
@@ -1042,13 +1088,18 @@ format_plain(
 				g_string_append_c(out, '\n');
 				header = TRUE;
 			}
-			g_string_append_printf(out, "! %s: %s%s%s\n", s->engine_id,
-			                       lrs_engine_state_to_string(s->state),
-			                       message[0] != '\0' ? " - " : "", message);
+			soft = s->state == LRS_ENGINE_STATE_BLOCKED || s->state == LRS_ENGINE_STATE_SUSPENDED ||
+			       s->state == LRS_ENGINE_STATE_CANCELLED;
+			g_string_append_printf(out, "%s! %s: %s%s%s%s\n", PAINT(soft ? SGR_YELLOW : SGR_RED),
+			                       s->engine_id, lrs_engine_state_to_string(s->state),
+			                       message[0] != '\0' ? " - " : "", message, RESET);
 		}
 	}
 	return g_string_free(out, FALSE);
 }
+
+#undef PAINT
+#undef RESET
 
 /**
  * lrs_serialize_response:
@@ -1099,6 +1150,6 @@ lrs_serialize_response(
 		return format_rss(response, self_url);
 	case LRS_OUTPUT_FORMAT_PLAIN:
 	default:
-		return format_plain(response, fields);
+		return lrs_serialize_plain(response, fields, FALSE);
 	}
 }
