@@ -23,6 +23,7 @@
 #include "core/lrs-template.h"
 #include "core/lrs-json-path.h"
 #include "config/lrs-config.h"
+#include "config/lrs-secret.h"
 #include "cache/lrs-cache.h"
 #include "net/lrs-ip-filter.h"
 #include "net/lrs-proxy-pool.h"

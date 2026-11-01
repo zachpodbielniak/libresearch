@@ -7,6 +7,7 @@
 #include "core/lrs-template.h"
 #include "core/lrs-text.h"
 #include "core/lrs-url.h"
+#include "config/lrs-secret.h"
 
 #include <libxml/HTMLparser.h>
 #include <libxml/parser.h>
@@ -78,13 +79,19 @@ static const gchar * const definition_keys[] = {
 	"url", "body", "body_type", "headers", "paging", "time_range", "safesearch",
 	"vars", "instance", "results", "fields", "unwrap", "block_markers",
 	"empty_markers", "expect_markers", "namespaces", "max_results", "user_agent",
-	"enabled", "weight", "timeout_ms", NULL
+	"enabled", "weight", "timeout_ms",
+	"token", "token_file", "token_env", "token_env_file", "allow_public", NULL
 };
 
 /* Keys an engines.<id> override may use on a built-in engine. */
 static const gchar * const override_keys[] = {
 	"enabled", "weight", "timeout_ms", "instance", "vars", "max_results", "user_agent",
-	NULL
+	"token", "token_file", "token_env", "token_env_file", "allow_public", NULL
+};
+
+/* Keys an engines.<id> entry deriving a new engine from another may add. */
+static const gchar * const derived_keys[] = {
+	"base", "name", "description", "homepage", NULL
 };
 
 struct _LrsDeclarativeEngine
@@ -113,6 +120,11 @@ struct _LrsDeclarativeEngine
 	GHashTable   *namespaces;       /* prefix -> uri */
 	guint         max_results;
 	gchar        *user_agent;
+	YamlMapping  *definition;       /* as written, for engines deriving from this one */
+	gchar        *token;            /* {token}: never in vars, never shown */
+	gchar        *token_error;      /* why the configured token could not be read */
+	gboolean      allow_public;     /* a token may be used on a server.public instance */
+	gboolean      default_enabled;  /* the definition's "enabled" */
 };
 
 G_DEFINE_FINAL_TYPE(LrsDeclarativeEngine, lrs_declarative_engine, LRS_TYPE_ENGINE)
@@ -162,6 +174,12 @@ lrs_declarative_engine_finalize(GObject *object)
 	g_strfreev(self->expect_markers);
 	g_hash_table_unref(self->namespaces);
 	g_free(self->user_agent);
+	if (self->definition != NULL)
+		yaml_mapping_unref(self->definition);
+	if (self->token != NULL)
+		memset(self->token, 0, strlen(self->token));
+	g_free(self->token);
+	g_free(self->token_error);
 	G_OBJECT_CLASS(lrs_declarative_engine_parent_class)->finalize(object);
 }
 
@@ -627,7 +645,11 @@ lrs_engine_definition_is_complete(
 	return mapping != NULL && yaml_mapping_has_member(mapping, "url");
 }
 
-/* Disables an engine whose URL needs a variable that has no value. */
+/*
+ * Disables an engine whose URL needs a variable that has no value, or
+ * whose configured token could not be read (searching without it would
+ * quietly return only public results).
+ */
 static void
 check_required_vars(
 	LrsDeclarativeEngine  *self
@@ -650,8 +672,58 @@ check_required_vars(
 			return;
 		}
 	}
-	if (lrs_engine_get_disabled_reason(LRS_ENGINE(self)) != NULL)
+	if (self->token_error != NULL) {
+		lrs_engine_set_disabled_reason(LRS_ENGINE(self), self->token_error);
+		return;
+	}
+	/* configured now: back to what the definition says (an override's
+	 * own "enabled" is applied after this by the caller) */
+	if (lrs_engine_get_disabled_reason(LRS_ENGINE(self)) != NULL) {
 		lrs_engine_set_disabled_reason(LRS_ENGINE(self), NULL);
+		lrs_engine_set_enabled(LRS_ENGINE(self), self->default_enabled);
+	}
+}
+
+/*
+ * token / token_file / token_env (+ token_env_file) and allow_public from
+ * a definition or an override. A token that cannot be read is not an
+ * error here: it disables the engine with the reason (see
+ * lrs_declarative_engine_get_token_error(), which the context reports as
+ * a warning). Only a malformed allow_public fails.
+ */
+static gboolean
+load_token(
+	LrsDeclarativeEngine  *self,
+	YamlMapping           *map,
+	GError               **error
+){
+	g_autofree gchar *where = g_strdup_printf("engines.%s", lrs_engine_get_id(LRS_ENGINE(self)));
+	g_autofree gchar *token = NULL;
+	g_autoptr(GError) local = NULL;
+	const gchar *text;
+
+	if ((text = yaml_mapping_get_string_member(map, "allow_public")) != NULL) {
+		if (g_ascii_strcasecmp(text, "true") == 0 || g_ascii_strcasecmp(text, "yes") == 0)
+			self->allow_public = TRUE;
+		else if (g_ascii_strcasecmp(text, "false") == 0 || g_ascii_strcasecmp(text, "no") == 0)
+			self->allow_public = FALSE;
+		else {
+			g_set_error(error, LRS_ERROR, LRS_ERROR_CONFIG, "%s.allow_public must be true or false", where);
+			return FALSE;
+		}
+	}
+	if (!lrs_secret_is_configured(map, "token"))
+		return TRUE;
+	g_clear_pointer(&self->token_error, g_free);
+	if (!lrs_secret_resolve(map, "token", where, &token, &local)) {
+		self->token_error = g_strdup(local->message);
+		return TRUE;
+	}
+	if (self->token != NULL)
+		memset(self->token, 0, strlen(self->token));
+	g_free(self->token);
+	self->token = g_steal_pointer(&token);
+	return TRUE;
 }
 
 /**
@@ -735,6 +807,12 @@ lrs_declarative_engine_new(
 		return NULL;
 	if (!lrs_template_validate(text, error))
 		return NULL;
+	if (strstr(text, "{token") != NULL) {
+		/* URLs end up in logs and error messages; send it in a header */
+		g_set_error(error, LRS_ERROR, LRS_ERROR_CONFIG,
+		            "engine '%s': {token} may not appear in the url (use a header)", id);
+		return NULL;
+	}
 	self->url = g_strdup(text);
 
 	if ((text = yaml_mapping_get_string_member(definition, "method")) != NULL) {
@@ -808,6 +886,10 @@ lrs_declarative_engine_new(
 	/* enabled/weight/timeout_ms share the override code path */
 	if (!lrs_engine_configure(LRS_ENGINE(self), definition, error))
 		return NULL;
+	self->default_enabled = lrs_engine_get_enabled(LRS_ENGINE(self));
+	if (!load_token(self, definition, error))
+		return NULL;
+	self->definition = yaml_mapping_ref(definition);
 	check_required_vars(self);
 	return LRS_ENGINE(g_steal_pointer(&self));
 }
@@ -844,6 +926,122 @@ lrs_declarative_engine_new_from_data(
 		return NULL;
 	}
 	return lrs_declarative_engine_new(yaml_node_get_mapping(root), source, error);
+}
+
+/**
+ * lrs_declarative_engine_new_derived: (skip)
+ * @base: the engine to copy
+ * @id: the new engine's id
+ * @config: its engines.<id> mapping: "base" plus optional name,
+ *   description and homepage, and any override key (instance, token...)
+ * @error: return location for a #GError
+ *
+ * Makes another instance of @base under a new id, for example a second
+ * Forgejo server. The new engine is in @base's family, so naming the
+ * family (a bang's engine list, --engines) selects every instance.
+ *
+ * Returns: (transfer full) (nullable): the engine
+ */
+LrsEngine *
+lrs_declarative_engine_new_derived(
+	LrsDeclarativeEngine  *base,
+	const gchar           *id,
+	YamlMapping           *config,
+	GError               **error
+){
+	g_autoptr(YamlNode) wrapped = NULL;
+	g_autoptr(YamlNode) copy = NULL;
+	g_autoptr(YamlMapping) overrides = NULL;
+	g_autoptr(LrsEngine) engine = NULL;
+	YamlMapping *definition;
+	guint i;
+
+	g_return_val_if_fail(LRS_IS_DECLARATIVE_ENGINE(base), NULL);
+	g_return_val_if_fail(id != NULL, NULL);
+	g_return_val_if_fail(config != NULL, NULL);
+
+	/* split the entry: descriptive keys edit the copied definition, the
+	 * rest go through the override path like engines.<builtin> */
+	wrapped = yaml_node_new_mapping(base->definition);
+	copy = yaml_node_copy(wrapped);
+	definition = yaml_node_get_mapping(copy);
+	yaml_mapping_set_string_member(definition, "id", id);
+	overrides = yaml_mapping_new();
+	for (i = 0; i < yaml_mapping_get_size(config); i++) {
+		const gchar *key = yaml_mapping_get_key(config, i);
+		g_autoptr(YamlNode) value = yaml_node_copy(yaml_mapping_get_value(config, i));
+
+		/* set_member takes its own reference */
+		if (g_strcmp0(key, "base") == 0)
+			continue;
+		if (g_strv_contains(derived_keys, key)) {
+			yaml_mapping_set_member(definition, key, value);
+		} else if (g_strv_contains(override_keys, key)) {
+			yaml_mapping_set_member(overrides, key, value);
+		} else {
+			g_set_error(error, LRS_ERROR, LRS_ERROR_CONFIG,
+			            "engines.%s: unknown key '%s' for an engine based on '%s'",
+			            id, key, lrs_engine_get_id(LRS_ENGINE(base)));
+			return NULL;
+		}
+	}
+	/* the base's own token is not inherited by another server */
+	yaml_mapping_remove_member(definition, "token");
+	yaml_mapping_remove_member(definition, "token_file");
+	yaml_mapping_remove_member(definition, "token_env");
+	yaml_mapping_remove_member(definition, "token_env_file");
+
+	engine = lrs_declarative_engine_new(definition, "config", error);
+	if (engine == NULL)
+		return NULL;
+	lrs_engine_set_family(engine, lrs_engine_get_family(LRS_ENGINE(base)));
+	if (!lrs_engine_configure(engine, overrides, error))
+		return NULL;
+	return g_steal_pointer(&engine);
+}
+
+/**
+ * lrs_declarative_engine_has_token:
+ * @self: a #LrsDeclarativeEngine
+ *
+ * Returns: %TRUE if a token is configured for the {token} placeholder
+ */
+gboolean
+lrs_declarative_engine_has_token(
+	LrsDeclarativeEngine  *self
+){
+	g_return_val_if_fail(LRS_IS_DECLARATIVE_ENGINE(self), FALSE);
+	return self->token != NULL;
+}
+
+/**
+ * lrs_declarative_engine_get_token_error:
+ * @self: a #LrsDeclarativeEngine
+ *
+ * Returns: (transfer none) (nullable): why the configured token could not
+ *   be read (the engine is disabled meanwhile), or %NULL
+ */
+const gchar *
+lrs_declarative_engine_get_token_error(
+	LrsDeclarativeEngine  *self
+){
+	g_return_val_if_fail(LRS_IS_DECLARATIVE_ENGINE(self), NULL);
+	return self->token_error;
+}
+
+/**
+ * lrs_declarative_engine_get_allow_public:
+ * @self: a #LrsDeclarativeEngine
+ *
+ * Returns: %TRUE if the engine may use its token on a server.public
+ *   instance (engines.<id>.allow_public)
+ */
+gboolean
+lrs_declarative_engine_get_allow_public(
+	LrsDeclarativeEngine  *self
+){
+	g_return_val_if_fail(LRS_IS_DECLARATIVE_ENGINE(self), FALSE);
+	return self->allow_public;
 }
 
 /**
@@ -919,8 +1117,15 @@ lrs_declarative_engine_configure(
 		g_free(self->user_agent);
 		self->user_agent = g_strdup(text);
 	}
+	if (!load_token(self, config, error))
+		return FALSE;
 	if (self->url != NULL)
 		check_required_vars(self);
+	/* "enabled: false" next to the instance that made it usable wins */
+	if (lrs_engine_get_disabled_reason(engine) == NULL &&
+	    (text = yaml_mapping_get_string_member(config, "enabled")) != NULL)
+		lrs_engine_set_enabled(engine, g_ascii_strcasecmp(text, "true") == 0 ||
+		                               g_ascii_strcasecmp(text, "yes") == 0);
 	return TRUE;
 }
 
@@ -988,6 +1193,8 @@ lookup_query_var(
 	}
 	if (g_strcmp0(name, "version") == 0)
 		return g_strdup(LRS_VERSION_STRING);
+	if (g_strcmp0(name, "token") == 0)
+		return g_strdup(self->token);
 	if (g_str_has_prefix(name, "var."))
 		name += 4;
 	value = g_hash_table_lookup(self->vars, name);
@@ -1026,9 +1233,12 @@ lrs_declarative_engine_build_message(
 	headers = soup_message_get_request_headers(message);
 	g_hash_table_iter_init(&iter, self->headers);
 	while (g_hash_table_iter_next(&iter, &key, &value)) {
-		g_autofree gchar *rendered = lrs_template_render(value, lookup_query_var, &scope, NULL);
+		gboolean complete = TRUE;
+		g_autofree gchar *rendered = lrs_template_render(value, lookup_query_var, &scope, &complete);
 
-		soup_message_headers_replace(headers, key, rendered);
+		/* a header whose placeholder has no value (no {token}) is left out */
+		if (complete)
+			soup_message_headers_replace(headers, key, rendered);
 	}
 	if (self->user_agent != NULL) {
 		g_autofree gchar *ua = lrs_template_render(self->user_agent, lookup_query_var, &scope, NULL);

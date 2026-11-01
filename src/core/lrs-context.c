@@ -291,6 +291,35 @@ apply_engine_config(
 			continue;
 		}
 		map = yaml_node_get_mapping(node);
+		if (yaml_mapping_has_member(map, "base")) {
+			/* another instance of an existing engine (a second Forgejo) */
+			const gchar *base_id = yaml_mapping_get_string_member(map, "base");
+			LrsEngine *base = base_id != NULL ? g_hash_table_lookup(self->engines, base_id) : NULL;
+			g_autoptr(LrsEngine) derived = NULL;
+
+			if (base == NULL || !LRS_IS_DECLARATIVE_ENGINE(base)) {
+				g_autofree gchar *message = g_strdup_printf(
+					"engines.%s.base: '%s' is not a YAML-defined engine", id,
+					base_id != NULL ? base_id : "");
+
+				warn(self, message);
+				continue;
+			}
+			if (g_hash_table_contains(self->engines, id)) {
+				g_autofree gchar *message = g_strdup_printf(
+					"engines.%s: an engine with this id already exists; pick another id", id);
+
+				warn(self, message);
+				continue;
+			}
+			derived = lrs_declarative_engine_new_derived(LRS_DECLARATIVE_ENGINE(base), id, map, &error);
+			if (derived == NULL) {
+				warn(self, error->message);
+				continue;
+			}
+			(void)lrs_context_add_engine(self, derived, NULL);
+			continue;
+		}
 		if (lrs_engine_definition_is_complete(map)) {
 			g_autoptr(YamlMapping) def = NULL;
 			g_autoptr(LrsEngine) created = NULL;
@@ -320,6 +349,48 @@ apply_engine_config(
 		}
 		if (!lrs_engine_configure(engine, map, &error))
 			warn(self, error->message);
+	}
+}
+
+/*
+ * After configuration: reports tokens that could not be read, and keeps a
+ * token off a public instance unless engines.<id>.allow_public says so
+ * (every visitor would search with the owner's credentials and see their
+ * private repositories).
+ */
+static void
+check_engine_tokens(
+	LrsContext  *self
+){
+	gboolean public_instance = lrs_config_get_bool(self->config, "server.public");
+	GHashTableIter iter;
+	gpointer value;
+
+	g_hash_table_iter_init(&iter, self->engines);
+	while (g_hash_table_iter_next(&iter, NULL, &value)) {
+		LrsDeclarativeEngine *engine;
+		const gchar *problem;
+
+		if (!LRS_IS_DECLARATIVE_ENGINE(value))
+			continue;
+		engine = LRS_DECLARATIVE_ENGINE(value);
+		problem = lrs_declarative_engine_get_token_error(engine);
+		if (problem != NULL) {
+			g_autofree gchar *message = g_strdup_printf("%s (engine disabled)", problem);
+
+			warn(self, message);
+		} else if (public_instance && lrs_declarative_engine_has_token(engine) &&
+		           !lrs_declarative_engine_get_allow_public(engine)) {
+			g_autofree gchar *reason = g_strdup_printf(
+				"has a token on a server.public instance; set engines.%s.allow_public: true "
+				"to share its access with every visitor", lrs_engine_get_id(LRS_ENGINE(engine)));
+
+			g_autofree gchar *message = g_strdup_printf("engine '%s' %s",
+				lrs_engine_get_id(LRS_ENGINE(engine)), reason);
+
+			lrs_engine_set_disabled_reason(LRS_ENGINE(engine), reason);
+			warn(self, message);
+		}
 	}
 }
 
@@ -493,6 +564,7 @@ lrs_context_new(
 	}
 
 	apply_engine_config(self);
+	check_engine_tokens(self);
 	return g_steal_pointer(&self);
 }
 

@@ -40,6 +40,7 @@ Engines are loaded, later replacing earlier ones with the same id, from:
 | =github=            | code          | GitHub repository search API              | 10 unauthenticated requests/minute     |
 | =gitlab=            | code          | GitLab.com projects API                   |                                        |
 | =codeberg=          | code          | Forgejo API (any Forgejo/Gitea via =instance=) | 15 s timeout: its search API is slow; =!codeberg= searches only it |
+| =forgejo=           | code          | your own Forgejo/Gitea servers            | needs =instance=; optional token; more servers with =base: forgejo=; =!fj= searches them all |
 | =crates=            | code          | crates.io API                             |                                        |
 | =npm=               | code          | npm registry search                       |                                        |
 | =pypi=              | code          | PyPI JSON (exact package name)            | PyPI search itself is JS-gated         |
@@ -63,7 +64,66 @@ engines:
     instance: https://git.example.org            # your own Forgejo
     max_results: 10
 #+end_src
-Override keys: =enabled=, =weight=, =timeout_ms=, =instance=, =vars=, =max_results=, =user_agent=. Anything else is an error, so typos surface in =config check=.
+Override keys: =enabled=, =weight=, =timeout_ms=, =instance=, =vars=, =max_results=, =user_agent=, the token keys (=token=, =token_file=, =token_env=, =token_env_file=) and =allow_public= (see [[*Tokens][Tokens]]). Anything else is an error, so typos surface in =config check=.
+
+An engine that is off only because it needs a variable (=searxng=, =invidious=, =forgejo= without =instance=) turns on once the variable is set, unless its definition says =enabled: false= (=yacy=) or the same override does.
+
+* More instances of one engine (=base=)
+An =engines.<new-id>= entry with =base: <engine>= copies a YAML-defined engine under a new id, then applies the entry's keys to the copy: the override keys above, plus =name=, =description= and =homepage=. The copy joins the base engine's /family/. A family name in an explicit engine list (a bang's =engines=, =--engines=, =?engines==) selects every member, and disabling the family (=disabled_engines=, the settings page) disables all of them. Each instance still has its own id, health, cache entries and weight.
+
+The base's own token is never copied: each instance names its own. A =base= that is not a YAML engine, an id that is already taken, or an unknown key is a =config check= warning, and that entry is skipped.
+
+** Forgejo servers
+The built-in =forgejo= engine searches the repositories of a Forgejo (or Gitea) server through =/api/v1/repos/search=. It is off until it has an =instance=. =!fj= and =!forgejo= search every server in the family. Configured servers also take part in ordinary code searches unless they have =enabled: false=; =!fj= still reaches a server that is switched off that way.
+#+begin_src yaml
+engines:
+  forgejo:                                   # the first server
+    instance: https://git.example.org
+    token_env: FORGEJO_HOME_TOKEN            # one variable out of...
+    token_env_file: ~/.config/libresearch/tokens.env   # ...a file holding many
+  fj-work:                                   # any more: an id and base: forgejo
+    base: forgejo
+    name: Work Forgejo                       # shown on results and in `engines`
+    instance: https://forge.work.example
+    token_file: ~/.config/libresearch/fj-work.token
+  fj-friends:
+    base: forgejo
+    name: Friends' Forgejo
+    instance: https://git.friends.example    # no token: public repositories only
+    enabled: false                           # only via !fj, not every code search
+#+end_src
+With a token, results include the private repositories the token's user can see. The engine sends it as =Authorization: token …=, and without one the header is left out. A read-only token is enough: create it under /Settings → Applications/ with the =read:repository= scope. To search one server by itself, name its id with =--engines fj-work=, or add your own bang:
+#+begin_src yaml
+bangs:
+  - { trigger: fjw, name: Work Forgejo, category: code, engines: [fj-work] }
+#+end_src
+
+* Tokens
+Any YAML engine can send a credential. Put the ={token}= placeholder in a header template, for example =Authorization: "Bearer {token}"=. A header whose placeholder has no value is not sent. ={token}= may not appear in =url=, because URLs show up in logs and error messages. The token itself is never stored among the engine's variables, never printed by =engines= or =config dump=, and never sent to any other engine.
+
+Configure exactly one source per engine:
+| Key                          | The token is                                                                     |
+|------------------------------+----------------------------------------------------------------------------------|
+| =token=                      | this value, written in the config (=config dump= redacts it)                      |
+| =token_file=                 | the whole content of this file, with surrounding whitespace trimmed (=~/= allowed) |
+| =token_env=                  | this environment variable of the libresearch process                             |
+| =token_env= + =token_env_file= | this one variable read from this env file (=~/= allowed)                       |
+
+An /env file/ can be the same file your shell sources, holding many tokens. Only the named variable is used. The file is parsed and never executed:
+- =NAME=value= and =export NAME=value= lines are read, with leading blanks allowed.
+- Values follow shell quoting: ='single'= is literal, ="double"= honours =\"=, =\\=, =\$= and =\`=, =\x= escapes one character, pieces concatenate (='a'"b"c= is =abc=), and an unquoted =#= after a blank starts a comment. CRLF line endings are accepted.
+- If a variable is assigned more than once, the last assignment wins, as it does when the shell sources the file.
+- Every other line is ignored: comments, blank lines, =export NAME= on its own, functions, aliases and conditionals.
+- There is no =$VAR= expansion and no command substitution, so a value is taken literally. Multi-line quoted values are not supported.
+#+begin_src sh
+# ~/.config/libresearch/tokens.env (chmod 600), also sourced by ~/.bashrc
+export FORGEJO_HOME_TOKEN='4c1f...'
+export GITHUB_TOKEN="ghp_..."   # unrelated: never read by libresearch
+#+end_src
+
+If a token cannot be read, the engine is disabled, never queried without its token, and the reason appears in =libresearch engines= and as a =config check= warning. Reasons include a missing file, an unset variable, two sources at once, a =token_env_file= without =token_env=, or an empty value. Messages name the file, variable and line, never a value.
+
+On a =server.public= instance, an engine with a token stays disabled unless its entry also sets =allow_public: true=. Without that guard, every visitor would search with the owner's access and see their private repositories.
 
 * The YAML format
 ** A complete example
@@ -110,6 +170,7 @@ expect_markers: ["results-standard"]
 | =expect_markers=            | text every real results page contains; zero results plus a marker = =parse-mismatch= |
 | =max_results=               | 1..100 (default 20)                                                     |
 | =enabled=, =weight=, =timeout_ms= | defaults for the overridable keys                                  |
+| =token=, =token_file=, =token_env=, =token_env_file=, =allow_public= | the ={token}= credential; see [[*Tokens][Tokens]] |
 
 ** Request placeholders
 | Placeholder        | Value                                                       |
@@ -122,6 +183,7 @@ expect_markers: ["results-standard"]
 | ={lang}=, ={lang_short}=, ={region}=, ={lang_underscore}= | =en-US=, =en=, =US=, =en_US= |
 | ={time_range}=, ={safesearch}= | mapped values (empty when unmapped)              |
 | ={instance}=, ={var.NAME}= / ={NAME}= | variables                                 |
+| ={token}=          | the configured token; headers only (a header without a value is not sent) |
 | ={version}=        | the libresearch version                                      |
 Filters chain with =|=: =urlencode=, =underscore=, =strip_html=, =lower=, =trim=, =seconds= (=3725= → =1:02:05=), =date= (UNIX time → =YYYY-MM-DD=). ={{= and =}}= are literal braces.
 

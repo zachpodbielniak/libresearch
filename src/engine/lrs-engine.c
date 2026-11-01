@@ -13,6 +13,7 @@ typedef struct
 	gchar     *description;
 	gchar     *homepage;
 	gchar     *source;
+	gchar     *family;           /* NULL: the id */
 	gchar     *disabled_reason;
 	guint      categories;
 	gdouble    weight;
@@ -50,6 +51,7 @@ lrs_engine_finalize(GObject *object)
 	g_free(priv->description);
 	g_free(priv->homepage);
 	g_free(priv->source);
+	g_free(priv->family);
 	g_free(priv->disabled_reason);
 	G_OBJECT_CLASS(lrs_engine_parent_class)->finalize(object);
 }
@@ -512,6 +514,48 @@ lrs_engine_set_source(
 	priv = lrs_engine_get_instance_private(self);
 	g_free(priv->source);
 	priv->source = g_strdup(source);
+}
+
+/**
+ * lrs_engine_get_family:
+ * @self: a #LrsEngine
+ *
+ * The family groups several instances of one kind of engine (every
+ * configured Forgejo server is in the "forgejo" family). Naming a family
+ * in an explicit engine list (a bang, --engines, ?engines=) selects all
+ * of its members; disabling it disables them all.
+ *
+ * Returns: (transfer none): the family; the engine's id unless set
+ */
+const gchar *
+lrs_engine_get_family(
+	LrsEngine  *self
+){
+	LrsEnginePrivate *priv;
+
+	g_return_val_if_fail(LRS_IS_ENGINE(self), NULL);
+	priv = lrs_engine_get_instance_private(self);
+	return priv->family != NULL ? priv->family : priv->id;
+}
+
+/**
+ * lrs_engine_set_family:
+ * @self: a #LrsEngine
+ * @family: (nullable): the family id; %NULL makes it the engine's id
+ *
+ * Puts the engine in a family; see lrs_engine_get_family().
+ */
+void
+lrs_engine_set_family(
+	LrsEngine    *self,
+	const gchar  *family
+){
+	LrsEnginePrivate *priv;
+
+	g_return_if_fail(LRS_IS_ENGINE(self));
+	priv = lrs_engine_get_instance_private(self);
+	g_free(priv->family);
+	priv->family = g_strdup(family);
 }
 
 /**

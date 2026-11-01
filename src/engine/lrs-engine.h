@@ -144,6 +144,17 @@ lrs_engine_set_source(
 	const gchar  *source
 );
 
+const gchar *
+lrs_engine_get_family(
+	LrsEngine  *self
+);
+
+void
+lrs_engine_set_family(
+	LrsEngine    *self,
+	const gchar  *family
+);
+
 SoupMessage *
 lrs_engine_build_message(
 	LrsEngine  *self,

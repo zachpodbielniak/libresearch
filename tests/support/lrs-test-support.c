@@ -14,6 +14,7 @@ typedef struct
 	guint    delay_ms;
 	guint    hits;
 	gchar   *last_body;   /* request body of the latest hit */
+	gchar   *last_auth;   /* Authorization header of the latest hit */
 } Route;
 
 struct _LrsTestServer
@@ -35,6 +36,7 @@ route_free(
 		g_bytes_unref(route->body);
 	g_free(route->location);
 	g_free(route->last_body);
+	g_free(route->last_auth);
 	g_free(route);
 }
 
@@ -102,6 +104,9 @@ handler(
 
 		g_free(route->last_body);
 		route->last_body = g_strndup(g_bytes_get_data(flat, NULL), g_bytes_get_size(flat));
+		g_free(route->last_auth);
+		route->last_auth = g_strdup(soup_message_headers_get_one(
+			soup_server_message_get_request_headers(message), "Authorization"));
 	}
 	if (route->delay_ms > 0) {
 		Delayed *d = g_new0(Delayed, 1);
@@ -250,6 +255,17 @@ lrs_test_server_last_body(
 	Route *route = g_hash_table_lookup(self->routes, path);
 
 	return route != NULL ? route->last_body : NULL;
+}
+
+/* The Authorization header of the latest request to @path, or NULL. */
+const gchar *
+lrs_test_server_last_auth(
+	LrsTestServer  *self,
+	const gchar    *path
+){
+	Route *route = g_hash_table_lookup(self->routes, path);
+
+	return route != NULL ? route->last_auth : NULL;
 }
 
 gchar *

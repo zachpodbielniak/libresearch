@@ -31,6 +31,29 @@ lrs_declarative_engine_new_from_data(
 	GError      **error
 );
 
+LrsEngine *
+lrs_declarative_engine_new_derived(
+	LrsDeclarativeEngine  *base,
+	const gchar           *id,
+	YamlMapping           *config,
+	GError               **error
+);
+
+gboolean
+lrs_declarative_engine_has_token(
+	LrsDeclarativeEngine  *self
+);
+
+const gchar *
+lrs_declarative_engine_get_token_error(
+	LrsDeclarativeEngine  *self
+);
+
+gboolean
+lrs_declarative_engine_get_allow_public(
+	LrsDeclarativeEngine  *self
+);
+
 const gchar *
 lrs_declarative_engine_get_format(
 	LrsDeclarativeEngine  *self

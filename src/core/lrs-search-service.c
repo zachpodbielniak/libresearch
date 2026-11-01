@@ -117,8 +117,11 @@ lrs_search_service_select_engines(
 	for (i = 0; i < all->len; i++) {
 		LrsEngine *engine = g_ptr_array_index(all, i);
 		const gchar *id = lrs_engine_get_id(engine);
+		const gchar *family = lrs_engine_get_family(engine);
+		/* an explicit list names the engine or its whole family */
 		gboolean explicit_pick = query->engines != NULL &&
-			g_strv_contains((const gchar * const *)query->engines, id);
+			(g_strv_contains((const gchar * const *)query->engines, id) ||
+			 g_strv_contains((const gchar * const *)query->engines, family));
 		gint64 remaining;
 
 		if (!lrs_engine_supports_category(engine, query->category))
@@ -127,7 +130,8 @@ lrs_search_service_select_engines(
 			continue;
 		if (!lrs_engine_get_enabled(engine) && !explicit_pick)
 			continue;
-		if (!lrs_query_wants_engine(query, id))
+		if (query->engines != NULL ? !explicit_pick
+		    : !lrs_query_wants_engine(query, id) || !lrs_query_wants_engine(query, family))
 			continue;
 		if (query->page > 1 && !lrs_engine_get_paging(engine))
 			continue;

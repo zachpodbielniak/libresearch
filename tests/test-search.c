@@ -3,6 +3,7 @@
 
 #include "support/lrs-test-support.h"
 
+#include <glib/gstdio.h>
 #include <string.h>
 
 /*
@@ -406,6 +407,148 @@ test_explicit_disabled_engine(
 	g_assert_cmpuint(response->statuses->len, ==, 2);
 }
 
+/* Ids of the engines a query would use, comma-separated. */
+static gchar *
+selected_ids(
+	LrsSearchService  *service,
+	LrsQuery          *query
+){
+	g_autoptr(GPtrArray) engines = lrs_search_service_select_engines(service, query, NULL);
+	g_autoptr(GString) out = g_string_new(NULL);
+	guint i;
+
+	for (i = 0; i < engines->len; i++)
+		g_string_append_printf(out, "%s%s", i > 0 ? "," : "",
+		                       lrs_engine_get_id(g_ptr_array_index(engines, i)));
+	return g_string_free(g_steal_pointer(&out), FALSE);
+}
+
+/*
+ * Forgejo servers: the built-in "forgejo" engine plus more with "base:
+ * forgejo". Each sends its own token (inline, or one variable of an env
+ * file) and none without; naming the family (!fj) searches them all, and
+ * disabling the family disables them all.
+ */
+static void
+test_forgejo_instances(void)
+{
+	g_autoptr(LrsTestServer) server = lrs_test_server_new();
+	g_autoptr(LrsContext) context = NULL;
+	g_autoptr(LrsSearchService) service = NULL;
+	g_autoptr(LrsSearchResponse) response = NULL;
+	g_autoptr(LrsQuery) query = NULL;
+	g_autoptr(GError) error = NULL;
+	g_autofree gchar *env = g_build_filename(g_get_home_dir(), "forges.env", NULL);
+	g_autofree gchar *yaml = NULL;
+	g_autofree gchar *ids = NULL;
+	const gchar *family[] = { "forgejo", NULL };
+	const gchar *paths[] = { "/one/api/v1/repos/search", "/two/api/v1/repos/search",
+	                         "/three/api/v1/repos/search" };
+	GAsyncResult *result = NULL;
+	guint i;
+
+	for (i = 0; i < G_N_ELEMENTS(paths); i++) {
+		g_autofree gchar *body = g_strdup_printf(
+			"{\"ok\":true,\"data\":[{\"html_url\":\"https://forge%u.example/me/repo\","
+			"\"full_name\":\"me/repo%u\",\"description\":\"d\",\"updated_at\":\"2026-10-01T00:00:00Z\"}]}",
+			i, i);
+
+		lrs_test_server_add(server, paths[i], 200, "application/json", body);
+	}
+	g_assert_cmpint(g_mkdir_with_parents(g_get_home_dir(), 0700), ==, 0);
+	g_file_set_contents(env, "export UNRELATED=x\nexport FJ_WORK=\"work-secret\"\n", -1, &error);
+	g_assert_no_error(error);
+	yaml = g_strdup_printf(
+		"engines:\n"
+		"  forgejo:\n    instance: %s/one/\n    token: home-secret\n"
+		"  fj-work:\n    base: forgejo\n    name: Work forge\n    instance: %s/two\n"
+		"    token_env: FJ_WORK\n    token_env_file: ~/forges.env\n"
+		"  fj-public:\n    base: forgejo\n    instance: %s/three\n",
+		lrs_test_server_base(server), lrs_test_server_base(server), lrs_test_server_base(server));
+	context = lrs_test_context(yaml);
+	g_assert_null(lrs_context_get_warnings(context)[0]);
+	service = lrs_search_service_new(context);
+	g_assert_cmpstr(lrs_engine_get_family(lrs_context_get_engine(context, "fj-work")), ==, "forgejo");
+	g_assert_cmpstr(lrs_engine_get_name(lrs_context_get_engine(context, "fj-work")), ==, "Work forge");
+	g_assert_true(lrs_engine_get_enabled(lrs_context_get_engine(context, "fj-public")));
+
+	/* the bang's engine list names the family: all three are searched */
+	query = lrs_query_new("!fj repo");
+	lrs_search_service_search_async(service, query, NULL, NULL, lrs_test_store_result, &result);
+	lrs_test_wait(&result);
+	response = lrs_search_service_search_finish(service, result, &error);
+	g_object_unref(result);
+	g_assert_no_error(error);
+	g_assert_cmpuint(response->results->len, ==, 3);
+	g_assert_cmpuint(response->statuses->len, ==, 3);
+	g_assert_cmpstr(lrs_test_server_last_auth(server, paths[0]), ==, "token home-secret");
+	g_assert_cmpstr(lrs_test_server_last_auth(server, paths[1]), ==, "token work-secret");
+	g_assert_null(lrs_test_server_last_auth(server, paths[2]));
+
+	/* disabling the family disables every member */
+	g_clear_pointer(&query, lrs_query_unref);
+	query = lrs_query_new("repo");
+	query->category = LRS_CATEGORY_CODE;
+	lrs_query_set_engines(query, family);
+	ids = selected_ids(service, query);
+	g_assert_cmpstr(ids, ==, "fj-public,fj-work,forgejo");
+	g_clear_pointer(&ids, g_free);
+	lrs_query_set_engines(query, NULL);
+	lrs_query_set_disabled_engines(query, family);
+	ids = selected_ids(service, query);
+	g_assert_null(strstr(ids, "forgejo"));
+	g_assert_null(strstr(ids, "fj-"));
+}
+
+/*
+ * Misconfigured instances: an unreadable token disables only that engine
+ * (with the reason, as a warning, never searching without it); a token is
+ * kept off a public instance unless allow_public; a bad base, a taken id
+ * and an unknown key are reported.
+ */
+static void
+test_forgejo_misconfigured(void)
+{
+	g_autoptr(LrsContext) context = NULL;
+	g_autoptr(LrsContext) public_context = NULL;
+	const gchar * const *warnings;
+	LrsEngine *engine;
+
+	/* each problem is also logged as a warning */
+	lrs_test_allow_warnings();
+	context = lrs_test_context(
+		"engines:\n"
+		"  forgejo:\n    instance: https://forge.example\n"
+		"  fj-bad-token:\n    base: forgejo\n    instance: https://b.example\n"
+		"    token_env: NOT_THERE\n    token_env_file: ~/no-such.env\n"
+		"  fj-bad-base:\n    base: no-such-engine\n    instance: https://c.example\n"
+		"  ddg:\n    base: forgejo\n    instance: https://d.example\n"
+		"  fj-typo:\n    base: forgejo\n    instanse: https://e.example\n");
+	warnings = lrs_context_get_warnings(context);
+	g_assert_cmpuint(g_strv_length((gchar **)warnings), ==, 4);
+	engine = lrs_context_get_engine(context, "fj-bad-token");
+	g_assert_nonnull(engine);
+	g_assert_false(lrs_engine_get_enabled(engine));
+	g_assert_nonnull(strstr(lrs_engine_get_disabled_reason(engine), "token_env"));
+	g_assert_null(lrs_context_get_engine(context, "fj-bad-base"));
+	g_assert_null(lrs_context_get_engine(context, "fj-typo"));
+	g_assert_true(lrs_engine_get_enabled(lrs_context_get_engine(context, "forgejo")));
+
+	public_context = lrs_test_context(
+		"server:\n  public: true\n"
+		"engines:\n"
+		"  forgejo:\n    instance: https://forge.example\n    token: t\n"
+		"  fj-shared:\n    base: forgejo\n    instance: https://s.example\n    token: t\n"
+		"    allow_public: true\n"
+		"  fj-anon:\n    base: forgejo\n    instance: https://a.example\n");
+	engine = lrs_context_get_engine(public_context, "forgejo");
+	g_assert_false(lrs_engine_get_enabled(engine));
+	g_assert_nonnull(strstr(lrs_engine_get_disabled_reason(engine), "allow_public"));
+	g_assert_true(lrs_engine_get_enabled(lrs_context_get_engine(public_context, "fj-shared")));
+	g_assert_true(lrs_engine_get_enabled(lrs_context_get_engine(public_context, "fj-anon")));
+	g_log_set_always_fatal((GLogLevelFlags)(G_LOG_FATAL_MASK | G_LOG_LEVEL_WARNING | G_LOG_LEVEL_CRITICAL));
+}
+
 /*
  * search.straggler_ms: once an engine answered with results, a slow one
  * (2 s here, inside its 3 s timeout) is cut off after the grace period
@@ -497,6 +640,8 @@ main(
 	g_test_add("/search/merge", Fixture, NULL, fixture_setup, test_merge, fixture_teardown);
 	g_test_add("/search/partial-failure", Fixture, NULL, fixture_setup, test_partial_failure, fixture_teardown);
 	g_test_add_func("/search/stragglers", test_stragglers);
+	g_test_add_func("/search/forgejo-instances", test_forgejo_instances);
+	g_test_add_func("/search/forgejo-misconfigured", test_forgejo_misconfigured);
 	g_test_add("/search/all-failed-suspension", Fixture, NULL, fixture_setup,
 	           test_all_failed_and_suspension, fixture_teardown);
 	g_test_add("/search/cache", Fixture, NULL, fixture_setup, test_cache, fixture_teardown);
