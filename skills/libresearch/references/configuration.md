@@ -32,6 +32,7 @@ YAML validated against one schema. Every key has a default; keep only what you c
 | `search.default_category` | `web` | web, images, videos, news, code |
 | `search.results_per_page` | `20` | 5..100 |
 | `search.timeout_ms` | `4000` | per-engine default |
+| `search.straggler_ms` | `1500` | after the first engine answers with results, others get this much more; 0 = wait for each timeout |
 | `search.safesearch` / `search.language` | `moderate` / `en-US` | |
 | `search.autocomplete` | `duckduckgo` | duckduckgo, brave, none |
 | `search.infoboxes` | `true` | |
@@ -51,6 +52,8 @@ YAML validated against one schema. Every key has a default; keep only what you c
 | `ui.theme` / `ui.accent` | `catppuccin-mocha` / `mauve` | |
 | `ui.open_in_new_tab` / `ui.infinite_scroll` / `ui.image_proxy` | false / true / true | |
 | `safe_fetch.max_bytes` / `timeout_ms` / `max_redirects` | 5 MiB / 10000 / 5 | |
+| `safe_fetch.media_timeout_ms` | `5000` | `/proxy` image deadline |
+| `cache.ttl_media_miss` | `1800` | seconds a failed `/proxy` image is remembered |
 | `safe_fetch.allow_private` | `false` | never on a public instance |
 | `extract.max_chars` | `20000` | fetch text limit |
 | `archive.links` | `true` | Wayback / archive.today links under results (visitors can turn off) |

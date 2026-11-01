@@ -406,6 +406,88 @@ test_explicit_disabled_engine(
 	g_assert_cmpuint(response->statuses->len, ==, 2);
 }
 
+/*
+ * search.straggler_ms: once an engine answered with results, a slow one
+ * (2 s here, inside its 3 s timeout) is cut off after the grace period
+ * and reported as a timeout with the reason; 0 waits for it.
+ */
+static void
+test_stragglers(void)
+{
+	g_autoptr(LrsTestServer) server = lrs_test_server_new();
+	guint round;
+
+	lrs_test_server_add(server, "/a", 200, "application/json",
+		"{\"results\":[{\"url\":\"https://only-a.example/\",\"title\":\"Only A\"}]}");
+	lrs_test_server_add(server, "/late", 200, "application/json",
+		"{\"results\":[{\"url\":\"https://late.example/\",\"title\":\"Late\"}]}");
+	lrs_test_server_set_delay(server, "/late", 2000);
+	lrs_test_server_add(server, "/empty", 200, "application/json", "{\"results\":[]}");
+
+	for (round = 0; round < 3; round++) {
+		/* 0: cut after 150 ms; 1: straggler_ms 0 waits; 2: only an empty
+		 * answer came first, which does not start the clock */
+		static const gchar * const grace[] = { "150", "0", "150" };
+		g_autofree gchar *a = engine_yaml(round == 2 ? "fake-empty" : "fake-a", lrs_test_server_base(server),
+		                                  round == 2 ? "/empty" : "/a", NULL);
+		g_autofree gchar *late = engine_yaml("fake-late", lrs_test_server_base(server), "/late",
+		                                     "    timeout_ms: 3000\n");
+		g_autofree gchar *yaml = g_strdup_printf("search:\n  infoboxes: false\n  straggler_ms: %s\n"
+		                                         "cache:\n  enabled: false\nengines:\n%s%s",
+		                                         grace[round], a, late);
+		g_autoptr(LrsContext) context = lrs_test_context(yaml);
+		g_autoptr(LrsSearchService) service = lrs_search_service_new(context);
+		g_autoptr(LrsQuery) query = lrs_query_new("q");
+		g_autoptr(LrsSearchResponse) response = NULL;
+		g_autoptr(GError) error = NULL;
+		const gchar *ids[] = { round == 2 ? "fake-empty" : "fake-a", "fake-late", NULL };
+		GAsyncResult *result = NULL;
+		gint64 started = g_get_monotonic_time();
+		gint64 took;
+		LrsEngineStatus *status = NULL;
+		guint i;
+
+		lrs_query_set_engines(query, ids);
+		lrs_search_service_search_async(service, query, NULL, NULL, lrs_test_store_result, &result);
+		lrs_test_wait(&result);
+		response = lrs_search_service_search_finish(service, result, &error);
+		g_object_unref(result);
+		g_assert_no_error(error);
+		took = (g_get_monotonic_time() - started) / 1000;
+		for (i = 0; i < response->statuses->len; i++)
+			if (g_strcmp0(((LrsEngineStatus *)g_ptr_array_index(response->statuses, i))->engine_id,
+			              "fake-late") == 0)
+				status = g_ptr_array_index(response->statuses, i);
+		g_assert_nonnull(status);
+		if (round == 0) {
+			LrsEngineHealth *health = lrs_context_get_health(context);
+			guint repeat;
+
+			/* cut off again and again: never suspended for it */
+			for (repeat = 0; repeat < 4; repeat++) {
+				g_autoptr(LrsQuery) again = lrs_query_new("q");
+				g_autoptr(LrsSearchResponse) more = NULL;
+				GAsyncResult *r2 = NULL;
+
+				lrs_query_set_engines(again, ids);
+				lrs_search_service_search_async(service, again, NULL, NULL, lrs_test_store_result, &r2);
+				lrs_test_wait(&r2);
+				more = lrs_search_service_search_finish(service, r2, NULL);
+				g_object_unref(r2);
+			}
+			g_assert_false(lrs_engine_health_is_suspended(health, "fake-late", NULL));
+			g_assert_cmpint(took, <, 1000);
+			g_assert_cmpint(status->state, ==, LRS_ENGINE_STATE_TIMEOUT);
+			g_assert_nonnull(strstr(status->message, "cut off 150 ms after the first engine answered"));
+			g_assert_cmpuint(response->results->len, ==, 1);
+		} else {
+			g_assert_cmpint(took, >=, 1900);
+			g_assert_cmpint(status->state, ==, LRS_ENGINE_STATE_OK);
+			g_assert_cmpuint(response->results->len, ==, round == 1 ? 2 : 1);
+		}
+	}
+}
+
 int
 main(
 	int     argc,
@@ -414,6 +496,7 @@ main(
 	lrs_test_init(&argc, &argv);
 	g_test_add("/search/merge", Fixture, NULL, fixture_setup, test_merge, fixture_teardown);
 	g_test_add("/search/partial-failure", Fixture, NULL, fixture_setup, test_partial_failure, fixture_teardown);
+	g_test_add_func("/search/stragglers", test_stragglers);
 	g_test_add("/search/all-failed-suspension", Fixture, NULL, fixture_setup,
 	           test_all_failed_and_suspension, fixture_teardown);
 	g_test_add("/search/cache", Fixture, NULL, fixture_setup, test_cache, fixture_teardown);

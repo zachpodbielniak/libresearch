@@ -202,10 +202,13 @@ typedef struct
 	SoupMessage    *message;
 	LrsHttpOptions  options;
 	gchar          *language;
+	GTask          *task;             /* borrowed: alive while an attempt is in flight */
+	gboolean        returned;         /* the task has answered; late callbacks only clean up */
 	GCancellable   *cancellable;      /* ours: cancelled on timeout/guard/parent */
 	GCancellable   *parent;           /* the caller's, may be NULL */
 	gulong          parent_handler;
 	GSource        *timeout;
+	GSource        *cancel_idle;      /* answers a caller's cancellation */
 	gulong          network_handler;
 	gboolean        timed_out;
 	gboolean        peer_blocked;
@@ -227,6 +230,10 @@ send_data_free(
 		g_source_destroy(d->timeout);
 		g_source_unref(d->timeout);
 	}
+	if (d->cancel_idle != NULL) {
+		g_source_destroy(d->cancel_idle);
+		g_source_unref(d->cancel_idle);
+	}
 	if (d->parent != NULL && d->parent_handler != 0)
 		g_cancellable_disconnect(d->parent, d->parent_handler);
 	if (d->network_handler != 0)
@@ -247,6 +254,14 @@ send_data_free(
 
 static void start_attempt(GTask *task);
 
+/*
+ * The deadline and a caller's cancellation answer the task at once, not
+ * when libsoup gets round to failing the request: a cancelled HTTP/2
+ * request is only completed when the server finally responds (seen at
+ * 50 s behind Cloudflare), which made a 4 s engine timeout last a
+ * minute. The request is still cancelled; its late callbacks find the
+ * task answered (d->returned) and only clean up.
+ */
 static gboolean
 on_timeout(
 	gpointer  user_data
@@ -255,6 +270,24 @@ on_timeout(
 
 	d->timed_out = TRUE;
 	g_cancellable_cancel(d->cancellable);
+	if (!d->returned) {
+		d->returned = TRUE;
+		g_task_return_new_error(d->task, LRS_ERROR, LRS_ERROR_TIMEOUT, "timed out after %u ms",
+		                        d->options.timeout_ms);
+	}
+	return G_SOURCE_REMOVE;
+}
+
+static gboolean
+on_cancel_idle(
+	gpointer  user_data
+){
+	SendData *d = user_data;
+
+	if (!d->returned) {
+		d->returned = TRUE;
+		g_task_return_new_error(d->task, G_IO_ERROR, G_IO_ERROR_CANCELLED, "Operation was cancelled");
+	}
 	return G_SOURCE_REMOVE;
 }
 
@@ -263,10 +296,17 @@ on_parent_cancelled(
 	GCancellable  *parent,
 	gpointer       user_data
 ){
-	GCancellable *ours = user_data;
+	SendData *d = user_data;
 
 	(void)parent;
-	g_cancellable_cancel(ours);
+	g_cancellable_cancel(d->cancellable);
+	/* answer from an idle callback: never re-enter the caller from inside
+	 * its own g_cancellable_cancel() */
+	if (d->cancel_idle == NULL) {
+		d->cancel_idle = g_idle_source_new();
+		g_source_set_callback(d->cancel_idle, on_cancel_idle, d, NULL);
+		g_source_attach(d->cancel_idle, g_task_get_context(d->task));
+	}
 }
 
 /*
@@ -310,6 +350,8 @@ finish_with_error(
 ){
 	SendData *d = g_task_get_task_data(task);
 
+	/* every path below answers the task, except a retry */
+	d->returned = TRUE;
 	if (d->peer_blocked) {
 		g_task_return_new_error(task, LRS_ERROR, LRS_ERROR_FORBIDDEN,
 		                        "refusing to connect to non-public address %s",
@@ -339,6 +381,7 @@ finish_with_error(
 		g_debug("http: %s failed (%s), retrying", g_uri_get_host(soup_message_get_uri(d->message)),
 		        error->message);
 		g_error_free(error);
+		d->returned = FALSE;
 		d->attempt++;
 		start_attempt(task);
 		return;
@@ -359,6 +402,15 @@ on_read(
 	GBytes *chunk;
 
 	chunk = g_input_stream_read_bytes_finish(G_INPUT_STREAM(source), result, &error);
+	if (d->returned) {
+		/* answered already (deadline or cancellation): just let go */
+		if (chunk != NULL)
+			g_bytes_unref(chunk);
+		g_clear_error(&error);
+		g_input_stream_close_async(d->stream, G_PRIORITY_DEFAULT, NULL, NULL, NULL);
+		g_object_unref(task);
+		return;
+	}
 	if (chunk == NULL) {
 		finish_with_error(task, error);
 		g_object_unref(task);
@@ -370,6 +422,7 @@ on_read(
 		if (d->proxy != NULL && d->client->proxies != NULL)
 			lrs_proxy_pool_record_success(d->client->proxies, d->proxy);
 		g_input_stream_close_async(d->stream, G_PRIORITY_DEFAULT, NULL, NULL, NULL);
+		d->returned = TRUE;
 		g_task_return_pointer(task, g_byte_array_free_to_bytes(g_steal_pointer(&d->buffer)),
 		                      (GDestroyNotify)g_bytes_unref);
 		g_object_unref(task);
@@ -379,6 +432,7 @@ on_read(
 	g_bytes_unref(chunk);
 	if (d->options.max_bytes > 0 && d->buffer->len > d->options.max_bytes) {
 		g_cancellable_cancel(d->cancellable);
+		d->returned = TRUE;
 		g_task_return_new_error(task, LRS_ERROR, LRS_ERROR_TOO_LARGE,
 		                        "response larger than %" G_GSIZE_FORMAT " bytes",
 		                        d->options.max_bytes);
@@ -402,6 +456,16 @@ on_sent(
 	goffset declared;
 
 	stream = soup_session_send_finish(SOUP_SESSION(source), result, &error);
+	if (d->returned) {
+		/* answered already (deadline or cancellation): just let go */
+		if (stream != NULL) {
+			g_input_stream_close_async(stream, G_PRIORITY_DEFAULT, NULL, NULL, NULL);
+			g_object_unref(stream);
+		}
+		g_clear_error(&error);
+		g_object_unref(task);
+		return;
+	}
 	if (stream == NULL) {
 		finish_with_error(task, error);
 		g_object_unref(task);
@@ -415,6 +479,7 @@ on_sent(
 		soup_message_get_response_headers(d->message));
 	if (d->options.max_bytes > 0 && declared > 0 && (gsize)declared > d->options.max_bytes) {
 		g_cancellable_cancel(d->cancellable);
+		d->returned = TRUE;
 		g_task_return_new_error(task, LRS_ERROR, LRS_ERROR_TOO_LARGE,
 		                        "response declares %" G_GOFFSET_FORMAT " bytes, limit is %"
 		                        G_GSIZE_FORMAT, declared, d->options.max_bytes);
@@ -495,11 +560,6 @@ lrs_http_client_send_async(
 	d->language = g_strdup(options->language);
 	d->options.language = d->language;
 	d->cancellable = g_cancellable_new();
-	if (cancellable != NULL) {
-		d->parent = g_object_ref(cancellable);
-		d->parent_handler = g_cancellable_connect(cancellable, G_CALLBACK(on_parent_cancelled),
-		                                          d->cancellable, NULL);
-	}
 
 	headers = soup_message_get_request_headers(message);
 	if (soup_message_headers_get_one(headers, "User-Agent") == NULL)
@@ -520,6 +580,11 @@ lrs_http_client_send_async(
 	g_task_set_task_data(task, d, send_data_free);
 	/* the task itself must not cancel-short-circuit: we map cancellation */
 	g_task_set_check_cancellable(task, FALSE);
+	d->task = task;
+	if (cancellable != NULL) {
+		d->parent = g_object_ref(cancellable);
+		d->parent_handler = g_cancellable_connect(cancellable, G_CALLBACK(on_parent_cancelled), d, NULL);
+	}
 
 	if (d->options.guard_private)
 		d->network_handler = g_signal_connect(message, "network-event",

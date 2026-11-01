@@ -66,6 +66,7 @@ struct _WebApp
 	HtmxRateLimiter    *limit_search;
 	HtmxRateLimiter    *limit_api;
 	HtmxRateLimiter    *limit_proxy;
+	GHashTable         *proxy_inflight; /* url -> GPtrArray<SoupServerMessage>: waiting for one fetch */
 	guint               sweep_source;
 	gint64              started;
 };

@@ -244,6 +244,94 @@ test_http_limits(void)
 	g_assert_error(error, G_IO_ERROR, G_IO_ERROR_CANCELLED);
 }
 
+/* Counts completions of a send, keeping the first result. */
+typedef struct
+{
+	guint          calls;
+	GAsyncResult  *result;
+	gint64         at;
+} Counted;
+
+static void
+count_result(
+	GObject       *source,
+	GAsyncResult  *result,
+	gpointer       user_data
+){
+	Counted *c = user_data;
+
+	(void)source;
+	if (c->calls++ == 0) {
+		c->result = g_object_ref(result);
+		c->at = g_get_monotonic_time();
+	}
+}
+
+/* Iterates the default context for @ms milliseconds. */
+static void
+iterate_for(
+	guint  ms
+){
+	gint64 until = g_get_monotonic_time() + (gint64)ms * 1000;
+
+	while (g_get_monotonic_time() < until)
+		g_main_context_iteration(NULL, FALSE);
+}
+
+/*
+ * The deadline and a caller's cancellation answer at once and exactly
+ * once, however late the transport reports back: the server here
+ * answers well after both, and the callback must not run again then.
+ */
+static void
+test_http_answers_once(void)
+{
+	g_autoptr(LrsTestServer) server = lrs_test_server_new();
+	g_autoptr(LrsHttpClient) client = lrs_http_client_new(NULL, NULL);
+	g_autofree gchar *url = NULL;
+	g_autoptr(GError) error = NULL;
+	LrsHttpOptions options;
+	guint round;
+
+	lrs_test_server_add(server, "/late", 200, "text/plain", "late");
+	lrs_test_server_set_delay(server, "/late", 400);
+	url = lrs_test_server_url(server, "/late");
+	lrs_http_client_options_init(&options);
+	options.use_proxy = FALSE;
+
+	for (round = 0; round < 2; round++) {
+		g_autoptr(SoupMessage) message = soup_message_new("GET", url);
+		g_autoptr(GCancellable) cancellable = g_cancellable_new();
+		Counted counted = { 0, NULL, 0 };
+		gint64 started = g_get_monotonic_time();
+		GBytes *body;
+
+		/* round 0: a 60 ms deadline; round 1: the caller cancels at 60 ms */
+		options.timeout_ms = round == 0 ? 60 : 0;
+		lrs_http_client_send_async(client, message, &options, cancellable, count_result, &counted);
+		if (round == 1) {
+			iterate_for(60);
+			g_cancellable_cancel(cancellable);
+		}
+		while (counted.calls == 0) {
+			g_assert_cmpint(g_get_monotonic_time() - started, <, 2 * G_USEC_PER_SEC);
+			g_main_context_iteration(NULL, TRUE);
+		}
+		g_assert_cmpint(counted.at - started, <, 300 * 1000);
+		body = lrs_http_client_send_finish(client, counted.result, &error);
+		g_assert_null(body);
+		if (round == 0)
+			g_assert_error(error, LRS_ERROR, LRS_ERROR_TIMEOUT);
+		else
+			g_assert_error(error, G_IO_ERROR, G_IO_ERROR_CANCELLED);
+		g_clear_error(&error);
+		g_object_unref(counted.result);
+		/* the server's late answer arrives: still one call */
+		iterate_for(600);
+		g_assert_cmpuint(counted.calls, ==, 1);
+	}
+}
+
 static void
 test_http_guard_and_proxy_failure(void)
 {
@@ -536,6 +624,7 @@ main(
 	g_test_add_func("/proxy/randomized", test_proxy_randomized);
 	g_test_add_func("/http/basics", test_http_basics);
 	g_test_add_func("/http/limits", test_http_limits);
+	g_test_add_func("/http/answers-once", test_http_answers_once);
 	g_test_add_func("/http/guard-and-proxy-failure", test_http_guard_and_proxy_failure);
 	g_test_add_func("/safe-fetch/policy", test_safe_fetch_policy);
 	g_test_add_func("/safe-fetch/allowed-private", test_safe_fetch_allowed_private);

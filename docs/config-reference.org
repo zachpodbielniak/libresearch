@@ -15,6 +15,7 @@
 | =search.default_category= | one of =web/images/videos/news/code= | =web= | no | Category used when a request does not name one |
 | =search.results_per_page= | int 5..100 | =20= | no | Results returned per page after merging |
 | =search.timeout_ms= | int 250..60000 | =4000= | no | Default per-engine timeout in milliseconds |
+| =search.straggler_ms= | int 0..60000 | =1500= | no | Once an engine has answered with results, the slower ones get at most this many more milliseconds; 0 waits for each engine's own timeout |
 | =search.safesearch= | one of =off/moderate/strict= | =moderate= | no | Default safe-search level |
 | =search.language= | string | =en-US= | no | Default result language tag |
 | =search.autocomplete= | one of =duckduckgo/brave/none= | =duckduckgo= | no | Backend used for search-as-you-type suggestions |
@@ -32,6 +33,7 @@
 | =cache.ttl_search= | int 0..2592000 | =3600= | no | Seconds an engine response stays fresh |
 | =cache.ttl_infobox= | int 0..2592000 | =86400= | no | Seconds an infobox lookup stays fresh |
 | =cache.ttl_media= | int 0..2592000 | =604800= | no | Seconds a proxied image stays fresh |
+| =cache.ttl_media_miss= | int 0..86400 | =1800= | no | Seconds a failed or refused /proxy image is remembered (not fetched again); 0 never remembers |
 | =cache.memory_entries= | int 0..100000 | =256= | no | Entries kept in the in-memory front cache |
 | =cache.max_disk_mb= | int 1..1048576 | =512= | no | Disk budget; the oldest entries are evicted by the sweep |
 | =health.suspend_base_s= | int 1..86400 | =60= | no | First suspension after an engine blocks us; doubles on each repeat |
@@ -53,7 +55,8 @@
 | =ui.infinite_scroll= | bool | =true= | no | Load the next page in place (htmx) instead of linking to it |
 | =ui.image_proxy= | bool | =true= | no | Load thumbnails through /proxy so third parties never see visitors |
 | =safe_fetch.max_bytes= | int 1024..104857600 | =5242880= | no | Largest body /proxy and fetch will read |
-| =safe_fetch.timeout_ms= | int 500..120000 | =10000= | no | Timeout for /proxy and fetch |
+| =safe_fetch.timeout_ms= | int 500..120000 | =10000= | no | Timeout for fetch (page text) |
+| =safe_fetch.media_timeout_ms= | int 500..120000 | =5000= | no | Timeout for /proxy images; a slow image host must not hold a browser connection long |
 | =safe_fetch.max_redirects= | int 0..20 | =5= | no | Redirects followed (each hop is re-validated) |
 | =safe_fetch.allow_private= | bool | =false= | no | Allow fetching loopback/private/link-local addresses (never on a public instance) |
 | =extract.max_chars= | int 500..1000000 | =20000= | no | Longest readable text returned by fetch |

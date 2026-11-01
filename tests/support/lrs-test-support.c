@@ -21,6 +21,7 @@ struct _LrsTestServer
 	SoupServer  *server;
 	GHashTable  *routes;    /* path -> Route */
 	gchar       *base;
+	GList       *delayed;   /* Delayed responses not sent yet */
 };
 
 static void
@@ -39,8 +40,10 @@ route_free(
 
 typedef struct
 {
+	LrsTestServer      *server;
 	SoupServerMessage  *message;
 	Route              *route;
+	guint               source_id;
 } Delayed;
 
 static void
@@ -67,6 +70,7 @@ respond_later(
 ){
 	Delayed *d = user_data;
 
+	d->server->delayed = g_list_remove(d->server->delayed, d);
 	respond(d->message, d->route);
 	soup_server_message_unpause(d->message);
 	g_object_unref(d->message);
@@ -102,10 +106,12 @@ handler(
 	if (route->delay_ms > 0) {
 		Delayed *d = g_new0(Delayed, 1);
 
+		d->server = self;
 		d->message = g_object_ref(message);
 		d->route = route;
 		soup_server_message_pause(message);
-		g_timeout_add(route->delay_ms, respond_later, d);
+		d->source_id = g_timeout_add(route->delay_ms, respond_later, d);
+		self->delayed = g_list_prepend(self->delayed, d);
 		return;
 	}
 	respond(message, route);
@@ -136,6 +142,16 @@ lrs_test_server_free(
 ){
 	if (self == NULL)
 		return;
+	/* a delayed response must not fire after its route is gone (a client
+	 * that gave up early leaves it pending) */
+	while (self->delayed != NULL) {
+		Delayed *d = self->delayed->data;
+
+		self->delayed = g_list_delete_link(self->delayed, self->delayed);
+		g_source_remove(d->source_id);
+		g_object_unref(d->message);
+		g_free(d);
+	}
 	soup_server_disconnect(self->server);
 	g_object_unref(self->server);
 	g_hash_table_unref(self->routes);
