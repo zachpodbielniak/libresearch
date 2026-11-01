@@ -106,6 +106,7 @@ lrs_query_copy(
 	copy->disabled_engines = g_strdupv(self->disabled_engines);
 	copy->no_cache = self->no_cache;
 	copy->infoboxes = self->infoboxes;
+	copy->confidential = self->confidential;
 	return copy;
 }
 

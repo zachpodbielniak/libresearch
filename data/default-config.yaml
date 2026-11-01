@@ -176,6 +176,10 @@ plugins:
 #     name: Work Forgejo
 #     instance: https://forge.work.example
 #     token_file: ~/.config/libresearch/fj-work.token
+#   venture:                       # your VENTURE records; only via !venture
+#     instance: http://127.0.0.1:8747
+#     token_env: VENTURE_TOKEN     # a vk_... token; or token / token_file
+#     token_env_file: ~/.config/libresearch/tokens.env
 
 # Result lenses: block domains, boost them, or rewrite their host.
 # lenses:

@@ -49,6 +49,8 @@ bangs:
   # every configured Forgejo server (engines.forgejo and each "base: forgejo")
   - { trigger: fj, name: Forgejo repositories, category: code, engines: [forgejo] }
   - { trigger: forgejo, name: Forgejo repositories, category: code, engines: [forgejo] }
+  # records in your VENTURE instances (engines.venture and each "base: venture")
+  - { trigger: venture, name: VENTURE records, category: web, engines: [venture] }
   - { trigger: rs, name: Rust crates, category: code, engines: [crates] }
   - { trigger: py, name: Python packages, category: code, engines: [pypi] }
   - { trigger: js, name: npm packages, category: code, engines: [npm] }

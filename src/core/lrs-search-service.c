@@ -817,6 +817,15 @@ lrs_search_service_search_async(
 		return;
 	}
 
+	/* private data in play: modules that send results elsewhere skip it,
+	 * and the query is not sent to the infobox services either */
+	for (i = 0; i < engines->len; i++) {
+		if (lrs_engine_get_confidential(g_ptr_array_index(engines, i)))
+			work->confidential = TRUE;
+	}
+	if (work->confidential)
+		work->infoboxes = FALSE;
+
 	op = g_new0(SearchOp, 1);
 	op->service = g_object_ref(self);
 	op->context = g_object_ref(self->context);

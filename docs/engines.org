@@ -41,6 +41,7 @@ Engines are loaded, later replacing earlier ones with the same id, from:
 | =gitlab=            | code          | GitLab.com projects API                   |                                        |
 | =codeberg=          | code          | Forgejo API (any Forgejo/Gitea via =instance=) | 15 s timeout: its search API is slow; =!codeberg= searches only it |
 | =forgejo=           | code          | your own Forgejo/Gitea servers            | needs =instance=; optional token; more servers with =base: forgejo=; =!fj= searches them all |
+| =venture=           | web           | records in your VENTURE ERP/CRM           | needs =instance= and a token; only via =!venture=; confidential |
 | =crates=            | code          | crates.io API                             |                                        |
 | =npm=               | code          | npm registry search                       |                                        |
 | =pypi=              | code          | PyPI JSON (exact package name)            | PyPI search itself is JS-gated         |
@@ -97,6 +98,35 @@ With a token, results include the private repositories the token's user can see.
 bangs:
   - { trigger: fjw, name: Work Forgejo, category: code, engines: [fj-work] }
 #+end_src
+
+** VENTURE
+The built-in =venture= engine searches the records of a [[https://git.podbielniak.com/zachpodbielniak/venture][VENTURE]] instance through its command-palette search (=GET /api/v1/palette?q==), the same search behind Ctrl+K in VENTURE's web UI. It covers invoices, companies, contacts, deals, tickets, products and any other record type the token's user may read. Each result links to the record's page in the VENTURE web UI (=/e/<type>/<id>= on the instance), and its snippet names the record type.
+
+It must be configured: the engine stays disabled until it has both an =instance= and a token (=token_required=). Even then it never takes part in an ordinary search (=enabled: false=); =!venture= asks it.
+#+begin_src yaml
+engines:
+  venture:
+    instance: http://127.0.0.1:8747          # the server's base URL, also used for the links
+    token_env: VENTURE_TOKEN                 # a vk_... token, from VENTURE's /account/tokens
+    token_env_file: ~/.config/libresearch/tokens.env
+  venture-lab:                               # another instance: !venture searches both
+    base: venture
+    name: VENTURE (lab)
+    instance: http://127.0.0.1:8748
+    token_file: ~/.config/libresearch/venture-lab.token
+#+end_src
+- Use a token minted by a user with read access to the records you want to find. VENTURE's access policy decides what each search returns; a viewer-role user is enough.
+- VENTURE answers for the token's /default organization/. Its palette does not take =organization_id=, so records in other organizations are not searched.
+- The palette returns at most 4 records per type and 24 in all, walking types alphabetically. A broad term can therefore fill the list with early types (=arbitrage_*=, =bank_*=), so use a specific term. There is no paging.
+- The engine is /confidential/ (see below). Its results never reach the decide module (Jev) or the AI panel, and a =!venture= search computes no infoboxes, so the query is not sent to Wikipedia either.
+- Links work in a browser that is signed in to VENTURE. The token authenticates libresearch, not the person who clicks.
+
+* Confidential engines
+An engine is confidential when it has a token, or when its definition says =confidential: true= (=venture=). A search that uses one is marked =confidential= (=LrsQuery.confidential=):
+- Modules that would send the results to another service skip that search: the decide module does not judge or hide anything, and the AI module shows no panel.
+- No infoboxes are computed, so the query does not reach Wikipedia, Wiktionary or the other infobox services.
+- Results are still cached locally (=cache.ttl_search=, cache directory mode 0700), like any other search.
+Mixing a confidential engine with public ones, for example a code search that includes a Forgejo server with a token, marks the whole search.
 
 * Tokens
 Any YAML engine can send a credential. Put the ={token}= placeholder in a header template, for example =Authorization: "Bearer {token}"=. A header whose placeholder has no value is not sent. ={token}= may not appear in =url=, because URLs show up in logs and error messages. The token itself is never stored among the engine's variables, never printed by =engines= or =config dump=, and never sent to any other engine.
@@ -171,6 +201,8 @@ expect_markers: ["results-standard"]
 | =max_results=               | 1..100 (default 20)                                                     |
 | =enabled=, =weight=, =timeout_ms= | defaults for the overridable keys                                  |
 | =token=, =token_file=, =token_env=, =token_env_file=, =allow_public= | the ={token}= credential; see [[*Tokens][Tokens]] |
+| =token_required=            | disabled (with a reason) until a token is configured                    |
+| =confidential=              | results may be private data even without a token; see [[*Confidential engines][Confidential engines]] |
 
 ** Request placeholders
 | Placeholder        | Value                                                       |
@@ -183,9 +215,9 @@ expect_markers: ["results-standard"]
 | ={lang}=, ={lang_short}=, ={region}=, ={lang_underscore}= | =en-US=, =en=, =US=, =en_US= |
 | ={time_range}=, ={safesearch}= | mapped values (empty when unmapped)              |
 | ={instance}=, ={var.NAME}= / ={NAME}= | variables                                 |
-| ={token}=          | the configured token; headers only (a header without a value is not sent) |
+| ={token}=          | the configured token; headers only (a header without a value is not sent). Field templates cannot read it (={$token}= is empty) |
 | ={version}=        | the libresearch version                                      |
-Filters chain with =|=: =urlencode=, =underscore=, =strip_html=, =lower=, =trim=, =seconds= (=3725= → =1:02:05=), =date= (UNIX time → =YYYY-MM-DD=). ={{= and =}}= are literal braces.
+Filters chain with =|=: =urlencode=, =underscore=, =strip_html=, =lower=, =trim=, =seconds= (=3725= → =1:02:05=), =date= (UNIX time → =YYYY-MM-DD=), =label= (=research_note= → =Research note=). ={{= and =}}= are literal braces.
 
 ** Field specifications
 - *HTML/XML*: an XPath relative to the result node. Element nodes give their text; attributes (=@href=) their value. RSS namespaces =media=, =dc=, =atom=, =content= are pre-registered; add others with =namespaces: {prefix: uri}=.

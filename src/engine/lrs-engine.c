@@ -14,6 +14,7 @@ typedef struct
 	gchar     *homepage;
 	gchar     *source;
 	gchar     *family;           /* NULL: the id */
+	gboolean   confidential;     /* its results may be private data */
 	gchar     *disabled_reason;
 	guint      categories;
 	gdouble    weight;
@@ -514,6 +515,47 @@ lrs_engine_set_source(
 	priv = lrs_engine_get_instance_private(self);
 	g_free(priv->source);
 	priv->source = g_strdup(source);
+}
+
+/**
+ * lrs_engine_get_confidential:
+ * @self: a #LrsEngine
+ *
+ * A confidential engine searches private data (a token's repositories,
+ * business records). A search using one is marked
+ * #LrsQuery.confidential, and modules that would send its results to
+ * another service skip it.
+ *
+ * Returns: %TRUE if the engine is confidential
+ */
+gboolean
+lrs_engine_get_confidential(
+	LrsEngine  *self
+){
+	LrsEnginePrivate *priv;
+
+	g_return_val_if_fail(LRS_IS_ENGINE(self), FALSE);
+	priv = lrs_engine_get_instance_private(self);
+	return priv->confidential;
+}
+
+/**
+ * lrs_engine_set_confidential:
+ * @self: a #LrsEngine
+ * @confidential: whether its results may be private data
+ *
+ * See lrs_engine_get_confidential().
+ */
+void
+lrs_engine_set_confidential(
+	LrsEngine  *self,
+	gboolean    confidential
+){
+	LrsEnginePrivate *priv;
+
+	g_return_if_fail(LRS_IS_ENGINE(self));
+	priv = lrs_engine_get_instance_private(self);
+	priv->confidential = confidential != FALSE;
 }
 
 /**

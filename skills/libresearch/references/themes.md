@@ -36,7 +36,7 @@ Add one: `~/.config/libresearch/themes/NAME.css` (`[a-z0-9-]`; restart or SIGHUP
 - Selecting: `category` and/or `engines` → the search runs in libresearch.
 - A lone `!` → "lucky": redirect to the first result.
 
-Built-ins include `!w !wt !aw !man !aur !gh !gl !cb !so !mdn !arxiv !yt !osm !hn !r !imdb !ddg !sp !b !g` (redirects) and `!img/!i !vid/!v !news/!n !code/!c !github !gitlab !codeberg !fj !forgejo !ghr !rs !py !js !pkg !wiki` (inside libresearch). `libresearch bangs` lists the instance's set.
+Built-ins include `!w !wt !aw !man !aur !gh !gl !cb !so !mdn !arxiv !yt !osm !hn !r !imdb !ddg !sp !b !g` (redirects) and `!img/!i !vid/!v !news/!n !code/!c !github !gitlab !codeberg !fj !forgejo !venture !ghr !rs !py !js !pkg !wiki` (inside libresearch). `libresearch bangs` lists the instance's set.
 
 ```yaml
 bangs:

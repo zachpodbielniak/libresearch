@@ -144,6 +144,17 @@ lrs_engine_set_source(
 	const gchar  *source
 );
 
+gboolean
+lrs_engine_get_confidential(
+	LrsEngine  *self
+);
+
+void
+lrs_engine_set_confidential(
+	LrsEngine  *self,
+	gboolean    confidential
+);
+
 const gchar *
 lrs_engine_get_family(
 	LrsEngine  *self

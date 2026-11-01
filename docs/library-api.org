@@ -93,6 +93,7 @@ main(void)
 | =lrs_declarative_engine_new_from_data(yaml, …)= | build an engine from YAML text                 |
 | =lrs_declarative_engine_new_derived(base, id, config, &e)= | another instance of a YAML engine (=base:=), in its family |
 | =lrs_engine_get_family= / =_set_family=       | the family an explicit engine list can name       |
+| =lrs_engine_get_confidential= / =_set_confidential= | private-data engines; a search using one sets =LrsQuery.confidential= |
 | =lrs_secret_resolve(map, "token", where, &s, &e)= | a credential from =KEY=, =KEY_file=, =KEY_env= [+ =KEY_env_file=] |
 | =lrs_env_file_lookup(path, name, &value, &e)= | one variable from a shell env file, parsed and never executed |
 | =lrs_calculator_evaluate(expr, &value, &steps, &e)= | the calculator                             |

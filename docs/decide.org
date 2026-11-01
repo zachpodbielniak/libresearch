@@ -87,6 +87,7 @@ Thresholds are deliberately conservative: a Noul above 0.7 is a reasonable "yes"
 
 * Privacy, cost and speed
 - With =jev= or =laya=, every filtered search sends the query and the top results' titles, URLs and snippets to that service. With =ollama= nothing leaves the machine.
+- A confidential search is never filtered: one that uses an engine with a token, or =!venture=. Private repositories and business records are not sent to any backend (engines.org, "Confidential engines").
 - One request per search, not one per result; repeated searches are answered from the cache.
 - The search waits for the decision, up to =timeout_ms=; a local model on a slow machine may be worth a lower =max_results=.
 - On a =server.public= instance the module refuses to run unless =allow_public: true=.

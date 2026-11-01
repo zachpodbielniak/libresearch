@@ -1,0 +1,81 @@
+{
+  "pages" : [],
+  "types" : [],
+  "records" : [
+    {
+      "type" : "arbitrage_strategy",
+      "label" : "Dropship: Acme to ShopMart",
+      "url" : "/e/arbitrage_strategy/4"
+    },
+    {
+      "type" : "arbitrage_trade",
+      "label" : "Three bamboo cutting boards",
+      "url" : "/e/arbitrage_trade/4"
+    },
+    {
+      "type" : "bank_match",
+      "label" : "Bank match #2",
+      "url" : "/e/bank_match/2"
+    },
+    {
+      "type" : "bank_match",
+      "label" : "Bank match #1",
+      "url" : "/e/bank_match/1"
+    },
+    {
+      "type" : "bank_statement",
+      "label" : "Bank statement #1",
+      "url" : "/e/bank_statement/1"
+    },
+    {
+      "type" : "bill_payment_allocation",
+      "label" : "Bill payment allocation #1",
+      "url" : "/e/bill_payment_allocation/1"
+    },
+    {
+      "type" : "lead_score_history",
+      "label" : "Lead score history #4",
+      "url" : "/e/lead_score_history/4"
+    },
+    {
+      "type" : "lead_score_history",
+      "label" : "Lead score history #3",
+      "url" : "/e/lead_score_history/3"
+    },
+    {
+      "type" : "lead_score_history",
+      "label" : "Lead score history #2",
+      "url" : "/e/lead_score_history/2"
+    },
+    {
+      "type" : "lead_score_history",
+      "label" : "Lead score history #1",
+      "url" : "/e/lead_score_history/1"
+    },
+    {
+      "type" : "organization_membership",
+      "label" : "Organization membership #1",
+      "url" : "/e/organization_membership/1"
+    },
+    {
+      "type" : "payment_allocation",
+      "label" : "Payment allocation #1",
+      "url" : "/e/payment_allocation/1"
+    },
+    {
+      "type" : "posting_profile",
+      "label" : "Posting profile #1",
+      "url" : "/e/posting_profile/1"
+    },
+    {
+      "type" : "venture",
+      "label" : "Kitchen dropship",
+      "url" : "/e/venture/4"
+    },
+    {
+      "type" : "venue",
+      "label" : "Acme Wholesale",
+      "url" : "/e/venue/7"
+    }
+  ]
+}
