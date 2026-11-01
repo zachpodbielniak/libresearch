@@ -812,6 +812,39 @@ on_suggestions(
 	g_task_return_pointer(task, out, (GDestroyNotify)g_ptr_array_unref);
 }
 
+/*
+ * TRUE when @text carries a bang that selects a confidential engine
+ * (!venture, a Forgejo with a token): its words are private and are not
+ * sent to a suggestion service.
+ */
+static gboolean
+names_confidential_bang(
+	LrsContext   *self,
+	const gchar  *text
+){
+	g_autofree gchar *remaining = NULL;
+	const LrsBang *bang;
+	GHashTableIter iter;
+	gpointer value;
+	guint i;
+
+	bang = lrs_bang_table_extract(self->bangs, text, &remaining, NULL);
+	if (bang == NULL || bang->engines == NULL)
+		return FALSE;
+	for (i = 0; bang->engines[i] != NULL; i++) {
+		g_hash_table_iter_init(&iter, self->engines);
+		while (g_hash_table_iter_next(&iter, NULL, &value)) {
+			LrsEngine *engine = value;
+
+			if (lrs_engine_get_confidential(engine) &&
+			    (g_strcmp0(lrs_engine_get_id(engine), bang->engines[i]) == 0 ||
+			     g_strcmp0(lrs_engine_get_family(engine), bang->engines[i]) == 0))
+				return TRUE;
+		}
+	}
+	return FALSE;
+}
+
 /**
  * lrs_context_autocomplete_async:
  * @self: a #LrsContext
@@ -820,7 +853,9 @@ on_suggestions(
  * @callback: completion callback
  * @user_data: data for @callback
  *
- * Asks the configured suggestion backend (search.autocomplete).
+ * Asks the configured suggestion backend (search.autocomplete). A query
+ * with a bang that selects a confidential engine (!venture, a Forgejo
+ * with a token) gets no suggestions: its words are not sent out.
  */
 void
 lrs_context_autocomplete_async(
@@ -842,7 +877,8 @@ lrs_context_autocomplete_async(
 	g_task_set_source_tag(task, lrs_context_autocomplete_async);
 
 	backend = lrs_config_get_string(self->config, "search.autocomplete");
-	if (text == NULL || text[0] == '\0' || strlen(text) > 200 || g_strcmp0(backend, "none") == 0) {
+	if (text == NULL || text[0] == '\0' || strlen(text) > 200 || g_strcmp0(backend, "none") == 0 ||
+	    names_confidential_bang(self, text)) {
 		g_task_return_pointer(task, g_ptr_array_new_with_free_func(g_free),
 		                      (GDestroyNotify)g_ptr_array_unref);
 		return;

@@ -125,6 +125,7 @@ engines:
 An engine is confidential when it has a token, or when its definition says =confidential: true= (=venture=). A search that uses one is marked =confidential= (=LrsQuery.confidential=):
 - Modules that would send the results to another service skip that search: the decide module does not judge or hide anything, and the AI module shows no panel.
 - No infoboxes are computed, so the query does not reach Wikipedia, Wiktionary or the other infobox services.
+- Search suggestions are not requested for a query that contains a bang selecting a confidential engine (=!venture=, =!fj= when a Forgejo server has a token). Suggestions for the words typed before a trailing bang have already been requested by then, so put the bang first.
 - Results are still cached locally (=cache.ttl_search=, cache directory mode 0700), like any other search.
 Mixing a confidential engine with public ones, for example a code search that includes a Forgejo server with a token, marks the whole search.
 

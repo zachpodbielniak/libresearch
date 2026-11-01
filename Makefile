@@ -32,6 +32,8 @@ WEB_RES_OBJ := $(OBJDIR)/lrs-web-resources.o
 WEB_RES_FILES := $(sort $(wildcard data/web/*.css data/web/*.js data/web/*.svg data/web/*.yaml data/web/themes/*.css))
 
 VERSION_H := $(OUTDIR)/include/lrs-version.h
+GIT_SHA_STAMP := $(OUTDIR)/git-sha.stamp
+GIT_SHA_OBJS := $(OBJDIR)/clients/cli/main.o $(OBJDIR)/clients/web/main.o $(OBJDIR)/clients/web/web-static.o
 
 CLI_SRCS := $(sort $(wildcard clients/cli/*.c))
 CLI_OBJS := $(patsubst %.c,$(OBJDIR)/%.o,$(CLI_SRCS))
