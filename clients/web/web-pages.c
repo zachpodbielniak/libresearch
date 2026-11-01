@@ -406,7 +406,7 @@ render_result(
 		if (thumb[0] != '\0' && g_strcmp0(thumb, "#") != 0)
 			g_string_append_printf(out, "<a class=\"thumb\" href=\"%s\" rel=\"noreferrer\"%s>"
 			                       "<img src=\"%s\" alt=\"\" loading=\"lazy\"></a>", url, target, thumb);
-		g_string_append(out, "<div>");
+		g_string_append(out, "<div class=\"media-body\">");
 	}
 	g_string_append(out, "<div class=\"crumb\">");
 	if (host != NULL && prefs->image_proxy) {
