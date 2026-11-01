@@ -39,7 +39,7 @@ Engines are loaded, later replacing earlier ones with the same id, from:
 | =hackernews=        | news, code    | Algolia HN API                            |                                        |
 | =github=            | code          | GitHub repository search API              | 10 unauthenticated requests/minute     |
 | =gitlab=            | code          | GitLab.com projects API                   |                                        |
-| =codeberg=          | code          | Forgejo API (any Forgejo/Gitea via =instance=) |                                   |
+| =codeberg=          | code          | Forgejo API (any Forgejo/Gitea via =instance=) | 15 s timeout: its search API is slow; =!codeberg= searches only it |
 | =crates=            | code          | crates.io API                             |                                        |
 | =npm=               | code          | npm registry search                       |                                        |
 | =pypi=              | code          | PyPI JSON (exact package name)            | PyPI search itself is JS-gated         |

@@ -371,6 +371,15 @@ test_bangs(void)
 	url = lrs_bang_build_url(bang, "a&b c");
 	g_assert_cmpstr(url, ==, "https://en.wikipedia.org/wiki/Special:Search?search=a%26b%20c");
 
+	/* !codeberg searches Codeberg inside libresearch, !cb redirects there */
+	bang = lrs_bang_table_lookup(table, "!codeberg");
+	g_assert_nonnull(bang);
+	g_assert_null(bang->url);
+	g_assert_cmpint(bang->category, ==, LRS_CATEGORY_CODE);
+	g_assert_cmpstr(bang->engines[0], ==, "codeberg");
+	g_assert_null(bang->engines[1]);
+	g_assert_nonnull(lrs_bang_table_lookup(table, "!cb")->url);
+
 	bang = lrs_bang_table_extract(table, "! !img cats", &rest2, &lucky);
 	g_assert_true(lucky);
 	g_assert_cmpint(bang->category, ==, LRS_CATEGORY_IMAGES);
