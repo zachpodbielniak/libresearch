@@ -371,27 +371,26 @@ test_bangs(void)
 	url = lrs_bang_build_url(bang, "a&b c");
 	g_assert_cmpstr(url, ==, "https://en.wikipedia.org/wiki/Special:Search?search=a%26b%20c");
 
-	/* !github and !gitlab are aliases of !gh and !gl: the same redirect */
+	/* a forge by full name searches it inside libresearch; the short
+	 * bang (!gh, !gl, !cb) redirects there */
 	{
-		static const gchar * const aliases[][2] = { { "!github", "!gh" }, { "!gitlab", "!gl" } };
+		static const gchar * const forges[][3] = {
+			{ "!github", "github", "!gh" },
+			{ "!gitlab", "gitlab", "!gl" },
+			{ "!codeberg", "codeberg", "!cb" },
+		};
 		guint i;
 
-		for (i = 0; i < G_N_ELEMENTS(aliases); i++) {
-			const LrsBang *alias = lrs_bang_table_lookup(table, aliases[i][0]);
-			const LrsBang *bang_short = lrs_bang_table_lookup(table, aliases[i][1]);
-
-			g_assert_nonnull(alias);
-			g_assert_nonnull(alias->url);
-			g_assert_cmpstr(alias->url, ==, bang_short->url);
+		for (i = 0; i < G_N_ELEMENTS(forges); i++) {
+			bang = lrs_bang_table_lookup(table, forges[i][0]);
+			g_assert_nonnull(bang);
+			g_assert_null(bang->url);
+			g_assert_cmpint(bang->category, ==, LRS_CATEGORY_CODE);
+			g_assert_cmpstr(bang->engines[0], ==, forges[i][1]);
+			g_assert_null(bang->engines[1]);
+			g_assert_nonnull(lrs_bang_table_lookup(table, forges[i][2])->url);
 		}
 	}
-	/* !codeberg searches Codeberg inside libresearch; !cb redirects there */
-	bang = lrs_bang_table_lookup(table, "!codeberg");
-	g_assert_nonnull(bang);
-	g_assert_null(bang->url);
-	g_assert_cmpint(bang->category, ==, LRS_CATEGORY_CODE);
-	g_assert_cmpstr(bang->engines[0], ==, "codeberg");
-	g_assert_nonnull(lrs_bang_table_lookup(table, "!cb")->url);
 
 	bang = lrs_bang_table_extract(table, "! !img cats", &rest2, &lucky);
 	g_assert_true(lucky);
