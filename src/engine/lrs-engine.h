@@ -28,6 +28,11 @@ G_DECLARE_DERIVABLE_TYPE(LrsEngine, lrs_engine, LRS, ENGINE, GObject)
  *   other non-2xx as fetch errors and zero results as empty
  * @configure: applies engine-specific configuration (engines.<id>); the
  *   default handles nothing beyond the common keys
+ * @search_local: answers a query without HTTP, for an engine over local
+ *   data (the index module's personal index). When set, the search
+ *   service calls it instead of @build_message and @parse; it must be
+ *   quick, as it runs on the search's main context. Returns the results
+ *   (empty for none) or %NULL with an error
  *
  * Virtual methods of #LrsEngine. Engines are stateless with respect to
  * individual searches: every per-search value travels in the arguments,
@@ -52,9 +57,12 @@ struct _LrsEngineClass
 	gboolean         (*configure)     (LrsEngine     *self,
 	                                   YamlMapping   *config,
 	                                   GError       **error);
+	GPtrArray *      (*search_local)  (LrsEngine     *self,
+	                                   LrsQuery      *query,
+	                                   GError       **error);
 
 	/*< private >*/
-	gpointer padding[8];
+	gpointer padding[7];
 };
 
 const gchar *
@@ -150,6 +158,18 @@ lrs_engine_parse(
 	const gchar  *base_uri,
 	GBytes       *body,
 	GError      **error
+);
+
+gboolean
+lrs_engine_is_local(
+	LrsEngine  *self
+);
+
+GPtrArray *
+lrs_engine_search_local(
+	LrsEngine  *self,
+	LrsQuery   *query,
+	GError    **error
 );
 
 LrsEngineState

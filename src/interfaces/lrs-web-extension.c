@@ -221,6 +221,29 @@ lrs_web_extension_render_panel(
 }
 
 /**
+ * lrs_web_extension_render_result_actions:
+ * @self: a #LrsWebExtension
+ * @result: one result being shown
+ * @page: the request the page answers (its @mount_url is the module's)
+ *
+ * Returns: (transfer full) (nullable): HTML for the result's facts row
+ */
+gchar *
+lrs_web_extension_render_result_actions(
+	LrsWebExtension  *self,
+	LrsResult        *result,
+	LrsWebRequest    *page
+){
+	LrsWebExtensionInterface *iface;
+
+	g_return_val_if_fail(LRS_IS_WEB_EXTENSION(self), NULL);
+	iface = LRS_WEB_EXTENSION_GET_IFACE(self);
+	if (iface->render_result_actions == NULL)
+		return NULL;
+	return iface->render_result_actions(self, result, page);
+}
+
+/**
  * lrs_web_extension_get_css:
  * @self: a #LrsWebExtension
  *

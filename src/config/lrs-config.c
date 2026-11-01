@@ -1633,6 +1633,22 @@ lrs_config_generate_defaults(void)
 		"#     categories: [web, news, code]\n"
 		"#     max_results: 30            # results judged per search (top by rank)\n"
 		"#     cache_ttl: 86400           # seconds an answer is reused; 0 asks every time\n"
+		"#     allow_public: false        # required to run on a server.public instance\n"
+		"#\n"
+		"#   # Personal index: a local full-text index (SQLite FTS5) of the pages\n"
+		"#   # libresearch reads, searched as the engine \"index\" (docs/personal-index.org).\n"
+		"#   # Built only with `make INDEX=1`; opt-in. It is browsing history on disk:\n"
+		"#   # mode 0600, never shared, `libresearch index forget|purge` to remove.\n"
+		"#   index:\n"
+		"#     enabled: true\n"
+		"#     path: \"\"                   # empty: $XDG_DATA_HOME/libresearch/index.db\n"
+		"#     auto_save: true            # save every page libresearch reads (fetch, AI summaries, research)\n"
+		"#     save_button: false         # a \"save\" button on each result\n"
+		"#     max_pages: 10000           # automatically saved pages kept; 0: no limit\n"
+		"#     max_age_days: 365          # automatically saved pages kept this long; 0: forever\n"
+		"#     max_chars: 50000           # text kept per page\n"
+		"#     results: 10                # results per page from the index engine\n"
+		"#     exclude: []                # hosts never saved, e.g. [mail.example.org, bank.example]\n"
 		"#     allow_public: false        # required to run on a server.public instance\n");
 	return g_string_free(out, FALSE);
 }

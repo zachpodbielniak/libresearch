@@ -28,14 +28,16 @@ Errors never stop libresearch. Code is never unloaded: restart after editing plu
 
 | Interface | Reduction | Method |
 |---|---|---|
-| `LrsEngineProvider` | collector | `GPtrArray *get_engines(self)` — new `LrsEngine`s (same id replaces) |
+| `LrsEngineProvider` | collector | `GPtrArray *get_engines(self)` — new `LrsEngine`s (same id replaces); an engine over local data implements `search_local(self, query, error)` instead of `build_message`/`parse` (no HTTP, never cached; must be quick) |
 | `LrsInfoboxProvider` | collector | `get_id`, `matches` (cheap, sync), `compute` (local) or `fetch_async`/`fetch_finish` (network; gets shared `LrsHttpClient` and `LrsCache`, cache may be NULL) |
 | `LrsQueryRewriter` | transform | `gchar *rewrite(self, LrsQuery *q)` — new text or NULL |
 | `LrsResultFilter` | transform | `void filter(self, LrsQuery *q, GPtrArray *results)` — edit in place after merge + lens; prefer `lrs_result_hide(r, "Name")` over removing, so the search discloses it (`response->hidden`, "N hidden by Name"); or `filter_async`/`filter_finish` for a filter that calls a service (search waits; failure logged, search continues) |
 | `LrsThemeProvider` | collector | `GHashTable *get_themes(self)` — name → CSS |
-| `LrsWebExtension` | collector | `get_mount` (→ `/x/<mount>/<action>`), `render_panel(self, response, page)` (trusted HTML at the top of the results sidebar; escape everything; htmx attributes, no inline JS/CSS), `get_css` (appended to themes.css), `handle_async`/`handle_finish` (`LrsWebRequest` → `LrsWebReply`) |
+| `LrsWebExtension` | collector | `get_mount` (→ `/x/<mount>/<action>`), `render_panel(self, response, page)` (trusted HTML at the top of the results sidebar; escape everything; htmx attributes, no inline JS/CSS), `get_css` (appended to themes.css), `handle_async`/`handle_finish` (`LrsWebRequest` → `LrsWebReply`), `render_result_actions(self, result, page)` (HTML appended to one result's facts row) |
 
 Web extensions: the daemon refuses cross-site POSTs, rate-limits POSTs, adds `Cache-Control: no-store`. There is no session: key per-visitor state by `lrs_random_token(16)`. Example: `tests/modules/web-ext.c`; real one: `modules/ai/`.
+
+`LrsContext::page-read` (an `LrsExtractResult`) fires whenever `lrs_context_fetch_async()` reads a page; connect in `activate`, disconnect in `deactivate` (the `index` module saves pages from it).
 
 Infobox content is plain text (renderers escape it). Results added by a filter need an http(s) URL, a title and engines.
 

@@ -66,7 +66,7 @@ main(void)
 | =LrsQuery=            | boxed (refcount) | text, category, page, limit, language, safesearch, time range, engine lists, flags |
 | =LrsSearchResponse=   | boxed (refcount) | results, hidden results (=hidden=, see =lrs_result_hide()=), infoboxes, per-engine statuses, suggestions, redirect, timing |
 | =LrsResult=, =LrsInfobox=, =LrsEngineStatus= | boxed | the parts of a response                       |
-| =LrsEngine=           | abstract GObject | the engine contract (=build_message=, =parse=, =classify=, =configure=) |
+| =LrsEngine=           | abstract GObject | the engine contract (=build_message=, =parse=, =classify=, =configure=; or =search_local= for local data, see =lrs_engine_is_local()=) |
 | =LrsDeclarativeEngine=| GObject         | YAML-defined engines                                         |
 | =LrsEngineHealth=     | GObject         | statistics and suspension                                    |
 | =LrsHttpClient=, =LrsProxyPool= | GObject | outbound HTTP with deadlines, limits, retries, proxies       |
@@ -81,7 +81,7 @@ main(void)
 | =lrs_context_load_config(path, overrides, &e)= | the full configuration layering                  |
 | =lrs_context_new(config, previous, flags, &e)= | build services (=previous= keeps health/cache on reload) |
 | =lrs_context_list_engines=, =_get_engine=, =_add_engine= | engines                              |
-| =lrs_context_fetch_async= / =_finish=         | SSRF-guarded fetch + extraction                   |
+| =lrs_context_fetch_async= / =_finish=         | SSRF-guarded fetch + extraction; emits =LrsContext::page-read= on success |
 | =lrs_context_fetch_archive_async=             | the same, with a Wayback Machine fallback or archive-only (=LrsFetchArchive=); finish with =lrs_context_fetch_archive_finish= |
 | =lrs_url_wayback= / =lrs_url_archive_today=   | archive links for a URL (newest or a given snapshot) |
 | =lrs_context_autocomplete_async= / =_finish=  | suggestions                                       |

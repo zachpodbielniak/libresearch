@@ -156,6 +156,9 @@ G_DECLARE_INTERFACE(LrsWebExtension, lrs_web_extension, LRS, WEB_EXTENSION, GObj
  *   /static/themes.css
  * @handle_async: answers a request under the mount; required
  * @handle_finish: finishes @handle_async
+ * @render_result_actions: HTML appended to one result's facts row (the
+ *   index module's "save" button), or %NULL for none; escaped and
+ *   script-free like @render_panel
  *
  * Requests reach the module after the daemon's rate limit; cross-site
  * POSTs (`Sec-Fetch-Site: cross-site`) are refused before they do. There
@@ -179,9 +182,12 @@ struct _LrsWebExtensionInterface
 	LrsWebReply *   (*handle_finish)  (LrsWebExtension      *self,
 	                                   GAsyncResult         *result,
 	                                   GError              **error);
+	gchar *         (*render_result_actions) (LrsWebExtension  *self,
+	                                          LrsResult        *result,
+	                                          LrsWebRequest    *page);
 
 	/*< private >*/
-	gpointer padding[8];
+	gpointer padding[7];
 };
 
 const gchar *
@@ -194,6 +200,13 @@ lrs_web_extension_render_panel(
 	LrsWebExtension    *self,
 	LrsSearchResponse  *response,
 	LrsWebRequest      *page
+);
+
+gchar *
+lrs_web_extension_render_result_actions(
+	LrsWebExtension  *self,
+	LrsResult        *result,
+	LrsWebRequest    *page
 );
 
 gchar *

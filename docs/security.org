@@ -57,5 +57,8 @@ The optional =ai= module ([[file:ai.org][ai.org]]) sends queries, results and pa
 * The decide module
 The optional =decide= module ([[file:decide.org][decide.org]]) sends the query and the top results' titles, URLs and snippets to a decision model: local with Ollama, a third party with TypeSafe Jev or a remote Laya. It is opt-in twice, refuses =server.public= instances unless =allow_public=, reads API keys from the environment or a file (never from the YAML itself, so =config dump= cannot print them), and fails open: a decision error never blocks a search.
 
+* The personal index
+The optional =index= module ([[file:personal-index.org][personal-index.org]]) writes the text of the pages libresearch reads to a local SQLite database: browsing history on disk. It is opt-in twice (built with =INDEX=1=, enabled with =modules.index.enabled=), creates the file mode =0600= in a =0700= directory, sends nothing anywhere, refuses =server.public= instances unless =allow_public= (one index would be shared by every visitor), never sees clicks (result links still go straight to the page), honours an =exclude= host list, ages automatic saves out, and =libresearch index purge= removes everything and compacts the file so no text lingers in free pages or the WAL. Queries are never passed to FTS5 as syntax.
+
 * Reporting
 Report security problems privately to the maintainer rather than in a public issue.

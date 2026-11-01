@@ -21,6 +21,7 @@ It is in the spirit of omnisearch, rebuilt as a reusable library (=libresearch-1
 | modules          | GModule =.so= modules and crispy C script plugins                 | [[file:plugins.org][plugins.org]]             |
 | AI assistant     | opt-in =ai= module (=make AI=1=): result summaries and follow-up chat via ai-glib | [[file:ai.org][ai.org]] |
 | AI decisions     | opt-in =decide= module (=make AI=1=): relevance filtering with TypeSafe Jev, Ollama or Laya decision models | [[file:decide.org][decide.org]] |
+| personal index   | opt-in =index= module (=make INDEX=1=): the pages libresearch read, full-text searchable as the engine =index= (SQLite FTS5) | [[file:personal-index.org][personal-index.org]] |
 
 * Reading order
 1. [[file:building.org][building.org]]: dependencies (Fedora packages), submodules, make targets.
@@ -32,8 +33,9 @@ It is in the spirit of omnisearch, rebuilt as a reusable library (=libresearch-1
 7. [[file:security.org][security.org]]: SSRF guard, headers, cookies, tokens, privacy defaults.
 8. [[file:ai.org][ai.org]]: the optional AI assistant module and its file policy.
 9. [[file:decide.org][decide.org]]: the optional decision module (relevance filtering).
-8. [[file:testing.org][testing.org]]: the test suite and fixture workflow.
-9. [[file:troubleshooting.org][troubleshooting.org]]: when engines fail or plugins will not load.
+10. [[file:personal-index.org][personal-index.org]]: the optional personal index module.
+11. [[file:testing.org][testing.org]]: the test suite and fixture workflow.
+12. [[file:troubleshooting.org][troubleshooting.org]]: when engines fail or plugins will not load.
 
 * Thirty-second tour
 #+begin_src sh

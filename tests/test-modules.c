@@ -374,6 +374,59 @@ test_context_integration(void)
 	g_assert_cmpstr(((LrsResult *)g_ptr_array_index(response->hidden, 0))->hidden_by, ==, "test-module");
 }
 
+/* A local engine (search_local) answers through the search service. */
+static void
+test_local_engine(void)
+{
+	g_autoptr(LrsConfig) config = NULL;
+	g_autoptr(LrsContext) context = NULL;
+	g_autoptr(LrsSearchService) service = NULL;
+	g_autoptr(GError) error = NULL;
+	g_autofree gchar *yaml = NULL;
+	g_autofree gchar *dir = module_path("");
+	const gchar *ids[] = { "module-local", NULL };
+	static const struct { const gchar *q; LrsEngineState state; guint n; } cases[] = {
+		{ "anything", LRS_ENGINE_STATE_OK, 1 },
+		{ "nothing", LRS_ENGINE_STATE_EMPTY, 0 },
+		{ "fail", LRS_ENGINE_STATE_FETCH_ERROR, 0 },
+	};
+	guint i;
+
+	yaml = g_strdup_printf("plugins:\n  dirs: [\"%s\"]\n", dir);
+	config = lrs_test_config(yaml);
+	context = lrs_context_new(config, NULL, LRS_CONTEXT_NO_USER_ENGINES, &error);
+	g_assert_no_error(error);
+	g_assert_true(lrs_engine_is_local(lrs_context_get_engine(context, "module-local")));
+	g_assert_false(lrs_engine_is_local(lrs_context_get_engine(context, "module-engine")));
+	service = lrs_search_service_new(context);
+	for (i = 0; i < G_N_ELEMENTS(cases); i++) {
+		g_autoptr(LrsQuery) query = lrs_query_new(cases[i].q);
+		g_autoptr(LrsSearchResponse) response = NULL;
+		GAsyncResult *result = NULL;
+		LrsEngineStatus *status;
+
+		lrs_query_set_engines(query, ids);
+		lrs_search_service_search_async(service, query, NULL, NULL, lrs_test_store_result, &result);
+		lrs_test_wait(&result);
+		response = lrs_search_service_search_finish(service, result, NULL);
+		g_object_unref(result);
+		g_assert_nonnull(response);
+		status = g_ptr_array_index(response->statuses, 0);
+		g_assert_cmpint(status->state, ==, cases[i].state);
+		g_assert_cmpuint(response->results->len, ==, cases[i].n);
+		if (cases[i].n > 0) {
+			LrsResult *r = g_ptr_array_index(response->results, 0);
+
+			/* tagged with the engine and ranked like any other */
+			g_assert_true(lrs_result_has_engine(r, "module-local"));
+			g_assert_cmpuint(r->position, ==, 1);
+			g_assert_cmpfloat(r->score, >, 0.0);
+		}
+		if (cases[i].state == LRS_ENGINE_STATE_FETCH_ERROR)
+			g_assert_cmpstr(status->message, ==, "local engine failed on purpose");
+	}
+}
+
 int
 main(
 	int     argc,
@@ -382,6 +435,7 @@ main(
 	lrs_test_init(&argc, &argv);
 	lrs_test_allow_warnings();
 	g_test_add_func("/modules/order-dependencies", test_order_and_dependencies);
+	g_test_add_func("/modules/local-engine", test_local_engine);
 	g_test_add_func("/modules/disabled-dependency", test_disabled_dependency);
 	g_test_add_func("/modules/shared-objects", test_shared_objects);
 	g_test_add_func("/modules/activation-failure", test_activation_failure);

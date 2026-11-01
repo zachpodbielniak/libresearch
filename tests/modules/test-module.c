@@ -13,7 +13,10 @@
  *                    those titled "Hide..." (asynchronously, from an idle
  *                    callback; the sync variant does the same)
  *   theme provider   contributes "test-theme"
- *   engine provider  contributes the JSON engine "module-engine"
+ *   engine provider  contributes the JSON engine "module-engine" and the
+ *                    local engine "module-local" (search_local: one
+ *                    result for any query, none for "nothing", an error
+ *                    for "fail")
  *   infobox          answers "module answer"
  */
 
@@ -149,6 +152,48 @@ theme_init(LrsThemeProviderInterface *iface)
 	iface->get_themes = get_themes;
 }
 
+/* A local engine: answers without HTTP (LrsEngineClass.search_local). */
+#define TEST_TYPE_LOCAL_ENGINE (test_local_engine_get_type())
+G_DECLARE_FINAL_TYPE(TestLocalEngine, test_local_engine, TEST, LOCAL_ENGINE, LrsEngine)
+
+struct _TestLocalEngine
+{
+	LrsEngine  parent_instance;
+};
+
+G_DEFINE_FINAL_TYPE(TestLocalEngine, test_local_engine, LRS_TYPE_ENGINE)
+
+static GPtrArray *
+local_search(
+	LrsEngine  *engine,
+	LrsQuery   *query,
+	GError    **error
+){
+	GPtrArray *results;
+
+	(void)engine;
+	if (g_strcmp0(query->text, "fail") == 0) {
+		g_set_error(error, LRS_ERROR, LRS_ERROR_MODULE, "local engine failed on purpose");
+		return NULL;
+	}
+	results = g_ptr_array_new_with_free_func((GDestroyNotify)lrs_result_unref);
+	if (g_strcmp0(query->text, "nothing") != 0)
+		g_ptr_array_add(results, lrs_result_new("https://local.example/", "Local", "from search_local"));
+	return results;
+}
+
+static void
+test_local_engine_class_init(TestLocalEngineClass *klass)
+{
+	LRS_ENGINE_CLASS(klass)->search_local = local_search;
+}
+
+static void
+test_local_engine_init(TestLocalEngine *self)
+{
+	(void)self;
+}
+
 static GPtrArray *
 get_engines(
 	LrsEngineProvider  *self
@@ -161,6 +206,7 @@ get_engines(
 	(void)self;
 	if (engine != NULL)
 		g_ptr_array_add(engines, engine);
+	g_ptr_array_add(engines, g_object_new(TEST_TYPE_LOCAL_ENGINE, "id", "module-local", "name", "Local", NULL));
 	return engines;
 }
 

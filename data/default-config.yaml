@@ -242,3 +242,19 @@ plugins:
 #     max_results: 30            # results judged per search (top by rank)
 #     cache_ttl: 86400           # seconds an answer is reused; 0 asks every time
 #     allow_public: false        # required to run on a server.public instance
+#
+#   # Personal index: a local full-text index (SQLite FTS5) of the pages
+#   # libresearch reads, searched as the engine "index" (docs/personal-index.org).
+#   # Built only with `make INDEX=1`; opt-in. It is browsing history on disk:
+#   # mode 0600, never shared, `libresearch index forget|purge` to remove.
+#   index:
+#     enabled: true
+#     path: ""                   # empty: $XDG_DATA_HOME/libresearch/index.db
+#     auto_save: true            # save every page libresearch reads (fetch, AI summaries, research)
+#     save_button: false         # a "save" button on each result
+#     max_pages: 10000           # automatically saved pages kept; 0: no limit
+#     max_age_days: 365          # automatically saved pages kept this long; 0: forever
+#     max_chars: 50000           # text kept per page
+#     results: 10                # results per page from the index engine
+#     exclude: []                # hosts never saved, e.g. [mail.example.org, bank.example]
+#     allow_public: false        # required to run on a server.public instance

@@ -1,0 +1,125 @@
+#+title: The personal index
+#+description: The index module: a local full-text index (SQLite FTS5) of the pages libresearch reads, searchable as the engine "index"; capture, the save button, configuration, privacy, the CLI and the road to org notes
+#+authors: Zach Podbielniak
+#+categories: libresearch documentation
+#+created: 2026-11-01T00:00:00-04:00
+#+updated: 2026-11-01T00:00:00-04:00
+#+version: 0.4.0
+
+* Overview
+The =index= module keeps a *personal index*: a full-text index, on your machine, of the pages libresearch has read for you. It becomes an engine of its own, =index=, so pages you already read come back in later web, news and code searches, ranked with the other engines' results.
+
+Like the AI modules it is off twice over:
+- it is only *built* with =make INDEX=1= (it links SQLite; nothing else does), and
+- it is only *loaded* when the configuration says =modules.index.enabled: true= (an opt-in module, see [[file:plugins.org][plugins.org]]).
+
+* Building and enabling
+Fedora package: =sqlite-devel= (FTS5 is part of Fedora's SQLite).
+#+begin_src sh
+make INDEX=1                    # builds build/release/modules/index.so
+make INDEX=1 tests              # adds test-index
+make AI=1 INDEX=1               # together with the AI modules
+#+end_src
+=data/default-config.yaml= (=libresearch config defaults=) has a commented =index= block. Uncomment it with the =modules:= line above it:
+#+begin_src yaml
+modules:
+  index:
+    enabled: true
+#+end_src
+=libresearch modules= shows it =active=; the daemon logs =index: personal index at ~/.local/share/libresearch/index.db (saving pages read)=.
+
+* What gets saved
+Pages enter the index two ways, and both are configurable.
+
+| How | Setting | Default | What it covers |
+|-----+---------+---------+----------------|
+| automatically | =auto_save= | =true= | every page libresearch reads: =libresearch fetch=, =/api/v1/fetch=, the =ai= module's summaries (the top =read_pages=) and deep research (every page it reads) |
+| on purpose | =save_button= | =false= | a *save* button on each result of the results page; it reads the page (through the SSRF guard) and saves it. Also =libresearch index add URL= |
+
+What is *not* saved: the results of a search (titles and snippets of pages you never opened), and the pages you click. Result links go straight to the page, as they always have; libresearch never learns which you opened, and the index does not change that.
+
+A page is stored as its URL, title, description and readable text (the same extraction as =libresearch fetch=, cut to =max_chars=). Saving a page again updates it. A page saved on purpose stays marked so, even if it is read again later.
+
+=exclude= lists hosts never saved (a host covers its subdomains): your mail, bank or intranet, for instance. Only http(s) pages are saved.
+
+* Searching it
+The engine =index= ("Personal index") serves the =web=, =news= and =code= categories and takes part in every search there, like any engine:
+- results are fused by rank with the other engines' (=engines.index.weight= raises or lowers its say; =engines.index.enabled: false= keeps the index but leaves it out of searches);
+- a page found by the index and by a web engine merges into one result carrying both engine chips;
+- =libresearch search -e index QUERY= (or =&engines=index=) searches only the index.
+
+Matching is SQLite FTS5 with the Porter stemmer ("emit" finds "emitted") and diacritics folded. Every word of the query must appear; the query is never interpreted as FTS5 syntax. Ranking is bm25 with the title weighted 10, the description 4 and the text 1. Snippets come from the best-matching part of the page. Index results carry =extra.indexed= (the date it was saved or last read) and =extra.saved: yes= for pages saved on purpose.
+
+The search runs locally on the search's main loop (=LrsEngineClass.search_local=); with thousands of pages a query takes milliseconds.
+
+* Configuration (modules.index)
+| Key | Default | Meaning |
+|-----+---------+---------|
+| =enabled= | =false= | load the module |
+| =path= | =""= | the database; empty: =$XDG_DATA_HOME/libresearch/index.db= (=~/= expanded) |
+| =auto_save= | =true= | save every page libresearch reads |
+| =save_button= | =false= | a "save" button on each result |
+| =max_pages= | =10000= | automatically saved pages kept (the least recently read go first); =0=: no limit |
+| =max_age_days= | =365= | automatically saved pages not read again for this long are removed; =0=: forever |
+| =max_chars= | =50000= | characters of text kept per page (500-1000000) |
+| =results= | =10= | results per page from the engine (1-50) |
+| =exclude= | =[]= | host names never saved, with their subdomains |
+| =allow_public= | =false= | run on a =server.public= instance |
+Pruning by =max_pages= and =max_age_days= runs at start and every hour, and never touches pages saved on purpose: those stay until you forget them. Unknown keys and bad values keep the module inactive with an error naming the key (=libresearch modules=).
+
+* Privacy
+The index is browsing history in plain text on disk. It is treated that way:
+- the database file is created mode =0600= in a =0700= directory (SQLite's WAL files take the same mode);
+- it is never sent anywhere; the engine answers locally;
+- on a =server.public= instance the module refuses to start unless =allow_public: true=, because one index shared by every visitor would show each of them what the others read;
+- =exclude= keeps sensitive sites out from the start; =libresearch index forget= removes a page or a whole site; =libresearch index purge= removes everything and compacts the file, so the text does not linger in free pages or the WAL;
+- automatically saved pages age out (=max_age_days=, =max_pages=).
+
+Combined with the =ai= module, every page a summary or deep research reads is saved. That is the point (research you did once is findable again), but it means hosted AI providers are not the only place those pages go: they are also on your disk.
+
+* The command line
+=libresearch index= works on this machine's index (not with =--server=); the module must be enabled in the configuration the CLI reads.
+#+begin_src sh
+libresearch index stats                       # "123 pages (7 saved on purpose) in ~/.local/share/libresearch/index.db"
+libresearch index add https://docs.gtk.org/gobject/concepts.html    # read and save on purpose
+libresearch index forget https://example.org/private-page           # one page
+libresearch index forget example.org                                # every page on the site and its subdomains
+libresearch index purge                                             # everything
+libresearch search -e index gobject signals                         # search only the index
+#+end_src
+=libresearch fetch URL= saves the page too when =auto_save= is on. The daemon and the CLI can use the database at the same time (WAL mode, a short busy timeout).
+
+* The save button
+With =save_button: true= every result's facts row ends in a small *save* button, or *saved* when the page is already in the index. It posts to =/x/index/save= (htmx swaps in the answer; without JavaScript it is a plain form post), which reads the page through the SSRF guard and saves it on purpose.
+
+| Action | Method | Answers |
+|--------+--------+---------|
+| =/x/index/save= | POST =url= | =saved=, or =not saved= with the reason in its title: =400= not an http(s) URL, =403= excluded host, =404= button turned off, =405= not POST, =502= the page could not be read |
+
+* How it works
+1. *Store* (=modules/index/index-store.c=): one SQLite database with a =documents= table and an external-content FTS5 table (=documents_fts=) over title, description and body, kept in step by triggers. =PRAGMA user_version= records the schema; a database from a newer libresearch is refused, never rewritten.
+2. *Capture*: =LrsContext::page-read= is emitted whenever =lrs_context_fetch_async()= reads a page, whoever asked; the module saves it when =auto_save= is on.
+3. *Engine* (=modules/index/index-engine.c=): an =LrsEngine= with =search_local=, contributed through =LrsEngineProvider=. The search service runs local engines from an idle callback instead of sending HTTP, and never caches their answers.
+4. *Save button*: the module is an =LrsWebExtension= with =render_result_actions= (HTML appended to each result's facts row) and the =save= action.
+5. *CLI*: the module's action signals =stats=, =save-page=, =forget= and =purge=, emitted by =libresearch index= through GObject, so the CLI links nothing of the module.
+
+#+begin_src sql
+CREATE TABLE documents (
+  id INTEGER PRIMARY KEY,
+  source TEXT NOT NULL DEFAULT 'web',   -- 'web' today; 'org' for org notes later
+  uri TEXT NOT NULL UNIQUE,             -- the URL; file:///...#heading for a note
+  title TEXT, description TEXT, body TEXT,
+  origin TEXT NOT NULL DEFAULT 'auto',  -- 'auto' (read) or 'save' (on purpose)
+  saved_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
+#+end_src
+
+* Org notes (planned)
+The schema already carries a =source= column so other kinds of documents can live beside web pages without a migration. The plan for org notes:
+- a configured list of directories (e.g. =~/Documents/notes=) scanned for =*.org= files, each heading (or each file) a document with =source: org= and a =file:///path.org#heading= URI;
+- re-indexing by modification time, so only changed files are read again; a deleted file removes its documents;
+- org markup reduced to text for the index (=#+title:= as the title, =#+description:= as the description), with the outline path kept for the result's breadcrumb;
+- results opening in cmacs (an =org-protocol= or =emacsclient= link) rather than the browser.
+None of this is built yet; =source= values other than =web= are reserved for it. =lrs_index_store_put()= already takes the source.
+
+* Testing
+=make INDEX=1 tests= runs =test-index=: the match expression (no FTS5 syntax from queries), the store (file mode, ranking, stemming, paging, origins, pruning by age and count, forgetting by URL and by host, purging so the text leaves the file, refusing a newer schema), the module loaded as =index.so= in a real context (capture through =page-read=, the engine through the search service, the action signals, =auto_save: false=, =exclude=, configuration refusals and public instances), the save button in a real libresearchd (form, save, "saved", the index answering, refusals) and =libresearch index= as a subprocess. =test-modules= covers =search_local= in the default build with a local engine in the test module.

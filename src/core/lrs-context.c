@@ -47,6 +47,14 @@ struct _LrsContext
 
 G_DEFINE_FINAL_TYPE(LrsContext, lrs_context, G_TYPE_OBJECT)
 
+enum
+{
+	SIGNAL_PAGE_READ,
+	N_SIGNALS
+};
+
+static guint signals[N_SIGNALS];
+
 static void
 lrs_context_dispose(GObject *object)
 {
@@ -82,6 +90,21 @@ lrs_context_class_init(LrsContextClass *klass)
 
 	object_class->dispose = lrs_context_dispose;
 	object_class->finalize = lrs_context_finalize;
+
+	/**
+	 * LrsContext::page-read:
+	 * @self: the context
+	 * @page: the extracted page (its @url is the requested page, also
+	 *   when a Wayback Machine snapshot was read)
+	 *
+	 * Emitted whenever lrs_context_fetch_async() (or the archive
+	 * variant) read a page successfully, whoever asked: `libresearch
+	 * fetch`, /api/v1/fetch, the ai module's summaries and deep
+	 * research. The index module saves pages from it.
+	 */
+	signals[SIGNAL_PAGE_READ] = g_signal_new("page-read", G_TYPE_FROM_CLASS(klass), G_SIGNAL_RUN_LAST,
+	                                         0, NULL, NULL, NULL, G_TYPE_NONE, 1,
+	                                         LRS_TYPE_EXTRACT_RESULT | G_SIGNAL_TYPE_STATIC_SCOPE);
 }
 
 static void
@@ -897,6 +920,7 @@ on_snapshot_fetched(
 	}
 	extracted->archive_url = g_steal_pointer(&job->archive_url);
 	extracted->archived_at = g_steal_pointer(&job->archived_at);
+	g_signal_emit(self, signals[SIGNAL_PAGE_READ], 0, extracted);
 	g_task_return_pointer(task, extracted, (GDestroyNotify)lrs_extract_result_unref);
 }
 
@@ -1018,6 +1042,7 @@ on_page_fetched(
 		g_task_return_error(task, error);
 		return;
 	}
+	g_signal_emit(self, signals[SIGNAL_PAGE_READ], 0, extracted);
 	g_task_return_pointer(task, extracted, (GDestroyNotify)lrs_extract_result_unref);
 }
 

@@ -8,8 +8,8 @@
 
 PROJECT_NAME  := libresearch
 VERSION_MAJOR := 0
-VERSION_MINOR := 3
-VERSION_MICRO := 3
+VERSION_MINOR := 4
+VERSION_MICRO := 0
 VERSION       := $(VERSION_MAJOR).$(VERSION_MINOR).$(VERSION_MICRO)
 API_VERSION   := 1.0
 LIB_NAME      := libresearch-$(API_VERSION)
@@ -143,6 +143,25 @@ ifeq ($(AI),1)
                   $(shell $(PKG_CONFIG) --cflags $(AI_PKG_DEPS) 2>/dev/null)
     AI_PKG_LIBS := $(shell $(PKG_CONFIG) --libs $(AI_PKG_DEPS) 2>/dev/null)
     AI_LIBS    := $(AI_GLIB_LIB)
+endif
+
+# ---------------------------------------------------------------------------
+# Optional personal index module (INDEX=1): a local full-text index of the
+# pages libresearch reads, searchable as the engine "index" (SQLite FTS5).
+# Off by default; nothing links SQLite without it.
+#
+# Fedora package: sqlite-devel
+# ---------------------------------------------------------------------------
+
+INDEX ?= 0
+INDEX_PKG_DEPS := sqlite3
+
+ifeq ($(INDEX),1)
+    ifneq ($(filter-out $(SKIP_DEP_CHECK_GOALS),$(or $(MAKECMDGOALS),all)),)
+        $(foreach dep,$(INDEX_PKG_DEPS),$(call check_dep,$(dep)))
+    endif
+    CFLAGS_INDEX   := $(shell $(PKG_CONFIG) --cflags $(INDEX_PKG_DEPS) 2>/dev/null)
+    INDEX_PKG_LIBS := $(shell $(PKG_CONFIG) --libs $(INDEX_PKG_DEPS) 2>/dev/null)
 endif
 
 # ---------------------------------------------------------------------------

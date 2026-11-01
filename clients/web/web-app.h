@@ -175,6 +175,13 @@ web_ext_render_panels(
 );
 
 void
+web_ext_render_result_actions(
+	GString    *out,
+	WebApp     *app,
+	LrsResult  *result
+);
+
+void
 web_ext_append_css(
 	GString  *css,
 	WebApp   *app
