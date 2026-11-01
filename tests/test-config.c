@@ -210,7 +210,10 @@ test_dump_redacts(void)
 	g_autofree gchar *raw = NULL;
 
 	lrs_config_load_data(config, "api:\n  tokens: [s3cret-token]\nproxy:\n  url: socks5://user:pw@127.0.0.1:9050\n"
-	                     "lenses:\n  block: [pinterest.com]\n", -1, "secrets", NULL);
+	                     "lenses:\n  block: [pinterest.com]\n"
+	                     "engines:\n  forgejo:\n    token: fj-inline-secret\n"
+	                     "  fj-work:\n    base: forgejo\n    token_env: FJ_WORK_TOKEN\n"
+	                     "modules:\n  decide:\n    api_key: decide-secret\n", -1, "secrets", NULL);
 	dump = lrs_config_dump(config, TRUE);
 	raw = lrs_config_dump(config, FALSE);
 	g_assert_null(strstr(dump, "s3cret-token"));
@@ -218,6 +221,180 @@ test_dump_redacts(void)
 	g_assert_nonnull(strstr(dump, "<redacted>"));
 	g_assert_nonnull(strstr(dump, "pinterest.com"));
 	g_assert_nonnull(strstr(raw, "s3cret-token"));
+	/* secrets in free-form sections, by name; where a secret is, is kept */
+	g_assert_null(strstr(dump, "fj-inline-secret"));
+	g_assert_null(strstr(dump, "decide-secret"));
+	g_assert_nonnull(strstr(dump, "FJ_WORK_TOKEN"));
+	g_assert_nonnull(strstr(raw, "fj-inline-secret"));
+}
+
+/* Writes @contents to a fresh file in the isolated home; returns its path. */
+static gchar *
+write_home_file(
+	const gchar  *name,
+	const gchar  *contents
+){
+	gchar *path = g_build_filename(g_get_home_dir(), name, NULL);
+	g_autoptr(GError) error = NULL;
+
+	g_assert_cmpint(g_mkdir_with_parents(g_get_home_dir(), 0700), ==, 0);
+	g_file_set_contents(path, contents, -1, &error);
+	g_assert_no_error(error);
+	return path;
+}
+
+/*
+ * An env file the shell also sources: export lines, quoting, comments,
+ * CRLF, non-assignment lines, repeats (last wins). Only the named variable
+ * is returned, and errors never contain a value.
+ */
+static void
+test_env_file(void)
+{
+	g_autofree gchar *path = write_home_file("tokens.env",
+		"# secrets for bash and libresearch\n"
+		"export GITHUB_TOKEN=gh-secret\n"
+		"export  FJ_HOME='single quoted # not a comment'\n"
+		"\texport FJ_WORK=\"a \\\"b\\\" \\$c \\\\ d\"   # trailing comment\n"
+		"PLAIN=x\\ y\r\n"
+		"export ONLY_NAME\n"
+		"alias ll='ls -l'\n"
+		"if [ -n \"$X\" ]; then FOO=1; fi\n"
+		"REPEAT=first\n"
+		"REPEAT=second\n"
+		"CONCAT='a'\"b\"c\n"
+		"EMPTY=\n"
+		"BROKEN='never closed\n");
+	struct { const gchar *name; const gchar *value; } cases[] = {
+		{ "GITHUB_TOKEN", "gh-secret" },
+		{ "FJ_HOME", "single quoted # not a comment" },
+		{ "FJ_WORK", "a \"b\" $c \\ d" },
+		{ "PLAIN", "x y" },
+		{ "REPEAT", "second" },
+		{ "CONCAT", "abc" },
+		{ "EMPTY", "" },
+	};
+	guint i;
+
+	for (i = 0; i < G_N_ELEMENTS(cases); i++) {
+		g_autofree gchar *value = NULL;
+		g_autoptr(GError) error = NULL;
+
+		g_assert_true(lrs_env_file_lookup(path, cases[i].name, &value, &error));
+		g_assert_no_error(error);
+		g_assert_cmpstr(value, ==, cases[i].value);
+	}
+
+	/* "~/" is the home directory */
+	{
+		g_autofree gchar *value = NULL;
+
+		g_assert_true(lrs_env_file_lookup("~/tokens.env", "FJ_HOME", &value, NULL));
+		g_assert_cmpstr(value, ==, "single quoted # not a comment");
+	}
+
+	/* absent, assigned only inside other syntax, malformed, bad name */
+	{
+		const gchar *missing[] = { "ONLY_NAME", "FOO", "NOPE", "ll" };
+
+		for (i = 0; i < G_N_ELEMENTS(missing); i++) {
+			g_autofree gchar *value = NULL;
+			g_autoptr(GError) error = NULL;
+
+			g_assert_false(lrs_env_file_lookup(path, missing[i], &value, &error));
+			g_assert_nonnull(error);
+			g_assert_null(value);
+		}
+	}
+	{
+		g_autofree gchar *value = NULL;
+		g_autoptr(GError) error = NULL;
+
+		g_assert_false(lrs_env_file_lookup(path, "BROKEN", &value, &error));
+		g_assert_error(error, LRS_ERROR, LRS_ERROR_CONFIG);
+		g_assert_nonnull(strstr(error->message, "line 13"));
+		g_assert_null(strstr(error->message, "never closed"));
+	}
+	{
+		g_autoptr(GError) error = NULL;
+		gchar *value = NULL;
+
+		g_assert_false(lrs_env_file_lookup(path, "1BAD", &value, &error));
+		g_assert_error(error, LRS_ERROR, LRS_ERROR_CONFIG);
+		g_clear_error(&error);
+		g_assert_false(lrs_env_file_lookup("~/no-such.env", "X", &value, &error));
+		g_assert_error(error, LRS_ERROR, LRS_ERROR_CONFIG);
+	}
+}
+
+/* Resolves a credential from a YAML snippet's "x" mapping. */
+static gboolean
+resolve_yaml(
+	const gchar  *yaml,
+	gchar       **out,
+	GError      **error
+){
+	g_autoptr(YamlParser) parser = yaml_parser_new();
+
+	g_assert_true(yaml_parser_load_from_data(parser, yaml, -1, NULL));
+	return lrs_secret_resolve(yaml_node_get_mapping(yaml_parser_get_root(parser)), "token",
+	                          "engines.x", out, error);
+}
+
+/* token, token_file, token_env with and without token_env_file. */
+static void
+test_secret_resolve(void)
+{
+	g_autofree gchar *file = write_home_file("fj.token", "  file-secret\n");
+	g_autofree gchar *env = write_home_file("fj.env", "export OTHER=1\nexport FJ=env-file-secret\n");
+	gchar *value = NULL;
+	g_autoptr(GError) error = NULL;
+
+	g_assert_true(resolve_yaml("token: inline\n", &value, &error));
+	g_assert_cmpstr(value, ==, "inline");
+	g_clear_pointer(&value, g_free);
+
+	g_assert_true(resolve_yaml("token_file: ~/fj.token\n", &value, &error));
+	g_assert_cmpstr(value, ==, "file-secret");
+	g_clear_pointer(&value, g_free);
+
+	g_assert_true(resolve_yaml("token_env: FJ\ntoken_env_file: ~/fj.env\n", &value, &error));
+	g_assert_cmpstr(value, ==, "env-file-secret");
+	g_clear_pointer(&value, g_free);
+
+	g_setenv("LRS_TEST_FJ", "process-secret", TRUE);
+	g_assert_true(resolve_yaml("token_env: LRS_TEST_FJ\n", &value, &error));
+	g_assert_cmpstr(value, ==, "process-secret");
+	g_clear_pointer(&value, g_free);
+	g_unsetenv("LRS_TEST_FJ");
+
+	/* nothing (or only empty values) configured is not an error */
+	g_assert_true(resolve_yaml("token: \"\"\nother: 1\n", &value, &error));
+	g_assert_null(value);
+	g_assert_no_error(error);
+
+	/* two sources, env_file alone, unset variable, empty file */
+	{
+		const gchar *bad[] = {
+			"token: a\ntoken_env: FJ\n",
+			"token_env_file: ~/fj.env\n",
+			"token_env: LRS_TEST_UNSET_VAR\n",
+			"token_env: \"bad name\"\n",
+			"token_file: ~/missing.token\n",
+		};
+		guint i;
+
+		for (i = 0; i < G_N_ELEMENTS(bad); i++) {
+			g_assert_false(resolve_yaml(bad[i], &value, &error));
+			g_assert_error(error, LRS_ERROR, LRS_ERROR_CONFIG);
+			g_assert_nonnull(strstr(error->message, "engines.x"));
+			g_assert_null(value);
+			g_clear_error(&error);
+		}
+	}
+	g_free(write_home_file("empty.token", "\n"));
+	g_assert_false(resolve_yaml("token_file: ~/empty.token\n", &value, &error));
+	g_assert_error(error, LRS_ERROR, LRS_ERROR_CONFIG);
 }
 
 static void
@@ -274,6 +451,8 @@ main(
 	g_test_add_func("/config/context-load", test_context_config);
 	g_test_add_func("/config/setters", test_setters);
 	g_test_add_func("/config/dump-redacts", test_dump_redacts);
+	g_test_add_func("/config/env-file", test_env_file);
+	g_test_add_func("/config/secret-resolve", test_secret_resolve);
 	g_test_add_func("/config/copy-restart-diff", test_copy_and_restart_diff);
 	g_test_add_func("/config/generated-drift", test_generated_drift);
 	return g_test_run();

@@ -31,9 +31,22 @@ Unknown keys are errors.
 
 ## Request placeholders
 
-`{query}` (percent-encoded), `{query_raw}`, `{page}`, `{page0}`, `{offset}` (= start + (page-1)*step), `{limit}`, `{lang}` (`en-US`), `{lang_short}` (`en`), `{region}` (`US`), `{lang_underscore}`, `{time_range}`, `{safesearch}`, `{instance}`, `{var.NAME}`/`{NAME}`, `{version}`.
+`{query}` (percent-encoded), `{query_raw}`, `{page}`, `{page0}`, `{offset}` (= start + (page-1)*step), `{limit}`, `{lang}` (`en-US`), `{lang_short}` (`en`), `{region}` (`US`), `{lang_underscore}`, `{time_range}`, `{safesearch}`, `{instance}`, `{var.NAME}`/`{NAME}`, `{version}`, `{token}` (headers only; a header whose placeholder is empty is not sent).
 
 Filters: `{x|urlencode}`, `underscore`, `strip_html`, `lower`, `trim`, `seconds` (3725 → 1:02:05), `date` (UNIX → YYYY-MM-DD); chain with `|`; `{{`/`}}` are literal braces.
+
+## Tokens and more instances
+
+- One token source per engine: `token`, `token_file`, `token_env`, or `token_env` + `token_env_file` (one variable from a shell env file; `export` lines and quoting are understood, nothing is executed). If the token is unreadable, the engine is disabled and the reason is shown.
+- `engines.<new-id>: {base: <engine>, name: ..., instance: ..., token_...}` copies a YAML engine. The copy joins the base's family, and naming the family (`--engines forgejo`, a bang) selects every instance.
+- On `server.public`, an engine with a token needs `allow_public: true`.
+
+```yaml
+engines:
+  forgejo: { instance: https://git.example.org, token_env: FJ_TOKEN, token_env_file: ~/.config/libresearch/tokens.env }
+  fj-work: { base: forgejo, name: Work Forgejo, instance: https://forge.work.example, token_file: ~/.config/libresearch/work.token }
+```
+`!fj` / `!forgejo` search all of them.
 
 ## Field specs
 

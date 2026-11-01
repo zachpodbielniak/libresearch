@@ -1452,6 +1452,47 @@ append_schema_yaml(
 	}
 }
 
+/*
+ * Free-form sections (engines, modules...) are not in the schema, so their
+ * secrets are found by name: any non-empty scalar under one of these keys,
+ * at any depth, is replaced. token_file/token_env name where a secret is,
+ * not the secret, and are left alone.
+ */
+static const gchar * const secret_member_names[] = {
+	"token", "api_key", "password", "secret", NULL
+};
+
+static void
+redact_node(
+	YamlNode  *node
+){
+	guint i;
+
+	if (yaml_node_get_node_type(node) == YAML_NODE_MAPPING) {
+		YamlMapping *map = yaml_node_get_mapping(node);
+
+		for (i = 0; i < yaml_mapping_get_size(map); i++) {
+			const gchar *key = yaml_mapping_get_key(map, i);
+			YamlNode *value = yaml_mapping_get_value(map, i);
+
+			if (g_strv_contains(secret_member_names, key) &&
+			    yaml_node_get_node_type(value) == YAML_NODE_SCALAR) {
+				const gchar *text = yaml_mapping_get_string_member(map, key);
+
+				if (text != NULL && text[0] != '\0')
+					yaml_mapping_set_string_member(map, key, "<redacted>");
+			} else {
+				redact_node(value);
+			}
+		}
+	} else if (yaml_node_get_node_type(node) == YAML_NODE_SEQUENCE) {
+		YamlSequence *seq = yaml_node_get_sequence(node);
+
+		for (i = 0; i < yaml_sequence_get_length(seq); i++)
+			redact_node(yaml_sequence_get_element(seq, i));
+	}
+}
+
 /**
  * lrs_config_dump:
  * @self: a #LrsConfig
@@ -1483,9 +1524,14 @@ lrs_config_dump(
 	if (yaml_mapping_get_size(self->sections) > 0) {
 		g_autoptr(YamlGenerator) gen = yaml_generator_new();
 		g_autoptr(YamlNode) root = yaml_node_new_mapping(self->sections);
+		g_autoptr(YamlNode) copy = NULL;
 		g_autofree gchar *text = NULL;
 
-		yaml_generator_set_root(gen, root);
+		if (redact) {
+			copy = yaml_node_copy(root);
+			redact_node(copy);
+		}
+		yaml_generator_set_root(gen, copy != NULL ? copy : root);
 		text = yaml_generator_to_data(gen, NULL, NULL);
 		if (text != NULL) {
 			g_string_append_c(out, '\n');
@@ -1562,6 +1608,15 @@ lrs_config_generate_defaults(void)
 		"#   yacy:\n"
 		"#     enabled: true\n"
 		"#     instance: http://127.0.0.1:8090\n"
+		"#   forgejo:                       # your Forgejo servers; !fj searches them all\n"
+		"#     instance: https://git.example.org\n"
+		"#     token_env: FORGEJO_TOKEN     # or token / token_file\n"
+		"#     token_env_file: ~/.config/libresearch/tokens.env   # optional; export lines are fine\n"
+		"#   fj-work:                       # another server: any id plus base: forgejo\n"
+		"#     base: forgejo\n"
+		"#     name: Work Forgejo\n"
+		"#     instance: https://forge.work.example\n"
+		"#     token_file: ~/.config/libresearch/fj-work.token\n"
 		"\n# Result lenses: block domains, boost them, or rewrite their host.\n"
 		"# lenses:\n"
 		"#   block: [pinterest.com, quora.com]\n"

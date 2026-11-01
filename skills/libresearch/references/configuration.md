@@ -66,7 +66,8 @@ YAML validated against one schema. Every key has a default; keep only what you c
 ## Free-form sections
 
 ```yaml
-engines:                 # overrides: enabled, weight, timeout_ms, instance, vars, max_results, user_agent
+engines:                 # overrides: enabled, weight, timeout_ms, instance, vars, max_results, user_agent,
+                         #   token/token_file/token_env/token_env_file, allow_public; "base: <id>" adds an instance
   startpage: { enabled: false }
   ddg: { weight: 1.5, timeout_ms: 3000 }
   invidious: { instance: "https://invidious.example.org" }

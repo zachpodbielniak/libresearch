@@ -1,0 +1,29 @@
+# Your own Forgejo (or Gitea) servers. Off until engines.forgejo.instance is
+# set; with a token (token, token_file, token_env [+ token_env_file]) the
+# search also covers the private repositories that token can see. More
+# servers are more engines with "base: forgejo"; !fj and !forgejo search
+# them all (see docs/engines.org, "Forgejo servers").
+id: forgejo
+name: Forgejo
+description: Repositories on your Forgejo or Gitea servers
+homepage: https://forgejo.org
+categories: [code]
+format: json
+url: "{instance}/api/v1/repos/search?q={query}&page={page}&limit=20&sort=updated&order=desc"
+instance: ""
+user_agent: "libresearch/{version}"
+headers:
+  Accept: "application/json"
+  # left out when no token is configured
+  Authorization: "token {token}"
+timeout_ms: 10000
+results: "data"
+fields:
+  url: "html_url"
+  title: "full_name"
+  snippet: "description"
+  published: "updated_at"
+  extra:
+    stars: "stars_count"
+    language: "language"
+    private: "private"

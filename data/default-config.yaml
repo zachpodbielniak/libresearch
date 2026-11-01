@@ -167,6 +167,15 @@ plugins:
 #   yacy:
 #     enabled: true
 #     instance: http://127.0.0.1:8090
+#   forgejo:                       # your Forgejo servers; !fj searches them all
+#     instance: https://git.example.org
+#     token_env: FORGEJO_TOKEN     # or token / token_file
+#     token_env_file: ~/.config/libresearch/tokens.env   # optional; export lines are fine
+#   fj-work:                       # another server: any id plus base: forgejo
+#     base: forgejo
+#     name: Work Forgejo
+#     instance: https://forge.work.example
+#     token_file: ~/.config/libresearch/fj-work.token
 
 # Result lenses: block domains, boost them, or rewrite their host.
 # lenses:
