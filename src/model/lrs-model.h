@@ -44,6 +44,10 @@ G_BEGIN_DECLS
  * @disabled_engines: (nullable) (array zero-terminated=1): never these engine ids
  * @no_cache: bypass cached engine responses
  * @infoboxes: compute infoboxes (only ever done for page 1)
+ * @confidential: set by the search service when an engine it uses is
+ *   confidential (it has a token, or "confidential: true"): the results
+ *   may be private data, so modules that send results to another service
+ *   (a relevance model, an AI summary) leave the search alone
  *
  * A search request. Reference counted; fill it in before submitting it
  * and treat it as immutable once a search holds a reference.
@@ -61,6 +65,7 @@ struct _LrsQuery
 	gchar         **disabled_engines;
 	gboolean        no_cache;
 	gboolean        infoboxes;
+	gboolean        confidential;
 
 	/*< private >*/
 	gint            ref_count;

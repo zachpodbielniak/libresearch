@@ -1,0 +1,30 @@
+# Records in a VENTURE (ERP/CRM) instance, through its command-palette
+# search (GET /api/v1/palette): invoices, companies, contacts, tickets,
+# products... whatever the token's user may read, in the token's default
+# organization. Off until engines.venture.instance and a token are set,
+# and never part of an ordinary search: !venture asks it. More instances
+# with "base: venture" (see docs/engines.org, "VENTURE").
+id: venture
+name: VENTURE
+description: Records in your VENTURE ERP/CRM
+homepage: https://git.podbielniak.com/zachpodbielniak/venture
+categories: [web]
+format: json
+url: "{instance}/api/v1/palette?q={query}"
+instance: ""
+enabled: false
+paging: false
+token_required: true
+confidential: true
+user_agent: "libresearch/{version}"
+headers:
+  Accept: "application/json"
+  Authorization: "Bearer {token}"
+timeout_ms: 5000
+results: "records"
+fields:
+  url: "url"           # "/e/invoice/5", resolved against the instance
+  title: "label"
+  snippet: "{type|label}"
+  extra:
+    type: "type"

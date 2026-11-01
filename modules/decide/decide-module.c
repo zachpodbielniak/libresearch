@@ -233,7 +233,9 @@ filter_async(
 	Job *job;
 	guint i;
 
-	if (!s->relevance || self->decider == NULL || results->len == 0 ||
+	/* confidential results (a token's repositories, business records)
+	 * are never sent to the decision model */
+	if (!s->relevance || self->decider == NULL || results->len == 0 || query->confidential ||
 	    (s->categories & (1u << query->category)) == 0) {
 		g_task_return_boolean(task, TRUE);
 		return;

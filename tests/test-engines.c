@@ -64,6 +64,9 @@ static const ParseCase parse_cases[] = {
 	/* the same API as Codeberg, which runs Forgejo */
 	{ "forgejo", "engines/codeberg.json", "https://forge.example/api/v1/repos/search", LRS_CATEGORY_CODE, 3,
 	  NULL, FALSE, FALSE },
+	/* captured from a `make demo` instance; links resolve against the instance */
+	{ "venture", "engines/venture.json", "https://venture.example/api/v1/palette", LRS_CATEGORY_WEB, 5,
+	  "https://venture.example/e/arbitrage_strategy/4", TRUE, FALSE },
 	{ "crates", "engines/crates.json", "https://crates.io/api/v1/crates", LRS_CATEGORY_CODE, 3,
 	  "https://crates.io/crates/glib", TRUE, FALSE },
 	{ "npm", "engines/npm.json", "https://registry.npmjs.org/-/v1/search", LRS_CATEGORY_CODE, 3,

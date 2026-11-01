@@ -25,6 +25,7 @@ A lone =!= in the query means "lucky": the search runs and the redirect is the f
 | =!img=/=!i=, =!vid=/=!v=, =!news=/=!n=, =!code=/=!c= | search a category |
 | =!github=, =!gitlab=, =!codeberg= | GitHub, GitLab, Codeberg, searched inside libresearch (=!gh=, =!gl=, =!cb= redirect instead) |
 | =!fj=, =!forgejo= | every configured Forgejo server (=engines.forgejo= and each =base: forgejo= instance); see engines.org |
+| =!venture= | records in your configured VENTURE instances (needs =engines.venture.instance= and a token); see engines.org |
 | =!ghr=, =!rs=, =!py=, =!js=, =!pkg= | GitHub repos, crates, PyPI, npm, Arch+Fedora packages, inside libresearch |
 | =!wiki=                 | Wikipedia articles inside libresearch     |
 | =!ddg=, =!sp=, =!b=, =!g= | hand the query to another engine        |

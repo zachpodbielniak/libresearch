@@ -443,6 +443,15 @@ test_web_flow(
 	g_assert_nonnull(strstr(page, "Summarize 2 results with AI"));
 	g_assert_nonnull(strstr(page, ">Deep research: read the top 2 pages</button>"));
 	g_assert_null(strstr(page, "hx-trigger=\"load\""));
+	/* no panel over a confidential engine's results */
+	lrs_engine_set_confidential(lrs_context_get_engine(f->app->context, "fake"), TRUE);
+	{
+		g_autofree gchar *private_page = NULL;
+
+		g_assert_cmpuint(request(f, "GET", "/search?q=secret&engines=fake", NULL, &private_page), ==, 200);
+		g_assert_null(strstr(private_page, "class=\"ai-panel\""));
+	}
+	lrs_engine_set_confidential(lrs_context_get_engine(f->app->context, "fake"), FALSE);
 	g_assert_cmpuint(lrs_test_server_hits(f->server, "/api/chat"), ==, 0);
 	g_assert_cmpuint(request(f, "GET", "/static/themes.css", NULL, &themes), ==, 200);
 	g_assert_nonnull(strstr(themes, "/* from module ai */"));
@@ -1023,6 +1032,18 @@ test_decide_ollama(
 	/* another query is a new decision */
 	other = search_json(f, "glib");
 	g_assert_cmpuint(lrs_test_server_hits(f->server, "/v1/systemone"), ==, 2);
+
+	/* a confidential engine's results (a token's data) are never sent to
+	 * the model: nothing is judged, nothing hidden */
+	lrs_engine_set_confidential(lrs_context_get_engine(f->app->context, "fake"), TRUE);
+	{
+		g_autofree gchar *body = search_json(f, "private");
+		g_autofree gchar *part = results_part(body);
+
+		g_assert_cmpuint(lrs_test_server_hits(f->server, "/v1/systemone"), ==, 2);
+		g_assert_nonnull(strstr(part, "two.example"));
+		g_assert_null(strstr(body, "\"hidden_by\""));
+	}
 }
 
 /* TypeSafe Jev: the key from api_key_file (~ expanded), jev-latest. */

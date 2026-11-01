@@ -117,6 +117,7 @@ It starts from the panel's "Deep research" button, or from the button under a fi
 
 * Privacy and cost
 - The query, the top results and the fetched page text go to the model's provider. With a hosted provider that is a third party; with =ollama= it stays local.
+- A confidential search shows no panel: one that uses an engine with a token, or =!venture=. Its results are never sent to a provider (engines.org, "Confidential engines").
 - Nothing is generated until a visitor presses the button, unless =auto_summary= is on.
 - Conversations are kept in memory only, under a 128-bit random id that only the visitor's page knows; they are never written to disk or logged, and expire after =ttl=.
 - Every summary and question counts against =per_minute= for the client address, and at most =max_busy= answers run at once.

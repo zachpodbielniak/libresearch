@@ -716,7 +716,8 @@ render_panel(
 	Chat *chat;
 	g_autofree gchar *label = NULL;
 
-	if (response->results->len == 0 || response->redirect != NULL)
+	/* confidential results are never sent to the AI provider */
+	if (response->results->len == 0 || response->redirect != NULL || response->query->confidential)
 		return NULL;
 
 	/* a conversation over a snapshot of the results */

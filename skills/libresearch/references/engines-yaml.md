@@ -33,7 +33,7 @@ Unknown keys are errors.
 
 `{query}` (percent-encoded), `{query_raw}`, `{page}`, `{page0}`, `{offset}` (= start + (page-1)*step), `{limit}`, `{lang}` (`en-US`), `{lang_short}` (`en`), `{region}` (`US`), `{lang_underscore}`, `{time_range}`, `{safesearch}`, `{instance}`, `{var.NAME}`/`{NAME}`, `{version}`, `{token}` (headers only; a header whose placeholder is empty is not sent).
 
-Filters: `{x|urlencode}`, `underscore`, `strip_html`, `lower`, `trim`, `seconds` (3725 → 1:02:05), `date` (UNIX → YYYY-MM-DD); chain with `|`; `{{`/`}}` are literal braces.
+Filters: `{x|urlencode}`, `underscore`, `strip_html`, `lower`, `trim`, `seconds` (3725 → 1:02:05), `date` (UNIX → YYYY-MM-DD), `label` (research_note → Research note); chain with `|`; `{{`/`}}` are literal braces.
 
 ## Tokens and more instances
 
@@ -47,6 +47,14 @@ engines:
   fj-work: { base: forgejo, name: Work Forgejo, instance: https://forge.work.example, token_file: ~/.config/libresearch/work.token }
 ```
 `!fj` / `!forgejo` search all of them.
+
+- `token_required: true` keeps an engine off until it has a token. `confidential: true` (implied by any token) marks its searches confidential: the decide and AI modules skip them and no infoboxes run.
+- `venture` searches VENTURE records through `/api/v1/palette`. It needs `instance` and a token, runs only on `!venture`, covers the token's default organization, and returns at most 4 records per type and 24 in all.
+
+```yaml
+engines:
+  venture: { instance: http://127.0.0.1:8747, token_env: VENTURE_TOKEN, token_env_file: ~/.config/libresearch/tokens.env }
+```
 
 ## Field specs
 

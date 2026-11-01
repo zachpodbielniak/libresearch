@@ -484,6 +484,10 @@ test_forgejo_instances(void)
 	g_assert_cmpstr(lrs_test_server_last_auth(server, paths[0]), ==, "token home-secret");
 	g_assert_cmpstr(lrs_test_server_last_auth(server, paths[1]), ==, "token work-secret");
 	g_assert_null(lrs_test_server_last_auth(server, paths[2]));
+	/* a token's repositories are private data; an anonymous server's are not */
+	g_assert_true(response->query->confidential);
+	g_assert_true(lrs_engine_get_confidential(lrs_context_get_engine(context, "fj-work")));
+	g_assert_false(lrs_engine_get_confidential(lrs_context_get_engine(context, "fj-public")));
 
 	/* disabling the family disables every member */
 	g_clear_pointer(&query, lrs_query_unref);
@@ -547,6 +551,113 @@ test_forgejo_misconfigured(void)
 	g_assert_true(lrs_engine_get_enabled(lrs_context_get_engine(public_context, "fj-shared")));
 	g_assert_true(lrs_engine_get_enabled(lrs_context_get_engine(public_context, "fj-anon")));
 	g_log_set_always_fatal((GLogLevelFlags)(G_LOG_FATAL_MASK | G_LOG_LEVEL_WARNING | G_LOG_LEVEL_CRITICAL));
+}
+
+/* A search on @service, waiting on the default context. */
+static LrsSearchResponse *
+search_query_on(
+	LrsSearchService  *service,
+	LrsQuery          *query,
+	GError           **error
+){
+	GAsyncResult *result = NULL;
+	LrsSearchResponse *response;
+
+	lrs_search_service_search_async(service, query, NULL, NULL, lrs_test_store_result, &result);
+	lrs_test_wait(&result);
+	response = lrs_search_service_search_finish(service, result, error);
+	g_object_unref(result);
+	return response;
+}
+
+/*
+ * VENTURE: off until it has an instance and a token, never in an ordinary
+ * search, asked by !venture with "Authorization: Bearer"; record links
+ * are absolute on the instance and the snippet names the record type. A
+ * field template cannot read {$token} into a result.
+ */
+static void
+test_venture(void)
+{
+	g_autoptr(LrsTestServer) server = lrs_test_server_new();
+	g_autoptr(LrsContext) context = NULL;
+	g_autoptr(LrsContext) bare = NULL;
+	g_autoptr(LrsSearchService) service = NULL;
+	g_autoptr(LrsSearchResponse) response = NULL;
+	g_autoptr(LrsQuery) query = NULL;
+	g_autoptr(GError) error = NULL;
+	g_autofree gchar *yaml = NULL;
+	g_autofree gchar *ids = NULL;
+	GAsyncResult *result = NULL;
+	LrsResult *first;
+	guint i;
+
+	/* not configured: no instance, then an instance but no token */
+	bare = lrs_test_context("engines:\n  venture:\n    instance: https://v.example\n");
+	g_assert_nonnull(strstr(lrs_engine_get_disabled_reason(lrs_context_get_engine(bare, "venture")),
+	                        "needs a token"));
+
+	lrs_test_server_add(server, "/api/v1/palette", 200, "application/json",
+		"{\"pages\":[{\"label\":\"Books\",\"url\":\"/accounting\"}],\"types\":[],"
+		"\"records\":[{\"type\":\"invoice\",\"label\":\"INV-5 Bellhaven\",\"url\":\"/e/invoice/5\"},"
+		"{\"type\":\"research_note\",\"label\":\"Bellhaven pricing\",\"url\":\"/e/research_note/2\"}]}");
+	lrs_test_server_add(server, "/leak", 200, "application/json",
+		"{\"results\":[{\"url\":\"https://x.example/\",\"title\":\"t\"}]}");
+	yaml = g_strdup_printf(
+		"engines:\n"
+		"  venture:\n    instance: %s\n    token: vk_test\n"
+		"  leaky:\n    categories: [web]\n    format: json\n    url: \"%s/leak?q={query}\"\n"
+		"    token: vk_other\n    results: results\n"
+		"    fields: { url: \"https://x.example/{$token}\", title: \"{$token}\", snippet: title }\n",
+		lrs_test_server_base(server), lrs_test_server_base(server));
+	context = lrs_test_context(yaml);
+	g_assert_null(lrs_context_get_warnings(context)[0]);
+	service = lrs_search_service_new(context);
+
+	/* configured, but still only for !venture */
+	query = lrs_query_new("bellhaven");
+	ids = selected_ids(service, query);
+	g_assert_null(strstr(ids, "venture"));
+
+	g_clear_pointer(&query, lrs_query_unref);
+	query = lrs_query_new("!venture bellhaven");
+	lrs_search_service_search_async(service, query, NULL, NULL, lrs_test_store_result, &result);
+	lrs_test_wait(&result);
+	response = lrs_search_service_search_finish(service, result, &error);
+	g_object_unref(result);
+	g_assert_no_error(error);
+	g_assert_cmpuint(response->results->len, ==, 2);
+	g_assert_cmpstr(lrs_test_server_last_auth(server, "/api/v1/palette"), ==, "Bearer vk_test");
+	/* business records: no module may send them elsewhere, and the query
+	 * goes to no infobox service */
+	g_assert_true(response->query->confidential);
+	g_assert_false(response->query->infoboxes);
+	g_assert_cmpuint(response->infoboxes->len, ==, 0);
+	for (i = 0; i < response->results->len; i++) {
+		first = g_ptr_array_index(response->results, i);
+		g_assert_true(g_str_has_prefix(first->url, lrs_test_server_base(server)));
+		if (g_str_has_suffix(first->url, "/e/research_note/2"))
+			g_assert_cmpstr(first->snippet, ==, "Research note");
+	}
+
+	/* {$token} in a field template yields nothing: the result is dropped
+	 * or its title is empty, never the token */
+	{
+		const gchar *leaky[] = { "leaky", NULL };
+		g_autoptr(LrsQuery) q = lrs_query_new("x");
+		g_autoptr(LrsSearchResponse) r = NULL;
+
+		lrs_query_set_engines(q, leaky);
+		r = search_query_on(service, q, &error);
+		g_assert_no_error(error);
+		for (i = 0; i < r->results->len; i++) {
+			LrsResult *hit = g_ptr_array_index(r->results, i);
+
+			g_assert_null(strstr(hit->url, "vk_other"));
+			g_assert_true(hit->title == NULL || strstr(hit->title, "vk_other") == NULL);
+		}
+		g_clear_error(&error);
+	}
 }
 
 /*
@@ -642,6 +753,7 @@ main(
 	g_test_add_func("/search/stragglers", test_stragglers);
 	g_test_add_func("/search/forgejo-instances", test_forgejo_instances);
 	g_test_add_func("/search/forgejo-misconfigured", test_forgejo_misconfigured);
+	g_test_add_func("/search/venture", test_venture);
 	g_test_add("/search/all-failed-suspension", Fixture, NULL, fixture_setup,
 	           test_all_failed_and_suspension, fixture_teardown);
 	g_test_add("/search/cache", Fixture, NULL, fixture_setup, test_cache, fixture_teardown);

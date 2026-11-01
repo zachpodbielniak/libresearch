@@ -22,10 +22,11 @@
  *   trim        trim whitespace
  *   seconds     a number of seconds as H:MM:SS / M:SS
  *   date        a UNIX timestamp as YYYY-MM-DD
+ *   label       a machine name as a label: "research_note" -> "Research note"
  */
 
 static const gchar * const known_filters[] = {
-	"urlencode", "underscore", "strip_html", "lower", "trim", "seconds", "date", NULL
+	"urlencode", "underscore", "strip_html", "lower", "trim", "seconds", "date", "label", NULL
 };
 
 /**
@@ -68,6 +69,14 @@ lrs_template_apply_filter(
 			return g_strdup_printf("%" G_GUINT64_FORMAT ":%02u:%02u", total / 3600,
 			                       (guint)((total / 60) % 60), (guint)(total % 60));
 		return g_strdup_printf("%u:%02u", (guint)(total / 60), (guint)(total % 60));
+	}
+	if (g_strcmp0(filter, "label") == 0) {
+		gchar *out = g_strdup(value);
+
+		/* underscores to spaces, the first letter capitalised */
+		g_strdelimit(out, "_", ' ');
+		out[0] = g_ascii_toupper(out[0]);
+		return out;
 	}
 	if (g_strcmp0(filter, "date") == 0) {
 		g_autoptr(GDateTime) dt = NULL;

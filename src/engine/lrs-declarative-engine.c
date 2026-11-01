@@ -80,7 +80,7 @@ static const gchar * const definition_keys[] = {
 	"vars", "instance", "results", "fields", "unwrap", "block_markers",
 	"empty_markers", "expect_markers", "namespaces", "max_results", "user_agent",
 	"enabled", "weight", "timeout_ms",
-	"token", "token_file", "token_env", "token_env_file", "allow_public", NULL
+	"token", "token_file", "token_env", "token_env_file", "allow_public", "token_required", "confidential", NULL
 };
 
 /* Keys an engines.<id> override may use on a built-in engine. */
@@ -125,6 +125,7 @@ struct _LrsDeclarativeEngine
 	gchar        *token_error;      /* why the configured token could not be read */
 	gboolean      allow_public;     /* a token may be used on a server.public instance */
 	gboolean      default_enabled;  /* the definition's "enabled" */
+	gboolean      token_required;   /* off until a token is configured */
 };
 
 G_DEFINE_FINAL_TYPE(LrsDeclarativeEngine, lrs_declarative_engine, LRS_TYPE_ENGINE)
@@ -676,6 +677,14 @@ check_required_vars(
 		lrs_engine_set_disabled_reason(LRS_ENGINE(self), self->token_error);
 		return;
 	}
+	if (self->token_required && self->token == NULL) {
+		g_autofree gchar *reason = g_strdup_printf(
+			"needs a token: engines.%s.token, token_file or token_env",
+			lrs_engine_get_id(LRS_ENGINE(self)));
+
+		lrs_engine_set_disabled_reason(LRS_ENGINE(self), reason);
+		return;
+	}
 	/* configured now: back to what the definition says (an override's
 	 * own "enabled" is applied after this by the caller) */
 	if (lrs_engine_get_disabled_reason(LRS_ENGINE(self)) != NULL) {
@@ -723,6 +732,8 @@ load_token(
 		memset(self->token, 0, strlen(self->token));
 	g_free(self->token);
 	self->token = g_steal_pointer(&token);
+	/* what a token can see is the owner's, not the public's */
+	lrs_engine_set_confidential(LRS_ENGINE(self), TRUE);
 	return TRUE;
 }
 
@@ -887,6 +898,24 @@ lrs_declarative_engine_new(
 	if (!lrs_engine_configure(LRS_ENGINE(self), definition, error))
 		return NULL;
 	self->default_enabled = lrs_engine_get_enabled(LRS_ENGINE(self));
+	if ((text = yaml_mapping_get_string_member(definition, "token_required")) != NULL) {
+		if (g_ascii_strcasecmp(text, "true") == 0 || g_ascii_strcasecmp(text, "yes") == 0)
+			self->token_required = TRUE;
+		else if (g_ascii_strcasecmp(text, "false") != 0 && g_ascii_strcasecmp(text, "no") != 0) {
+			g_set_error(error, LRS_ERROR, LRS_ERROR_CONFIG,
+			            "engine '%s': token_required must be true or false", id);
+			return NULL;
+		}
+	}
+	if ((text = yaml_mapping_get_string_member(definition, "confidential")) != NULL) {
+		if (g_ascii_strcasecmp(text, "true") == 0 || g_ascii_strcasecmp(text, "yes") == 0)
+			lrs_engine_set_confidential(LRS_ENGINE(self), TRUE);
+		else if (g_ascii_strcasecmp(text, "false") != 0 && g_ascii_strcasecmp(text, "no") != 0) {
+			g_set_error(error, LRS_ERROR, LRS_ERROR_CONFIG,
+			            "engine '%s': confidential must be true or false", id);
+			return NULL;
+		}
+	}
 	if (!load_token(self, definition, error))
 		return NULL;
 	self->definition = yaml_mapping_ref(definition);
@@ -1312,7 +1341,10 @@ lookup_item_var(
 ){
 	ItemScope *scope = user_data;
 
-	/* "{$lang_short}" and friends reach the query's variables */
+	/* "{$lang_short}" and friends reach the query's variables; never the
+	 * token, which would end up in a result */
+	if (g_strcmp0(name, "$token") == 0)
+		return NULL;
 	if (name[0] == '$')
 		return scope->query != NULL ? lookup_query_var(name + 1, scope->query) : NULL;
 	if (scope->item != NULL)
