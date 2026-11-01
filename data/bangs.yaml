@@ -12,9 +12,7 @@ bangs:
   - { trigger: osm, name: OpenStreetMap, url: "https://www.openstreetmap.org/search?query={query}" }
   - { trigger: yt, name: YouTube, url: "https://www.youtube.com/results?search_query={query}" }
   - { trigger: gh, name: GitHub, url: "https://github.com/search?q={query}&type=repositories" }
-  - { trigger: github, name: GitHub, url: "https://github.com/search?q={query}&type=repositories" }
   - { trigger: gl, name: GitLab, url: "https://gitlab.com/search?search={query}" }
-  - { trigger: gitlab, name: GitLab, url: "https://gitlab.com/search?search={query}" }
   - { trigger: cb, name: Codeberg, url: "https://codeberg.org/explore/repos?q={query}" }
   - { trigger: so, name: Stack Overflow, url: "https://stackoverflow.com/search?q={query}" }
   - { trigger: mdn, name: MDN, url: "https://developer.mozilla.org/en-US/search?q={query}" }
@@ -44,6 +42,9 @@ bangs:
   - { trigger: c, name: Code, category: code }
   # single engines inside libresearch
   - { trigger: ghr, name: GitHub repositories, category: code, engines: [github] }
+  # forges by full name search inside libresearch; !gh !gl !cb redirect
+  - { trigger: github, name: GitHub repositories, category: code, engines: [github] }
+  - { trigger: gitlab, name: GitLab projects, category: code, engines: [gitlab] }
   - { trigger: codeberg, name: Codeberg repositories, category: code, engines: [codeberg] }
   - { trigger: rs, name: Rust crates, category: code, engines: [crates] }
   - { trigger: py, name: Python packages, category: code, engines: [pypi] }
