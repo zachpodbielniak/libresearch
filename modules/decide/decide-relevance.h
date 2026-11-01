@@ -11,17 +11,20 @@ G_BEGIN_DECLS
 
 /**
  * LrsRelevancePolicy:
- * @drop_below: results whose probability is below this are removed
+ * @drop_below: results whose probability is below this are hidden
  * @demote: scale the score of kept results by their probability
  * @annotate: record the probability as extra.relevance
+ * @hidden_by: (nullable): the name hidden results are marked with
+ *   (lrs_result_hide()), e.g. "Jev"; %NULL reads "decide"
  *
  * What a relevance answer does to a result.
  */
 typedef struct
 {
-	gdouble   drop_below;
-	gboolean  demote;
-	gboolean  annotate;
+	gdouble       drop_below;
+	gboolean      demote;
+	gboolean      annotate;
+	const gchar  *hidden_by;
 } LrsRelevancePolicy;
 
 AiDecisionRequest *

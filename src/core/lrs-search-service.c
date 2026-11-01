@@ -23,7 +23,8 @@
  *      cached response is used when fresh
  *   6. infobox providers run concurrently with the engines (page 1 only)
  *   7. merge with weighted reciprocal-rank fusion, apply the lens, run
- *      module result filters, sort, cut to the page size
+ *      module result filters, sort, cut to the page size (results a
+ *      filter hid are kept apart in response->hidden)
  *
  * Partial failure is normal: the response carries a status per engine.
  * Only invalid input, an empty engine selection or cancellation complete
@@ -254,10 +255,18 @@ finish_search(
 	}
 	lrs_ranker_sort(merged);
 
+	/* results a filter hid go to their own list, so every surface can
+	 * say what was hidden and why; they do not use up the page size */
 	limit = query->limit > 0 ? query->limit :
 		(guint)lrs_config_get_int(config, "search.results_per_page");
-	for (i = 0; i < merged->len && i < limit; i++)
-		g_ptr_array_add(response->results, lrs_result_ref(g_ptr_array_index(merged, i)));
+	for (i = 0; i < merged->len; i++) {
+		LrsResult *r = g_ptr_array_index(merged, i);
+
+		if (r->hidden_by != NULL)
+			g_ptr_array_add(response->hidden, lrs_result_ref(r));
+		else if (response->results->len < limit)
+			g_ptr_array_add(response->results, lrs_result_ref(r));
+	}
 
 	for (i = 0; i < op->infoboxes->len; i++) {
 		LrsInfobox *box = g_ptr_array_index(op->infoboxes, i);

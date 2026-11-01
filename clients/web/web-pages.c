@@ -504,6 +504,31 @@ page_link(
 	return web_escape(href);
 }
 
+/*
+ * Results a filter hid (decide's "not about the query"), behind a
+ * <details> toggle so the filtering is never silent and works without
+ * JavaScript. Each card carries its relevance as the reason.
+ */
+static void
+render_hidden(
+	GString            *out,
+	WebApp             *app,
+	LrsSearchResponse  *response,
+	WebPrefs           *prefs
+){
+	g_autofree gchar *raw = lrs_search_response_describe_hidden(response);
+	g_autofree gchar *label = NULL;
+	guint i;
+
+	if (raw == NULL || response->query->category == LRS_CATEGORY_IMAGES)
+		return;
+	label = web_escape(raw);
+	g_string_append_printf(out, "<details class=\"hidden-results\"><summary>Show the %s</summary>", label);
+	for (i = 0; i < response->hidden->len; i++)
+		render_result(out, app, g_ptr_array_index(response->hidden, i), prefs, response->query->text);
+	g_string_append(out, "</details>\n");
+}
+
 /* The results list plus the "more" control; also the htmx fragment. */
 static void
 render_results_body(
@@ -516,6 +541,7 @@ render_results_body(
 	gboolean images = query->category == LRS_CATEGORY_IMAGES;
 	guint i;
 
+	render_hidden(out, app, response, prefs);
 	if (images)
 		g_string_append(out, "<div class=\"image-grid\">");
 	for (i = 0; i < response->results->len; i++) {
@@ -569,9 +595,17 @@ render_results_page(
 		                     "They may be rate limiting this server; see the engine list for details.</div>");
 	else if (response->results->len == 0 && response->infoboxes->len == 0)
 		g_string_append(out, "<div class=\"notice\">No results.</div>");
-	g_string_append_printf(out, "<p class=\"meta\"><span><strong>%u</strong> results</span>"
-	                       "<span>page %u</span><span>%" G_GINT64_FORMAT " ms</span></p>",
-	                       response->results->len, query->page, response->elapsed_ms);
+	g_string_append_printf(out, "<p class=\"meta\"><span><strong>%u</strong> results</span>",
+	                       response->results->len);
+	{
+		g_autofree gchar *raw = lrs_search_response_describe_hidden(response);
+		g_autofree gchar *hidden = raw != NULL ? web_escape(raw) : NULL;
+
+		if (hidden != NULL)
+			g_string_append_printf(out, "<span class=\"hidden-count\">%s</span>", hidden);
+	}
+	g_string_append_printf(out, "<span>page %u</span><span>%" G_GINT64_FORMAT " ms</span></p>",
+	                       query->page, response->elapsed_ms);
 	render_results_body(out, app, response, prefs);
 	g_string_append(out, "</section><aside>");
 	web_ext_render_panels(out, app, response);

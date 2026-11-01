@@ -211,7 +211,7 @@ plugins:
 #     system_prompt: ""          # empty uses the built-in instructions
 #     workdir: ""                # agent CLI working directory; empty: a private empty dir
 #
-#   # Typed AI decisions on results: drops and demotes results a decision model
+#   # Typed AI decisions on results: hides and demotes results a decision model
 #   # judges irrelevant (docs/decide.org). Built only with `make AI=1`; opt-in.
 #   # Two ready examples: a local Ollama decision model (free, private; run
 #   # `ollama pull tev1` first), or TypeSafe Jev (hosted; results are sent to
@@ -229,9 +229,10 @@ plugins:
 #     ai_config: ""              # extra ai-glib config file (Ollama URL and key)
 #     timeout_ms: 5000           # a slower answer leaves the results unfiltered
 #     relevance: true            # judge each result: is it about what the query wants?
-#     drop_below: 0.15           # remove results judged less likely than this
+#     drop_below: 0.15           # hide results judged less likely than this ("N hidden by Jev")
 #     demote: true               # lower the rank of results the model is unsure about
 #     annotate: false            # show each result's relevance (extra.relevance)
+#     display_name: ""           # who hid results, as shown; empty: the model ("Jev")
 #     categories: [web, news, code]
 #     max_results: 30            # results judged per search (top by rank)
 #     cache_ttl: 86400           # seconds an answer is reused; 0 asks every time

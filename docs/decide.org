@@ -3,13 +3,15 @@
 #+authors: Zach Podbielniak
 #+categories: libresearch documentation
 #+created: 2026-10-28T00:00:00-04:00
-#+updated: 2026-10-28T00:00:00-04:00
-#+version: 0.3.0
+#+updated: 2026-11-01T00:00:00-04:00
+#+version: 0.3.2
 
 * Overview
 The =decide= module asks a *decision model* typed questions about search results and acts on the answers. A decision model does not write text: it returns calibrated probabilities ("is this true?", "which of these?", "how much?"), and libresearch decides what to do with them.
 
-Its first job is a *relevance filter*. For each search, one request asks for every one of the top results: "is this result about what the query is looking for?". Results the model is confident are junk (another meaning of a query word, an unrelated product, SEO spam, a page that only shares a word) are removed; results it is unsure about are moved down; the rest keep their place. On "what is emacs" it removes the video-tool spam some engines return and leaves only pages about Emacs.
+Its first job is a *relevance filter*. For each search, one request asks for every one of the top results: "is this result about what the query is looking for?". Results the model is confident are junk (another meaning of a query word, an unrelated product, SEO spam, a page that only shares a word) are hidden; results it is unsure about are moved down; the rest keep their place. On "what is emacs" it hides the video-tool spam some engines return and leaves only pages about Emacs.
+
+Hiding is never silent. The results page says "2 hidden by Jev" in the line above the results, and a "Show the 2 hidden by Jev" toggle under it lists them dimmed, each with its relevance score as the reason. The JSON API lists them under =hidden= (with =hidden_by=), and the CLI's plain output counts them in its header and lists them at the end. Hidden results do not use up the page size.
 
 Like the =ai= module it is off twice over: built only with =make AI=1=, and run only with =modules.decide.enabled: true= (an opt-in module).
 
@@ -63,9 +65,10 @@ Keep the key file private (=chmod 600=). The generated systemd unit does not car
 | =ai_config= | =""= | extra ai-glib config file (Ollama URL and key) |
 | =timeout_ms= | =5000= | deadline per decision (100-60000); a slower answer leaves the results unfiltered |
 | =relevance= | =true= | run the relevance filter |
-| =drop_below= | =0.15= | remove results judged less likely relevant than this (0-1) |
+| =drop_below= | =0.15= | hide results judged less likely relevant than this (0-1); they are listed behind "N hidden by ..." |
 | =demote= | =true= | scale kept results' scores by =0.25 + 0.75 × probability= |
-| =annotate= | =false= | record the probability as =extra.relevance= (shown under results, and in the JSON API) |
+| =annotate= | =false= | record the probability as =extra.relevance= on every judged result (shown under results, and in the JSON API); hidden results always carry it |
+| =display_name= | =""= | the name hidden results are marked with; empty: the model's first word, capitalised (=jev-latest= reads "Jev", =tev1= "Tev1") |
 | =categories= | =[web, news, code]= | categories filtered (images and videos have little text to judge) |
 | =max_results= | =30= | top results judged per search (1-100); the rest are left alone |
 | =cache_ttl= | =86400= | seconds an answer for (model, query, URL) is reused; =0= asks every time |
@@ -75,10 +78,10 @@ Unknown keys and bad values keep the module inactive with an error naming the ke
 * How it works
 1. The module is an asynchronous result filter (=LrsResultFilter::filter_async=, see [[file:plugins.org][plugins.org]]). It runs after the engines answered and results were merged and lensed, before the final sort; the search waits for it.
 2. It takes the top =max_results= results by score. Answers in the cache are applied at once; the rest go into *one* decision request: the state is the query, the category and the results as =r1=, =r2=, ... (title, URL, up to 300 characters of snippet), and there is one Noul question per result with a description of what counts as relevant and what counts as junk. Questions cannot see each other, so each names its result.
-3. Each probability is cached and applied: below =drop_below= the result is removed; otherwise =demote= scales its score and =annotate= records it.
+3. Each probability is cached and applied: below =drop_below= the result is hidden (=lrs_result_hide()=, marked with =display_name=, its probability recorded as =extra.relevance=) and the search moves it to the response's =hidden= list; otherwise =demote= scales its score and =annotate= records it.
 4. Any failure (no server, no model pulled, a timeout, a bad answer) leaves the results as they were. The search never fails because of the module; the log has a line like =result filter LrsDecideModule: relevance decision failed (...)=.
 
-Thresholds are deliberately conservative: a Noul above 0.7 is a reasonable "yes" and below 0.3 a reasonable "no"; =drop_below: 0.15= removes only what the model is quite sure about and lets demotion handle the uncertain band. Measured on "what is emacs" with =jev-latest=: Emacs pages 0.87-0.98, related topics (Emacs Lisp, Doom Emacs, editor war) 0.39-0.52 and moved down, unrelated spam 0.02 and removed, in about 0.3 s.
+Thresholds are deliberately conservative: a Noul above 0.7 is a reasonable "yes" and below 0.3 a reasonable "no"; =drop_below: 0.15= hides only what the model is quite sure about and lets demotion handle the uncertain band. Measured on "what is emacs" with =jev-latest=: Emacs pages 0.87-0.98, related topics (Emacs Lisp, Doom Emacs, editor war) 0.39-0.52 and moved down, unrelated spam 0.02 and hidden, in about 0.3 s.
 
 * Privacy, cost and speed
 - With =jev= or =laya=, every filtered search sends the query and the top results' titles, URLs and snippets to that service. With =ollama= nothing leaves the machine.
@@ -93,8 +96,8 @@ Thresholds are deliberately conservative: a Noul above 0.7 is a reasonable "yes"
 | "TypeSafe needs an API key" | set =api_key_file= or =TYPESAFE_API_KEY= for the service |
 | log: "relevance decision failed ... model ... not found" | =ollama pull tev1= (or set =model= to one you have) |
 | log: "relevance decision failed ... timed out" | raise =timeout_ms= or lower =max_results= |
-| good results removed | raise the bar for removal by lowering =drop_below= (or set it to =0= and rely on =demote=); =annotate: true= shows the probabilities |
+| good results hidden | open "Show the N hidden by ..." to see them and their scores; lower =drop_below= (or set it to =0= and rely on =demote=) |
 | a change in config has no effect on a repeated query | the answer is cached for =cache_ttl=; search with =nocache=1= on the API, or wait |
 
 * Testing
-=make AI=1 tests= covers the request shape, how answers are applied, backend selection and refusals, both default-config examples, and the whole search path through the real =decide.so= against a fixture =/v1/systemone= server (Ollama and TypeSafe wire paths, caching, failing open). =LIBRESEARCH_TEST_LIVE_AI=1= adds a live check against TypeSafe Jev (needs =TYPESAFE_API_KEY=).
+=make AI=1 tests= covers the request shape, how answers are applied (hidden with the reason, never removed), the =hidden= list in the JSON API and the page's toggle, backend selection and refusals, both default-config examples, and the whole search path through the real =decide.so= against a fixture =/v1/systemone= server (Ollama and TypeSafe wire paths, caching, failing open). =LIBRESEARCH_TEST_LIVE_AI=1= adds a live check against TypeSafe Jev (needs =TYPESAFE_API_KEY=).

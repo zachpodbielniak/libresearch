@@ -192,6 +192,61 @@ test_json_roundtrip(void)
 	g_assert_error(error, LRS_ERROR, LRS_ERROR_PARSE);
 }
 
+/* Hidden results: disclosed in JSON (round trip) and plain text, never in results. */
+static void
+test_hidden_results(void)
+{
+	g_autoptr(LrsSearchResponse) response = sample_response();
+	g_autoptr(LrsResult) junk = lrs_result_new("https://junk.example/", "Junk", NULL);
+	g_autoptr(LrsResult) other = lrs_result_new("https://other.example/", "Other", NULL);
+	g_autoptr(JsonNode) first = NULL;
+	g_autoptr(JsonNode) second = NULL;
+	g_autoptr(LrsSearchResponse) parsed = NULL;
+	g_autoptr(GError) error = NULL;
+	g_autofree gchar *a = NULL;
+	g_autofree gchar *b = NULL;
+	g_autofree gchar *plain = NULL;
+	g_autofree gchar *one = NULL;
+	g_autofree gchar *mixed = NULL;
+
+	g_assert_null(lrs_search_response_describe_hidden(response));
+	lrs_result_hide(junk, "Jev");
+	lrs_result_set_extra(junk, "relevance", "0.04");
+	g_ptr_array_add(response->hidden, lrs_result_ref(junk));
+	one = lrs_search_response_describe_hidden(response);
+	g_assert_cmpstr(one, ==, "1 hidden by Jev");
+
+	first = lrs_search_response_to_json(response, NULL);
+	parsed = lrs_search_response_from_json(first, &error);
+	g_assert_no_error(error);
+	g_assert_cmpuint(parsed->hidden->len, ==, 1);
+	g_assert_cmpstr(((LrsResult *)g_ptr_array_index(parsed->hidden, 0))->hidden_by, ==, "Jev");
+	second = lrs_search_response_to_json(parsed, NULL);
+	a = lrs_json_to_string(first, FALSE);
+	b = lrs_json_to_string(second, FALSE);
+	g_assert_cmpstr(a, ==, b);
+	g_assert_nonnull(strstr(a, "\"hidden_by\":\"Jev\""));
+
+	plain = lrs_serialize_plain(response, NULL, FALSE);
+	g_assert_nonnull(strstr(plain, " results, 1 hidden by Jev, "));
+	g_assert_nonnull(strstr(plain, "- hidden by Jev (relevance 0.04): Junk  https://junk.example/"));
+
+	/* two filters: no single name to give */
+	lrs_result_hide(other, "lens");
+	g_ptr_array_add(response->hidden, lrs_result_ref(other));
+	mixed = lrs_search_response_describe_hidden(response);
+	g_assert_cmpstr(mixed, ==, "2 hidden by filters");
+
+	/* lrs_result_copy keeps the mark; NULL clears it */
+	{
+		g_autoptr(LrsResult) copy = lrs_result_copy(junk);
+
+		g_assert_cmpstr(copy->hidden_by, ==, "Jev");
+		lrs_result_hide(copy, NULL);
+		g_assert_null(copy->hidden_by);
+	}
+}
+
 static void
 test_fields_and_yaml(void)
 {
@@ -306,6 +361,7 @@ main(
 	g_test_add_func("/serialize/golden", test_formats_golden);
 	g_test_add_func("/serialize/json-roundtrip", test_json_roundtrip);
 	g_test_add_func("/serialize/plain-color", test_plain_color);
+	g_test_add_func("/serialize/hidden", test_hidden_results);
 	g_test_add_func("/serialize/fields-yaml", test_fields_and_yaml);
 	g_test_add_func("/serialize/error-document", test_error_document);
 	g_test_add_func("/extract/article", test_extract_article);
