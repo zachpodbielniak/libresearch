@@ -20,10 +20,10 @@ A lone =!= in the query means "lucky": the search runs and the redirect is the f
 |-------------------------+------------------------------------------|
 | =!w=, =!wt=             | Wikipedia, Wiktionary                     |
 | =!aw=, =!man=, =!aur=   | ArchWiki, man pages, AUR                  |
-| =!gh=, =!gl=, =!cb=     | GitHub, GitLab, Codeberg (redirect)       |
+| =!gh=/=!github=, =!gl=/=!gitlab=, =!cb= | GitHub, GitLab, Codeberg (redirect) |
 | =!so=, =!mdn=, =!arxiv= | Stack Overflow, MDN, arXiv                |
 | =!img=/=!i=, =!vid=/=!v=, =!news=/=!n=, =!code=/=!c= | search a category |
-| =!github=, =!gitlab=, =!codeberg= | GitHub, GitLab, Codeberg, searched inside libresearch (=!gh=, =!gl=, =!cb= redirect instead) |
+| =!codeberg=             | Codeberg, searched inside libresearch (=!cb= redirects instead) |
 | =!ghr=, =!rs=, =!py=, =!js=, =!pkg= | GitHub repos, crates, PyPI, npm, Arch+Fedora packages, inside libresearch |
 | =!wiki=                 | Wikipedia articles inside libresearch     |
 | =!ddg=, =!sp=, =!b=, =!g= | hand the query to another engine        |
