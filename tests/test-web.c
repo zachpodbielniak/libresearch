@@ -57,9 +57,22 @@ fixture_setup(
 		extra = extra_owned;
 	}
 	f->engines = lrs_test_server_new();
+	/* "@BASE@": this fixture's engine server */
+	if (extra != NULL && strstr(extra, "@BASE@") != NULL) {
+		g_auto(GStrv) parts = g_strsplit(extra, "@BASE@", -1);
+		gchar *joined = g_strjoinv(lrs_test_server_base(f->engines), parts);
+
+		g_free(extra_owned);
+		extra_owned = joined;
+		extra = extra_owned;
+	}
 	lrs_test_server_add(f->engines, "/fake", 200, "application/json", hostile_json);
 	lrs_test_server_add_fixture(f->engines, "/article", 200, "text/html; charset=utf-8", "pages/article.html");
 	lrs_test_server_add(f->engines, "/img", 200, "image/png", "PNG");
+	lrs_test_server_add(f->engines, "/news", 200, "application/json",
+		"{\"results\":[{\"url\":\"https://news.example/modern-life/"
+		"avowed-racist-h-p-lovecraft-no-longer-representing-world-fantasy-award-and-more-words\","
+		"\"title\":\"A very long news headline\",\"thumb\":\"https://news.example/t.jpg\"}]}");
 	lrs_test_server_add(f->engines, "/not-an-image", 200, "text/html", "<html>an app shell</html>");
 	lrs_test_server_add(f->engines, "/slow-img", 200, "image/png", "PNG");
 	lrs_test_server_set_delay(f->engines, "/slow-img", 1500);
@@ -782,6 +795,31 @@ test_proxy_speed(
 	}
 }
 
+/*
+ * A result with a thumbnail (news, videos) is a flex row; its text column
+ * must be allowed to shrink, or a long unbroken breadcrumb or title pushes
+ * it past the results column and under the sidebar (v0.4.2).
+ */
+static void
+test_media_result_layout(
+	Fixture        *f,
+	gconstpointer   data
+){
+	g_autofree gchar *page = NULL;
+	g_autofree gchar *css = NULL;
+	const gchar *article;
+
+	(void)data;
+	g_assert_cmpuint(get(f, "/search?q=lovecraft&category=news&engines=fake-news", NULL, &page, NULL), ==, 200);
+	article = strstr(page, "<article class=\"result media\">");
+	g_assert_nonnull(article);
+	g_assert_nonnull(strstr(article, "</a><div class=\"media-body\"><div class=\"crumb\">"));
+	g_assert_cmpuint(get(f, "/static/main.css", NULL, &css, NULL), ==, 200);
+	g_assert_nonnull(strstr(css, ".result.media .media-body { flex: 1 1 auto; min-width: 0; }"));
+	g_assert_nonnull(strstr(css, ".result .crumb .path { color: var(--overlay1); white-space: nowrap; overflow: hidden;"
+	                             " text-overflow: ellipsis; }"));
+}
+
 static void
 test_proxy_and_static(
 	Fixture        *f,
@@ -1038,6 +1076,10 @@ main(
 	           test_rate_limit, fixture_teardown);
 	g_test_add("/web/settings", Fixture, NULL, fixture_setup, test_settings_csrf_and_cookies, fixture_teardown);
 	g_test_add("/web/proxy-static", Fixture, NULL, fixture_setup, test_proxy_and_static, fixture_teardown);
+	g_test_add("/web/media-result-layout", Fixture,
+	           "  fake-news:\n    categories: [news]\n    format: json\n    url: \"@BASE@/news?q={query}\"\n"
+	           "    results: results\n    fields: { url: url, title: title, thumbnail: thumb }\n",
+	           fixture_setup, test_media_result_layout, fixture_teardown);
 	g_test_add("/web/proxy-speed", Fixture, "safe_fetch:\n  allow_private: true\n  media_timeout_ms: 500\n",
 	           fixture_setup, test_proxy_speed, fixture_teardown);
 	g_test_add_func("/web/systemd-unit", test_systemd_unit);

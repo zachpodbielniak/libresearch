@@ -285,6 +285,10 @@ nav.tabs a:hover { color: var(--text); background: var(--surface0); text-decorat
 .result.media:hover .thumb img { transform: scale(1.03); }
 .result.media { display: flex; gap: 0.9rem; }
 .result.media .thumb { flex: none; width: 10rem; }
+/* the text column must be allowed to shrink below its content (a flex
+ * item's min-width is auto), or a long unbroken path or title widens it
+ * past the results column and under the sidebar */
+.result.media .media-body { flex: 1 1 auto; min-width: 0; }
 .result.media .thumb { overflow: hidden; border-radius: 0.6rem; }
 .result.media .thumb img { display: block; width: 100%; border-radius: 0.6rem; background: var(--surface0); }
 
