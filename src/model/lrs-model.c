@@ -336,6 +336,7 @@ lrs_result_new(
 	self->title = g_strdup(title != NULL ? title : "");
 	self->snippet = g_strdup(snippet);
 	self->category = LRS_CATEGORY_WEB;
+	self->relevance = -1.0;
 	self->engines = g_ptr_array_new_with_free_func(g_free);
 	self->extra = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_free);
 	return self;
@@ -414,6 +415,7 @@ lrs_result_copy(
 	copy->category = self->category;
 	copy->position = self->position;
 	copy->score = self->score;
+	copy->relevance = self->relevance;
 	for (i = 0; i < self->engines->len; i++)
 		g_ptr_array_add(copy->engines, g_strdup(g_ptr_array_index(self->engines, i)));
 	g_hash_table_iter_init(&iter, self->extra);

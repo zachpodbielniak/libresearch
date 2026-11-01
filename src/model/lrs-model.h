@@ -146,6 +146,8 @@ G_DEFINE_AUTOPTR_CLEANUP_FUNC(LrsQuery, lrs_query_unref)
  * @position: 1-based rank within the first engine that returned it
  * @score: merged relevance score; higher ranks first
  * @extra: (element-type utf8 utf8): engine-specific facts (stars, version, duration)
+ * @relevance: probability (0-1) that the result is about the query, as
+ *   judged by a relevance filter (the decide module); -1 when not judged
  * @hidden_by: (nullable): set by a result filter that hid the result
  *   (see lrs_result_hide()); the search moves it to
  *   #LrsSearchResponse.hidden instead of showing it
@@ -168,6 +170,7 @@ struct _LrsResult
 	guint         position;
 	gdouble       score;
 	GHashTable   *extra;
+	gdouble       relevance;
 	gchar        *hidden_by;
 
 	/*< private >*/

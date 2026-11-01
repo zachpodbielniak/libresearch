@@ -89,6 +89,61 @@ test_prompt(void)
 	g_assert_true(g_str_has_suffix(prompt, "citing them."));
 }
 
+/* Deep research picks judged-relevant pages, or the top ones. */
+static void
+test_research_select(void)
+{
+	g_autoptr(GPtrArray) pool = g_ptr_array_new_with_free_func((GDestroyNotify)lrs_result_unref);
+	g_autoptr(GPtrArray) picked = NULL;
+	gboolean judged = TRUE;
+	guint i;
+
+	for (i = 0; i < 5; i++) {
+		g_autofree gchar *url = g_strdup_printf("https://r%u.example/", i);
+
+		g_ptr_array_add(pool, lrs_result_new(url, url, NULL));
+	}
+	/* nobody judged them: the top pages */
+	picked = lrs_ai_research_select(pool, 3, 0.7, &judged);
+	g_assert_false(judged);
+	g_assert_cmpuint(picked->len, ==, 3);
+	g_assert_true(g_ptr_array_index(picked, 0) == g_ptr_array_index(pool, 0));
+	g_clear_pointer(&picked, g_ptr_array_unref);
+
+	/* judged: only those rated relevant enough, in rank order */
+	((LrsResult *)g_ptr_array_index(pool, 0))->relevance = 0.2;
+	((LrsResult *)g_ptr_array_index(pool, 1))->relevance = 0.95;
+	((LrsResult *)g_ptr_array_index(pool, 2))->relevance = 0.5;
+	((LrsResult *)g_ptr_array_index(pool, 3))->relevance = 0.7;
+	picked = lrs_ai_research_select(pool, 3, 0.7, &judged);
+	g_assert_true(judged);
+	g_assert_cmpuint(picked->len, ==, 2);
+	g_assert_true(g_ptr_array_index(picked, 0) == g_ptr_array_index(pool, 1));
+	g_assert_true(g_ptr_array_index(picked, 1) == g_ptr_array_index(pool, 3));
+	g_clear_pointer(&picked, g_ptr_array_unref);
+
+	/* judged but none good enough: fall back to the top pages */
+	picked = lrs_ai_research_select(pool, 2, 0.99, &judged);
+	g_assert_false(judged);
+	g_assert_cmpuint(picked->len, ==, 2);
+	g_clear_pointer(&picked, g_ptr_array_unref);
+
+	/* the research prompt: page text, or the snippet when unreadable */
+	{
+		g_autoptr(GPtrArray) sources = two_sources();
+		g_autoptr(GPtrArray) excerpts = g_ptr_array_new_with_free_func(g_free);
+		g_autofree gchar *prompt = NULL;
+
+		g_ptr_array_add(excerpts, NULL);
+		g_ptr_array_add(excerpts, g_strdup("page two text"));
+		prompt = lrs_ai_build_research_prompt("my query", sources, excerpts);
+		g_assert_true(g_str_has_prefix(prompt, "Research question: my query\n\nSources:\n[1] One <i>\n"));
+		g_assert_nonnull(strstr(prompt, "\nText of [1] (page not readable; search snippet only):\nfirst\n"));
+		g_assert_nonnull(strstr(prompt, "\nText of [2]:\npage two text\n"));
+		g_assert_nonnull(strstr(lrs_ai_research_system_prompt(), "\"Gaps\""));
+	}
+}
+
 static GObject *
 make_provider(
 	AiProviderType  type
@@ -386,6 +441,7 @@ test_web_flow(
 	g_assert_nonnull(strstr(page, "<aside><section class=\"ai-panel\""));
 	g_assert_nonnull(strstr(page, "<small>ollama \xc2\xb7 test-model</small>"));
 	g_assert_nonnull(strstr(page, "Summarize 2 results with AI"));
+	g_assert_nonnull(strstr(page, ">Deep research: read the top 2 pages</button>"));
 	g_assert_null(strstr(page, "hx-trigger=\"load\""));
 	g_assert_cmpuint(lrs_test_server_hits(f->server, "/api/chat"), ==, 0);
 	g_assert_cmpuint(request(f, "GET", "/static/themes.css", NULL, &themes), ==, 200);
@@ -403,6 +459,7 @@ test_web_flow(
 	g_assert_nonnull(strstr(answer, ">1</a> [7] [l](javascript:alert(1))"));
 	g_assert_null(strstr(answer, "<script>"));
 	g_assert_nonnull(strstr(answer, "class=\"ai-ask\""));
+	g_assert_nonnull(strstr(answer, "class=\"ai-research\" hx-post=\"/x/ai/research\""));
 	g_assert_cmpuint(lrs_test_server_hits(f->server, "/api/chat"), ==, 1);
 	g_assert_cmpuint(lrs_test_server_hits(f->server, "/article"), ==, 1);
 	/* the model saw the numbered results and the page text, with no tools */
@@ -447,6 +504,88 @@ test_web_flow(
 }
 
 /* auto_summary starts on load; no panel for a search without results. */
+/* The conversation id of a chat body ("ai-body-<id>"). */
+static gchar *
+body_id(
+	const gchar  *body
+){
+	const gchar *p = strstr(body, "id=\"ai-body-");
+
+	g_assert_nonnull(p);
+	return g_strndup(p + 12, 32);
+}
+
+/* Deep research: a new conversation that reads its pages in full first. */
+static void
+test_research_flow(
+	Fixture        *f,
+	gconstpointer   data
+){
+	g_autofree gchar *page = NULL;
+	g_autofree gchar *id = NULL;
+	g_autofree gchar *form = NULL;
+	g_autofree gchar *started = NULL;
+	g_autofree gchar *research_id = NULL;
+	g_autofree gchar *answer = NULL;
+	g_autofree gchar *followup = NULL;
+	const gchar *sent;
+
+	(void)data;
+	g_assert_cmpuint(request(f, "GET", "/search?q=gobject&engines=fake", NULL, &page), ==, 200);
+	id = conversation_id(page);
+	form = g_strdup_printf("c=%s", id);
+	g_assert_cmpuint(request(f, "POST", "/x/ai/research", form, &started), ==, 200);
+	research_id = body_id(started);
+	g_assert_cmpstr(research_id, !=, id);
+	answer = poll_until_done(f, research_id);
+
+	/* every source was attempted (read_pages: 1 does not apply), each marked */
+	g_assert_cmpuint(lrs_test_server_hits(f->server, "/article"), ==, 1);
+	g_assert_nonnull(strstr(answer, "Read the top pages:"));
+	g_assert_nonnull(strstr(answer, "guide</a><small class=\"ai-read\">page read</small>"));
+	g_assert_nonnull(strstr(answer, ">Two</a><small class=\"ai-unread\">snippet only</small>"));
+	g_assert_nonnull(strstr(answer, "class=\"ai-cite\""));
+	/* no second research button inside a research conversation */
+	g_assert_null(strstr(answer, "class=\"ai-research\""));
+
+	sent = lrs_test_server_last_body(f->server, "/api/chat");
+	g_assert_nonnull(strstr(sent, "Research question: gobject"));
+	g_assert_nonnull(strstr(sent, "Text of [1]:"));
+	g_assert_nonnull(strstr(sent, "GObject is the object system of GLib."));
+	g_assert_nonnull(strstr(sent, "Gaps"));
+	g_assert_null(strstr(sent, "\"tools\""));
+
+	/* follow-ups keep the research instructions */
+	g_free(form);
+	form = g_strdup_printf("c=%s&message=more", research_id);
+	g_assert_cmpuint(request(f, "POST", "/x/ai/ask", form, NULL), ==, 200);
+	followup = poll_until_done(f, research_id);
+	sent = lrs_test_server_last_body(f->server, "/api/chat");
+	g_assert_nonnull(strstr(sent, "Gaps"));
+	g_assert_nonnull(strstr(sent, "Research question: gobject"));
+	g_assert_cmpuint(lrs_test_server_hits(f->server, "/api/chat"), ==, 2);
+}
+
+/* research: false hides the button and refuses the action. */
+static void
+test_research_off(
+	Fixture        *f,
+	gconstpointer   data
+){
+	g_autofree gchar *page = NULL;
+	g_autofree gchar *id = NULL;
+	g_autofree gchar *form = NULL;
+	g_autofree gchar *refused = NULL;
+
+	(void)data;
+	g_assert_cmpuint(request(f, "GET", "/search?q=gobject&engines=fake", NULL, &page), ==, 200);
+	g_assert_null(strstr(page, "Deep research"));
+	id = conversation_id(page);
+	form = g_strdup_printf("c=%s", id);
+	g_assert_cmpuint(request(f, "POST", "/x/ai/research", form, &refused), ==, 404);
+	g_assert_nonnull(strstr(refused, "Deep research is turned off"));
+}
+
 static void
 test_auto_summary(
 	Fixture        *f,
@@ -457,8 +596,11 @@ test_auto_summary(
 
 	(void)data;
 	g_assert_cmpuint(request(f, "GET", "/search?q=gobject&engines=fake", NULL, &page), ==, 200);
-	g_assert_nonnull(strstr(page, "hx-post=\"/x/ai/start\" hx-swap=\"outerHTML\" hx-trigger=\"load\""));
+	g_assert_nonnull(strstr(page, "hx-post=\"/x/ai/start\" hx-target=\"#ai-actions-"));
+	g_assert_nonnull(strstr(page, "\" hx-swap=\"outerHTML\" hx-trigger=\"load\">"));
 	g_assert_null(strstr(page, "ai-go"));
+	/* deep research is offered under the summary once it is in, not before */
+	g_assert_null(strstr(page, "Deep research"));
 	g_assert_cmpuint(request(f, "GET", "/search?q=%21w+GObject", NULL, &empty), ==, 303);
 }
 
@@ -525,7 +667,7 @@ test_default_config_block(void)
 		g_string_append_printf(yaml, "%s\n", lines[i] + 2);
 		keys++;
 	}
-	g_assert_cmpuint(keys, ==, 20);
+	g_assert_cmpuint(keys, ==, 25);
 	{
 		g_autoptr(LrsConfig) config = NULL;
 		g_autoptr(LrsContext) context = NULL;
@@ -655,6 +797,8 @@ test_decide_apply(void)
 	g_assert_false(lrs_decide_relevance_apply(all, one, 0.5, &policy));
 	g_assert_cmpfloat_with_epsilon(one->score, 0.625, 1e-9);
 	g_assert_cmpstr(lrs_result_get_extra(one, "relevance"), ==, "0.50");
+	/* the probability is kept on the result for deep research */
+	g_assert_cmpfloat_with_epsilon(one->relevance, 0.5, 1e-9);
 	g_assert_false(lrs_decide_relevance_apply(all, one, 7.0, &policy));
 	g_assert_false(lrs_decide_relevance_apply(all, one, -1.0, &policy));
 	g_assert_cmpfloat_with_epsilon(one->score, 0.625, 1e-9);
@@ -1105,11 +1249,15 @@ main(
 	lrs_test_allow_warnings();
 	g_test_add_func("/ai/markdown", test_markdown);
 	g_test_add_func("/ai/prompt", test_prompt);
+	g_test_add_func("/ai/research-select", test_research_select);
 	g_test_add_func("/ai/policy", test_policy);
 	g_test_add_func("/ai/refusals", test_refusals);
 	g_test_add_func("/ai/default-config", test_default_config_block);
 	g_test_add("/ai/web-flow", Fixture, NULL, fixture_setup, test_web_flow, fixture_teardown);
 	g_test_add("/ai/auto-summary", Fixture, "    auto_summary: true\n", fixture_setup, test_auto_summary,
+	           fixture_teardown);
+	g_test_add("/ai/research", Fixture, NULL, fixture_setup, test_research_flow, fixture_teardown);
+	g_test_add("/ai/research-off", Fixture, "    research: false\n", fixture_setup, test_research_off,
 	           fixture_teardown);
 	g_test_add_func("/ai/both-modules", test_both_modules);
 	g_test_add_func("/decide/request", test_decide_request);

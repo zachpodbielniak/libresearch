@@ -37,11 +37,11 @@ Agent CLIs always run in a private empty directory, never auto-approve, never re
 
 ## Keys (modules.ai)
 
-`provider`, `model`, `app` (ai-tui), `ai_config`, `allow_files` (false), `allow_public` (false; required on `server.public`), `auto_summary` (false), `max_results` (8), `read_pages` (3), `page_chars` (4000), `max_tokens` (1024), `timeout` (180 s), `ttl` (3600 s), `max_conversations` (200), `max_turns` (20), `per_minute` (6), `max_busy` (4), `system_prompt`, `workdir`. Unknown keys or bad values keep it inactive with a named error.
+`provider`, `model`, `app` (ai-tui), `ai_config`, `allow_files` (false), `allow_public` (false; required on `server.public`), `auto_summary` (false), `max_results` (8), `read_pages` (3), `page_chars` (4000), `max_tokens` (1024), `timeout` (180 s), `ttl` (3600 s), `max_conversations` (200), `max_turns` (20), `per_minute` (6), `max_busy` (4), `system_prompt`, `workdir`, `research` (true), `research_pages` (6), `research_chars` (12000), `research_min_relevance` (0.7), `research_max_tokens` (3000). Unknown keys or bad values keep it inactive with a named error.
 
 ## Endpoints (htmx, from the panel)
 
-`POST /x/ai/start c=ID`, `GET /x/ai/poll?c=ID`, `POST /x/ai/ask c=ID message=…`. Errors: 404 expired, 400 empty, 409 busy, 429 limits, 503 `max_busy`.
+`POST /x/ai/start c=ID`, `GET /x/ai/poll?c=ID`, `POST /x/ai/ask c=ID message=…`, `POST /x/ai/research c=ID` (deep research: a new conversation that reads the pages decide rated ≥ `research_min_relevance`, else the top `research_pages`, in full, then a structured answer citing every statement with a "Gaps" section; poll it by the id in its `ai-body-ID`). Errors: 404 expired, 400 empty, 409 busy, 429 limits, 503 `max_busy`.
 
 ## Troubleshooting
 
