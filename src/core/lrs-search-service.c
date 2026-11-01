@@ -496,6 +496,42 @@ cache_key_for(
 	return g_strdup_printf("%s %s", soup_message_get_method(message), uri);
 }
 
+/*
+ * A local engine (lrs_engine_is_local(): the personal index) answers
+ * without HTTP. It runs from an idle callback on the search's context so
+ * every engine completes asynchronously, and is never cached: its data
+ * is already local.
+ */
+static gboolean
+run_local_engine(
+	gpointer  user_data
+){
+	EngineJob *job = user_data;
+	SearchOp *op = job->op;
+	LrsEngineStatus *status = g_ptr_array_index(op->job_status, job->index);
+	g_autoptr(GPtrArray) results = NULL;
+	g_autoptr(GError) error = NULL;
+
+	results = lrs_engine_search_local(job->engine, op->response->query, &error);
+	status->elapsed_ms = (g_get_monotonic_time() - job->started) / 1000;
+	if (results == NULL) {
+		status->state = LRS_ENGINE_STATE_FETCH_ERROR;
+		status->message = g_strdup(error != NULL ? error->message : "local engine failed");
+	} else if (results->len == 0) {
+		status->state = LRS_ENGINE_STATE_EMPTY;
+	} else {
+		status->state = LRS_ENGINE_STATE_OK;
+		status->n_results = results->len;
+		g_ptr_array_index(op->engine_lists, job->index) = g_steal_pointer(&results);
+	}
+	lrs_engine_health_record(lrs_context_get_health(op->context), lrs_engine_get_id(job->engine),
+	                         status->state, status->elapsed_ms, status->message);
+	g_debug("engine %s: %s (%u results, local)", lrs_engine_get_id(job->engine),
+	        lrs_engine_state_to_string(status->state), status->n_results);
+	job_done(op);
+	return G_SOURCE_REMOVE;
+}
+
 static void
 start_engine(
 	SearchOp   *op,
@@ -510,6 +546,14 @@ start_engine(
 	guint timeout;
 
 	job->started = g_get_monotonic_time();
+	if (lrs_engine_is_local(job->engine)) {
+		GSource *idle = g_idle_source_new();
+
+		g_source_set_callback(idle, run_local_engine, job, NULL);
+		g_source_attach(idle, g_main_context_get_thread_default());
+		g_source_unref(idle);
+		return;
+	}
 	job->message = lrs_engine_build_message(job->engine, query, &error);
 	if (job->message == NULL) {
 		finish_job(job, 0, NULL, FALSE, error);

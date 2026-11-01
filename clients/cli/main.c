@@ -180,6 +180,13 @@ static const Command commands[] = {
 	  "  libresearch bangs --json\n" },
 	{ "modules", "", "List loaded modules and script plugins, and load errors", FALSE, FALSE,
 	  "  libresearch modules\n" },
+	{ "index", "stats|add URL|forget URL-OR-HOST|purge", "Manage the personal index (index module)", FALSE, FALSE,
+	  "  libresearch index stats\n"
+	  "  libresearch index add https://docs.gtk.org/gobject/concepts.html\n"
+	  "  libresearch index forget https://example.org/private-page\n"
+	  "  libresearch index forget example.org          # every page on the site\n"
+	  "  libresearch index purge\n"
+	  "  libresearch search -e index gobject signals   # search only the index\n" },
 	{ "health", "", "Show engine health (meaningful with --server)", FALSE, FALSE,
 	  "  libresearch --server http://127.0.0.1:8087 health --json\n" },
 	{ "config", "check|dump|defaults|reference|paths", "Validate or print the configuration", FALSE, FALSE,
@@ -1209,6 +1216,94 @@ cmd_modules(void)
 	return errors[0] != NULL ? EXIT_CONFIG : EXIT_OK;
 }
 
+/*
+ * `libresearch index`: talks to the index module of an in-process context
+ * through its action signals (stats, save-page, forget, purge), so the CLI
+ * links nothing of it. The module must be built (INDEX=1) and enabled.
+ */
+static gint
+cmd_index(
+	const gchar  *action,
+	const gchar  *arg
+){
+	g_autoptr(LrsContext) context = NULL;
+	LrsModule *module;
+	gint code = 0;
+
+	if (remote_server() != NULL) {
+		g_printerr("libresearch: index works on this machine's index; drop --server\n");
+		return EXIT_USAGE;
+	}
+	context = build_context(&code);
+	if (context == NULL)
+		return code;
+	module = lrs_module_manager_find(lrs_context_get_modules(context), "index");
+	if (module == NULL || !lrs_module_is_active(module)) {
+		g_printerr("libresearch: the index module is not %s (build with `make INDEX=1`, then set "
+		           "modules.index.enabled: true; see `libresearch modules`)\n",
+		           module == NULL ? "loaded" : "active");
+		return EXIT_CONFIG;
+	}
+
+	if (g_strcmp0(action, "stats") == 0) {
+		g_autofree gchar *stats = NULL;
+
+		g_signal_emit_by_name(module, "stats", &stats);
+		g_print("%s\n", stats != NULL ? stats : "unavailable");
+		return EXIT_OK;
+	}
+	if (g_strcmp0(action, "forget") == 0 || g_strcmp0(action, "purge") == 0) {
+		gint removed = -1;
+
+		if (g_strcmp0(action, "forget") == 0) {
+			if (arg == NULL) {
+				g_printerr("libresearch: index forget needs a URL or a host name\n");
+				return EXIT_USAGE;
+			}
+			g_signal_emit_by_name(module, "forget", arg, &removed);
+		} else {
+			g_signal_emit_by_name(module, "purge", &removed);
+		}
+		if (removed < 0)
+			return EXIT_CONFIG;
+		g_print("removed %d page%s\n", removed, removed == 1 ? "" : "s");
+		return EXIT_OK;
+	}
+	if (g_strcmp0(action, "add") == 0) {
+		g_autoptr(GMainContext) main_context = g_main_context_new();
+		g_autoptr(LrsExtractResult) page = NULL;
+		g_autoptr(GError) error = NULL;
+		gboolean saved = FALSE;
+		Waiter waiter;
+
+		if (arg == NULL) {
+			g_printerr("libresearch: index add needs a URL\n");
+			return EXIT_USAGE;
+		}
+		g_main_context_push_thread_default(main_context);
+		waiter.loop = g_main_loop_new(main_context, FALSE);
+		waiter.result = NULL;
+		lrs_context_fetch_async(context, arg, NULL, on_waited, &waiter);
+		waiter_run(&waiter);
+		page = lrs_context_fetch_finish(context, waiter.result, &error);
+		g_object_unref(waiter.result);
+		g_main_loop_unref(waiter.loop);
+		while (g_main_context_iteration(main_context, FALSE))
+			;
+		g_main_context_pop_thread_default(main_context);
+		if (page == NULL)
+			return report_error(error, exit_code_for(error));
+		g_signal_emit_by_name(module, "save-page", page, &saved);
+		if (!saved)
+			return EXIT_CONFIG;
+		g_print("saved %s%s%s\n", page->url, page->title != NULL ? " - " : "",
+		        page->title != NULL ? page->title : "");
+		return EXIT_OK;
+	}
+	g_printerr("libresearch: unknown index action '%s' (stats, add, forget, purge)\n", action);
+	return EXIT_USAGE;
+}
+
 static gint
 cmd_health(void)
 {
@@ -1505,6 +1600,8 @@ main(
 		return cmd_modules();
 	if (g_strcmp0(command->name, "health") == 0)
 		return cmd_health();
+	if (g_strcmp0(command->name, "index") == 0)
+		return cmd_index(argc > 2 ? argv[2] : "stats", argc > 3 ? argv[3] : NULL);
 	if (g_strcmp0(command->name, "config") == 0)
 		return cmd_config(argc > 2 ? argv[2] : "check");
 	if (g_strcmp0(command->name, "schema") == 0)

@@ -465,6 +465,7 @@ render_result(
 	}
 	if (prefs->archive_links)
 		render_archive_links(out, app, result->url, target);
+	web_ext_render_result_actions(out, app, result);
 	g_string_append(out, "</div>");
 	if (media)
 		g_string_append(out, "</div>");

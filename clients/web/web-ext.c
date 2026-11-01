@@ -165,6 +165,37 @@ web_ext_render_panels(
 }
 
 /**
+ * web_ext_render_result_actions:
+ * @out: the page being built
+ * @app: the application
+ * @result: the result whose facts row is being built
+ *
+ * Appends every active extension's actions for @result (trusted HTML
+ * from loaded modules).
+ */
+void
+web_ext_render_result_actions(
+	GString    *out,
+	WebApp     *app,
+	LrsResult  *result
+){
+	g_autoptr(GPtrArray) extensions = NULL;
+	guint i;
+
+	extensions = lrs_module_manager_get_implementors(lrs_context_get_modules(app->context),
+	                                                 LRS_TYPE_WEB_EXTENSION);
+	for (i = 0; i < extensions->len; i++) {
+		LrsWebExtension *ext = g_ptr_array_index(extensions, i);
+		g_autofree gchar *mount_url = g_strconcat("/x/", lrs_web_extension_get_mount(ext), NULL);
+		g_autoptr(LrsWebRequest) page = lrs_web_request_new("GET", "", mount_url, NULL);
+		g_autofree gchar *html = lrs_web_extension_render_result_actions(ext, result, page);
+
+		if (html != NULL)
+			g_string_append(out, html);
+	}
+}
+
+/**
  * web_ext_append_css:
  * @css: the generated themes.css being built
  * @app: the application

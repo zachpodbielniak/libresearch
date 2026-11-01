@@ -170,7 +170,8 @@ $(OUTDIR)/tests/modules/%.so: tests/modules/%.c $(VERSION_H) | $(YAML_GLIB_LIB)
 $(OBJDIR)/tests/%.o: tests/%.c $(VERSION_H) | $(HTMX_GLIB_LIB) $(YAML_GLIB_LIB) $(AI_LIBS)
 	@$(MKDIR_P) $(dir $@)
 	@echo "  CC      $<"
-	$(Q)$(CC) $(CFLAGS) $(CFLAGS_HTMX_GLIB) $(CFLAGS_AI) -Itests -Iclients/web -Iclients/cli -Imodules/ai -Imodules/decide \
+	$(Q)$(CC) $(CFLAGS) $(CFLAGS_HTMX_GLIB) $(CFLAGS_AI) $(CFLAGS_INDEX) -Itests -Iclients/web -Iclients/cli \
+	    -Imodules/ai -Imodules/decide -Imodules/index \
 	    -DLRS_TEST_SRCDIR=\"$(CURDIR)/tests\" \
 	    -DLRS_TEST_BUILDDIR=\"$(CURDIR)/$(OUTDIR)\" -c $< -o $@
 
@@ -225,6 +226,28 @@ $(OUTDIR)/tests/test-ai: $(OBJDIR)/tests/test-ai.o $(AI_MODULE_TEST_OBJS) $(TEST
 	$(Q)$(CC) -o $@ $< $(AI_MODULE_TEST_OBJS) $(TEST_SUPPORT_OBJS) $(WEB_LIB_OBJS) $(CLI_LIB_OBJS) \
 	    $(WEB_RES_OBJ) $(HTMX_GLIB_LIB) $(HOST_LINK) $(AI_SHARED) -Wl,-rpath,$(CURDIR)/$(OUTDIR) \
 	    $(LDFLAGS) $(LDFLAGS_DEPS)
+
+# The personal index module (INDEX=1): SQLite comes from the system;
+# yaml-glib, the library and GLib resolve against the host.
+$(INDEX_MODULE_OBJS): $(OBJDIR)/%.o: %.c $(VERSION_H) | $(YAML_GLIB_LIB)
+	@$(MKDIR_P) $(dir $@)
+	@echo "  CC      $<"
+	$(Q)$(CC) $(CFLAGS) $(CFLAGS_INDEX) -I$(dir $<) -c $< -o $@
+
+$(OUTDIR)/modules/index.so: $(INDEX_MODULE_OBJS)
+	@$(MKDIR_P) $(dir $@)
+	@echo "  MODULE  $@"
+	$(Q)$(CC) -shared -o $@ $^ $(INDEX_PKG_LIBS) $(LDFLAGS_SAN)
+
+# test-index links the module's objects (minus the entry point) to test
+# the store directly, and loads index.so like the daemon does.
+$(OUTDIR)/tests/test-index: $(OBJDIR)/tests/test-index.o $(INDEX_MODULE_TEST_OBJS) $(TEST_SUPPORT_OBJS) \
+                           $(WEB_LIB_OBJS) $(CLI_LIB_OBJS) $(WEB_RES_OBJ) $(LIB_OBJS) $(LIB_RES_OBJ) \
+                           $(DEP_LIBS) $(HTMX_GLIB_LIB)
+	@$(MKDIR_P) $(dir $@)
+	@echo "  LD      $@"
+	$(Q)$(CC) -o $@ $< $(INDEX_MODULE_TEST_OBJS) $(TEST_SUPPORT_OBJS) $(WEB_LIB_OBJS) $(CLI_LIB_OBJS) \
+	    $(WEB_RES_OBJ) $(HTMX_GLIB_LIB) $(HOST_LINK) $(INDEX_PKG_LIBS) $(LDFLAGS) $(LDFLAGS_DEPS)
 
 # `make tests` builds and runs the hermetic suite. It depends on the
 # modules, the test module and the CLI so the plugin and CLI tests can
@@ -398,6 +421,8 @@ list-packages:
 	@echo "  libxml2-devel libyaml-devel gobject-introspection-devel"
 	@echo "With AI=1 (ai-glib) also:"
 	@echo "  libdex-devel gstreamer1-devel gstreamer1-plugins-base-devel"
+	@echo "With INDEX=1 (personal index) also:"
+	@echo "  sqlite-devel"
 
 help:
 	@echo "libresearch $(VERSION) targets:"
@@ -415,3 +440,4 @@ help:
 	@echo "  container        build the podman image"
 	@echo "  list-packages    print the Fedora build packages"
 	@echo "Flags: DEBUG=1 SANITIZE=1 V=1 SKILLS_LINK=1 AI=1 (AI summaries and chat via ai-glib)"
+	@echo "       INDEX=1 (personal index of pages read, SQLite FTS5)"

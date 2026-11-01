@@ -76,7 +76,7 @@ Code is never unloaded: modules register static GTypes, so they stay resident. O
 | =LrsQueryRewriter=   | transform  | =gchar *rewrite(self, LrsQuery *query)=        | rewrite query text before bangs/engines; return NULL to leave it |
 | =LrsResultFilter=    | transform  | =void filter(self, LrsQuery *q, GPtrArray *r)=, or =filter_async= / =filter_finish= | hide (=lrs_result_hide(r, "Name")=, disclosed as "N hidden by Name"), drop, edit, re-score or annotate merged results; the async pair lets a filter ask a service (the search waits; a failure is logged and the search goes on) |
 | =LrsThemeProvider=   | collector  | =GHashTable *get_themes(self)=                 | add web themes (name → CSS)                  |
-| =LrsWebExtension=    | collector  | =get_mount=, =render_panel=, =get_css=, =handle_async/finish= | add web actions, a results panel and CSS (see below) |
+| =LrsWebExtension=    | collector  | =get_mount=, =render_panel=, =get_css=, =handle_async/finish=, =render_result_actions= | add web actions, a results panel, per-result actions and CSS (see below) |
 Collectors gather every active module's contribution; transforms run in priority order, each seeing the previous result.
 
 ** Infobox providers
@@ -85,10 +85,16 @@ Collectors gather every active module's contribution; transforms run in priority
 ** Engine providers
 Subclass =LrsEngine= and implement =build_message=, =parse= and optionally =classify= and =configure=, or build an =LrsDeclarativeEngine= from YAML text as =tests/modules/test-module.c= does. Engines from modules are configured by =engines.<id>= like any other.
 
+An engine over local data implements =search_local(self, query, error)= instead: the search service calls it (from an idle callback on the search's context) rather than sending HTTP, tags the results with the engine id and position, and never caches them. It must be quick. =lrs_engine_is_local()= tells the two kinds apart. The =index= module's engine is the real example ([[file:personal-index.org][personal-index.org]]); the test module has a minimal one.
+
+** Pages read
+=LrsContext::page-read= (an =LrsExtractResult=) is emitted whenever =lrs_context_fetch_async()= reads a page, whoever asked (=libresearch fetch=, =/api/v1/fetch=, the =ai= module). Connect to it in =activate= and disconnect in =deactivate=.
+
 * Web extensions
 =LrsWebExtension= lets a module add to the web UI without linking htmx-glib (the contract is transport neutral):
 - *Actions:* every request to =/x/<mount>/<action>= (GET or POST) becomes an =LrsWebRequest= (=method=, =action=, =mount_url=, =query=, =form=, =client=) handed to =handle_async=; the module answers an =LrsWebReply= (=status=, =content_type=, =body=). The daemon adds =Cache-Control: no-store= and its security headers, refuses POSTs carrying =Sec-Fetch-Site: cross-site=, and applies the search rate limit to POSTs (GETs, used for polling, are not limited by the daemon).
 - *Panel:* =render_panel(self, response, page)= returns HTML placed at the top of the results page sidebar, or =NULL=. It is trusted markup: escape everything you insert (=lrs_text_escape_html=). The Content-Security-Policy forbids inline scripts and styles, so use htmx attributes (=hx-get=, =hx-post=, =hx-trigger=) and classes.
+- *Result actions:* =render_result_actions(self, result, page)= returns HTML appended to one result's facts row (the =index= module's *save* button), or =NULL=. Same rules as panels.
 - *CSS:* =get_css= is appended to =/static/themes.css=; build colours from the theme variables (=var(--accent)=, =var(--mantle)=, ...).
 - *State:* there is no session. Address per-visitor state by an unguessable id from =lrs_random_token(16)=, never by something a third party could guess.
 =tests/modules/web-ext.c= is a minimal complete example; =modules/ai/= is the real one ([[file:ai.org][ai.org]]).

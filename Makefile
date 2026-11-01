@@ -46,6 +46,14 @@ MODULE_NAMES := $(notdir $(patsubst %/,%,$(sort $(dir $(wildcard modules/*/*.c))
 ifneq ($(AI),1)
     MODULE_NAMES := $(filter-out $(AI_MODULE_NAMES),$(MODULE_NAMES))
 endif
+# the personal index (SQLite) is built only with INDEX=1; like the AI
+# modules its objects are kept for test-index, minus the entry point
+ifneq ($(INDEX),1)
+    MODULE_NAMES := $(filter-out index,$(MODULE_NAMES))
+endif
+INDEX_MODULE_SRCS := $(sort $(wildcard modules/index/*.c))
+INDEX_MODULE_OBJS := $(patsubst %.c,$(OBJDIR)/%.o,$(INDEX_MODULE_SRCS))
+INDEX_MODULE_TEST_OBJS := $(filter-out %-entry.o,$(INDEX_MODULE_OBJS))
 AI_MODULE_SRCS := $(sort $(foreach m,$(AI_MODULE_NAMES),$(wildcard modules/$(m)/*.c)))
 AI_MODULE_OBJS := $(patsubst %.c,$(OBJDIR)/%.o,$(AI_MODULE_SRCS))
 AI_MODULE_TEST_OBJS := $(filter-out %-entry.o,$(AI_MODULE_OBJS))
@@ -54,6 +62,9 @@ MODULE_SOS   := $(foreach m,$(MODULE_NAMES),$(OUTDIR)/modules/$(m).so)
 TEST_SRCS := $(sort $(wildcard tests/test-*.c))
 ifneq ($(AI),1)
     TEST_SRCS := $(filter-out tests/test-ai.c,$(TEST_SRCS))
+endif
+ifneq ($(INDEX),1)
+    TEST_SRCS := $(filter-out tests/test-index.c,$(TEST_SRCS))
 endif
 TEST_BINS := $(patsubst tests/%.c,$(OUTDIR)/tests/%,$(TEST_SRCS))
 TEST_SUPPORT_SRCS := $(sort $(wildcard tests/support/*.c))

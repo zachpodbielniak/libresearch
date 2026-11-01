@@ -594,6 +594,61 @@ lrs_engine_parse(
 }
 
 /**
+ * lrs_engine_is_local:
+ * @self: a #LrsEngine
+ *
+ * Returns: %TRUE when the engine answers from local data
+ *   (#LrsEngineClass.search_local) rather than over HTTP
+ */
+gboolean
+lrs_engine_is_local(
+	LrsEngine  *self
+){
+	g_return_val_if_fail(LRS_IS_ENGINE(self), FALSE);
+	return LRS_ENGINE_GET_CLASS(self)->search_local != NULL;
+}
+
+/**
+ * lrs_engine_search_local:
+ * @self: a local #LrsEngine (see lrs_engine_is_local())
+ * @query: the query
+ * @error: return location for a #GError
+ *
+ * Returns: (transfer container) (element-type LrsResult) (nullable): the
+ *   results, each tagged with the engine id, or %NULL with @error set
+ */
+GPtrArray *
+lrs_engine_search_local(
+	LrsEngine  *self,
+	LrsQuery   *query,
+	GError    **error
+){
+	LrsEngineClass *klass;
+	GPtrArray *results;
+	guint i;
+
+	g_return_val_if_fail(LRS_IS_ENGINE(self), NULL);
+	g_return_val_if_fail(query != NULL, NULL);
+
+	klass = LRS_ENGINE_GET_CLASS(self);
+	if (klass->search_local == NULL) {
+		g_set_error(error, LRS_ERROR, LRS_ERROR_MODULE,
+		            "engine '%s' is not a local engine", lrs_engine_get_id(self));
+		return NULL;
+	}
+	results = klass->search_local(self, query, error);
+	for (i = 0; results != NULL && i < results->len; i++) {
+		LrsResult *r = g_ptr_array_index(results, i);
+
+		lrs_result_add_engine(r, lrs_engine_get_id(self));
+		if (r->position == 0)
+			r->position = i + 1;
+		r->category = query->category;
+	}
+	return results;
+}
+
+/**
  * lrs_engine_classify:
  * @self: a #LrsEngine
  * @http_status: the response status

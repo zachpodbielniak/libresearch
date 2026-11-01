@@ -4,7 +4,7 @@
 
 Fedora: `gcc make pkgconf-pkg-config glib2-devel libsoup3-devel json-glib-devel libxml2-devel libyaml-devel` (+ `gobject-introspection-devel` for `make gir`). `make list-packages` prints them. On Immutablue/Hyacinth Macaw add them to the image build; do not layer packages or start a usr-overlay without the user's approval.
 
-Submodules (`git submodule update --init --recursive`): `deps/yaml-glib` (`make lib`), `deps/htmx-glib` (`make static`, daemon only), `deps/crispy` (`make lib`), `deps/ai-glib` (`make static`, only with `AI=1`, linked only into `modules/ai/ai.so` and `test-ai`; needs `libdex-devel gstreamer1-devel gstreamer1-plugins-base-devel`). Archives build once when missing; `make deps` forces a rebuild after a submodule bump.
+Submodules (`git submodule update --init --recursive`): `deps/yaml-glib` (`make lib`), `deps/htmx-glib` (`make static`, daemon only), `deps/crispy` (`make lib`), `deps/ai-glib` (`make static`, only with `AI=1`, linked only into `modules/ai/ai.so` and `test-ai`; needs `libdex-devel gstreamer1-devel gstreamer1-plugins-base-devel`). Archives build once when missing; `make deps` forces a rebuild after a submodule bump. `INDEX=1` builds the personal index module `modules/index/index.so` and `test-index` against system SQLite (Fedora `sqlite-devel`).
 
 ## Targets
 

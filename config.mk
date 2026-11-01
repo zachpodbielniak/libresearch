@@ -146,6 +146,25 @@ ifeq ($(AI),1)
 endif
 
 # ---------------------------------------------------------------------------
+# Optional personal index module (INDEX=1): a local full-text index of the
+# pages libresearch reads, searchable as the engine "index" (SQLite FTS5).
+# Off by default; nothing links SQLite without it.
+#
+# Fedora package: sqlite-devel
+# ---------------------------------------------------------------------------
+
+INDEX ?= 0
+INDEX_PKG_DEPS := sqlite3
+
+ifeq ($(INDEX),1)
+    ifneq ($(filter-out $(SKIP_DEP_CHECK_GOALS),$(or $(MAKECMDGOALS),all)),)
+        $(foreach dep,$(INDEX_PKG_DEPS),$(call check_dep,$(dep)))
+    endif
+    CFLAGS_INDEX   := $(shell $(PKG_CONFIG) --cflags $(INDEX_PKG_DEPS) 2>/dev/null)
+    INDEX_PKG_LIBS := $(shell $(PKG_CONFIG) --libs $(INDEX_PKG_DEPS) 2>/dev/null)
+endif
+
+# ---------------------------------------------------------------------------
 # Compiler flags
 # ---------------------------------------------------------------------------
 
