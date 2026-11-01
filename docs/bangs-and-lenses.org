@@ -23,7 +23,7 @@ A lone =!= in the query means "lucky": the search runs and the redirect is the f
 | =!gh=, =!gl=, =!cb=     | GitHub, GitLab, Codeberg (redirect)       |
 | =!so=, =!mdn=, =!arxiv= | Stack Overflow, MDN, arXiv                |
 | =!img=/=!i=, =!vid=/=!v=, =!news=/=!n=, =!code=/=!c= | search a category |
-| =!ghr=, =!rs=, =!py=, =!js=, =!pkg= | GitHub repos, crates, PyPI, npm, Arch+Fedora packages, inside libresearch |
+| =!ghr=, =!codeberg=, =!rs=, =!py=, =!js=, =!pkg= | GitHub repos, Codeberg repos, crates, PyPI, npm, Arch+Fedora packages, inside libresearch |
 | =!wiki=                 | Wikipedia articles inside libresearch     |
 | =!ddg=, =!sp=, =!b=, =!g= | hand the query to another engine        |
 

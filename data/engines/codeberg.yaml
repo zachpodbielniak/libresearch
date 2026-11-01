@@ -9,6 +9,9 @@ format: json
 url: "{instance}/api/v1/repos/search?q={query}&page={page}&limit=15&sort=stars&order=desc"
 instance: "https://codeberg.org"
 user_agent: "libresearch/{version}"
+# Codeberg's search API often takes 3-11 s; the default 4 s would time out
+# most searches (in a mixed code search search.straggler_ms still cuts it)
+timeout_ms: 15000
 results: "data"
 fields:
   url: "html_url"

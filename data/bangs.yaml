@@ -42,6 +42,7 @@ bangs:
   - { trigger: c, name: Code, category: code }
   # single engines inside libresearch
   - { trigger: ghr, name: GitHub repositories, category: code, engines: [github] }
+  - { trigger: codeberg, name: Codeberg repositories, category: code, engines: [codeberg] }
   - { trigger: rs, name: Rust crates, category: code, engines: [crates] }
   - { trigger: py, name: Python packages, category: code, engines: [pypi] }
   - { trigger: js, name: npm packages, category: code, engines: [npm] }
