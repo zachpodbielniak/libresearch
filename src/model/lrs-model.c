@@ -378,6 +378,7 @@ lrs_result_unref(
 	g_free(self->image);
 	g_free(self->published);
 	g_free(self->author);
+	g_free(self->hidden_by);
 	g_ptr_array_unref(self->engines);
 	g_hash_table_unref(self->extra);
 	g_free(self);
@@ -409,6 +410,7 @@ lrs_result_copy(
 	copy->image = g_strdup(self->image);
 	copy->published = g_strdup(self->published);
 	copy->author = g_strdup(self->author);
+	copy->hidden_by = g_strdup(self->hidden_by);
 	copy->category = self->category;
 	copy->position = self->position;
 	copy->score = self->score;
@@ -500,6 +502,26 @@ lrs_result_get_extra(
 ){
 	g_return_val_if_fail(self != NULL, NULL);
 	return g_hash_table_lookup(self->extra, key);
+}
+
+/**
+ * lrs_result_hide:
+ * @self: a #LrsResult
+ * @by: (nullable): who hid it, as shown to the user (e.g. "Jev");
+ *   %NULL shows it again
+ *
+ * Marks @self hidden. A result filter calls this rather than removing a
+ * result, so the search can still disclose what was hidden and why: it
+ * moves hidden results to #LrsSearchResponse.hidden. Later filters see
+ * the result and should leave it alone.
+ */
+void
+lrs_result_hide(
+	LrsResult    *self,
+	const gchar  *by
+){
+	g_return_if_fail(self != NULL);
+	lrs_result_set_string(&self->hidden_by, by);
 }
 
 /**
@@ -693,6 +715,7 @@ lrs_search_response_new(
 	self->infoboxes = g_ptr_array_new_with_free_func((GDestroyNotify)lrs_infobox_unref);
 	self->statuses = g_ptr_array_new_with_free_func((GDestroyNotify)lrs_engine_status_unref);
 	self->suggestions = g_ptr_array_new_with_free_func(g_free);
+	self->hidden = g_ptr_array_new_with_free_func((GDestroyNotify)lrs_result_unref);
 	self->created = g_get_real_time() / G_USEC_PER_SEC;
 	return self;
 }
@@ -731,6 +754,7 @@ lrs_search_response_unref(
 	g_ptr_array_unref(self->infoboxes);
 	g_ptr_array_unref(self->statuses);
 	g_ptr_array_unref(self->suggestions);
+	g_ptr_array_unref(self->hidden);
 	g_free(self->redirect);
 	g_free(self);
 }
@@ -788,4 +812,36 @@ lrs_search_response_all_failed(
 			return FALSE;
 	}
 	return TRUE;
+}
+
+/**
+ * lrs_search_response_describe_hidden:
+ * @self: a #LrsSearchResponse
+ *
+ * The one-line disclosure every surface shows for hidden results:
+ * "3 hidden by Jev", or "3 hidden by filters" when several filters hid
+ * them.
+ *
+ * Returns: (transfer full) (nullable): the text, %NULL when nothing was
+ *   hidden
+ */
+gchar *
+lrs_search_response_describe_hidden(
+	const LrsSearchResponse  *self
+){
+	const gchar *by;
+	guint i;
+
+	g_return_val_if_fail(self != NULL, NULL);
+
+	if (self->hidden->len == 0)
+		return NULL;
+	by = ((LrsResult *)g_ptr_array_index(self->hidden, 0))->hidden_by;
+	for (i = 1; i < self->hidden->len; i++) {
+		if (g_strcmp0(by, ((LrsResult *)g_ptr_array_index(self->hidden, i))->hidden_by) != 0) {
+			by = "filters";
+			break;
+		}
+	}
+	return g_strdup_printf("%u hidden by %s", self->hidden->len, by != NULL ? by : "filters");
 }

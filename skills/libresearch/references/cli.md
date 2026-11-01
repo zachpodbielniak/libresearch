@@ -62,6 +62,7 @@ In machine formats an error also prints `{"error":{"code","message"}}` on stdout
   "results": [{"url": "...", "title": "...", "snippet": "...", "engines": ["ddg","bing"],
                "score": 0.0325, "position": 1, "category": "web", "thumbnail": null,
                "image": null, "published": null, "author": null, "extra": {"stars": "42"}}],
+  "hidden": [],
   "infoboxes": [{"provider": "calculator", "title": "4", "subtitle": "2+2 =", "body": null,
                  "url": null, "image": null, "swatch": null, "facts": [{"key":"Steps","value":"2 + 2 = 4"}]}],
   "engines": [{"id": "ddg", "name": "DuckDuckGo", "state": "ok", "http_status": 200,
@@ -69,6 +70,8 @@ In machine formats an error also prints `{"error":{"code","message"}}` on stdout
   "suggestions": [], "redirect": null, "elapsed_ms": 640, "created": 1793145600
 }
 ```
+
+`hidden`: results a filter hid (the decide module's off-topic ones), same members plus `hidden_by` ("Jev") and `extra.relevance`; not part of `results` — check it before concluding a source was never found.
 
 Engine states: `ok`, `empty`, `blocked`, `timeout`, `fetch-error`, `parse-mismatch`, `suspended`, `cancelled`. `redirect` is set for bangs (`!w x`) and lucky searches (a lone `!`).
 

@@ -72,6 +72,10 @@ The document (=libresearch.search/1=, also =libresearch schema search=):
      "engines": ["ddg", "bing"], "score": 0.032522, "position": 1, "category": "web",
      "thumbnail": null, "image": null, "published": null, "author": null, "extra": {}}
   ],
+  "hidden": [
+    {"url": "https://clipfly.example/", "title": "…", "engines": ["bing"], "score": 0.016,
+     "extra": {"relevance": "0.02"}, "hidden_by": "Jev", "…": "…"}
+  ],
   "infoboxes": [
     {"provider": "wikipedia", "title": "GObject", "subtitle": "…", "body": "…",
      "url": "https://en.wikipedia.org/wiki/GObject", "image": null, "swatch": null, "facts": []}
@@ -86,6 +90,8 @@ The document (=libresearch.search/1=, also =libresearch schema search=):
   "created": 1793145600
 }
 #+end_src
+=hidden= lists results a result filter hid (the =decide= module's off-topic results, [[file:decide.org][decide.org]]), best first, with the same members as =results= plus =hidden_by= (who hid it); it is empty without such a filter and does not count toward the page size. =extra.relevance= on a hidden result is the reason.
+
 =extra= carries engine-specific facts as strings (=stars=, =language=, =version=, =downloads=, =duration=, =views=, =license=, =points=, …).
 
 ** GET /api/v1/infobox?q=

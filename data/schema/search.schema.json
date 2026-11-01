@@ -39,6 +39,16 @@
         }
       }
     },
+    "hidden": {
+      "type": "array",
+      "description": "results a filter hid (e.g. the decide module judged them off-topic), best first; same members as results plus hidden_by. Not counted in the page size.",
+      "items": {
+        "type": "object",
+        "properties": {
+          "hidden_by": { "type": "string", "description": "who hid it, e.g. \"Jev\"" }
+        }
+      }
+    },
     "infoboxes": {
       "type": "array",
       "items": {

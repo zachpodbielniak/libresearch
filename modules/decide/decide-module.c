@@ -17,7 +17,8 @@
  *
  * Relevance filter (an asynchronous LrsResultFilter): one request per
  * search asks, for each of the top max_results results, "is this about
- * what the query is looking for?". Results below drop_below are removed,
+ * what the query is looking for?". Results below drop_below are hidden
+ * (still listed as "N hidden by Jev" with their score, never silent),
  * the rest are demoted by how unsure the model is, and the probability
  * can be shown (annotate). Answers are cached per backend, query and URL,
  * so a repeated search costs nothing. A failed or slow decision never
@@ -35,6 +36,7 @@ typedef struct
 	gchar               *base_url;
 	gchar               *api_key_file;
 	gchar               *ai_config;
+	gchar               *display_name;
 	gint64               timeout_ms;
 	gboolean             relevance;
 	LrsRelevancePolicy   policy;
@@ -53,6 +55,7 @@ settings_clear(
 	g_free(s->base_url);
 	g_free(s->api_key_file);
 	g_free(s->ai_config);
+	g_free(s->display_name);
 	memset(s, 0, sizeof *s);
 }
 
@@ -66,6 +69,7 @@ settings_defaults(
 	s->base_url = g_strdup("");
 	s->api_key_file = g_strdup("");
 	s->ai_config = g_strdup("");
+	s->display_name = g_strdup("");
 	s->timeout_ms = 5000;
 	s->relevance = TRUE;
 	s->policy.drop_below = 0.15;
@@ -84,6 +88,7 @@ struct _LrsDecideModule
 	AiConfig    *ai_config;
 	GObject     *decider;     /* AiDecider */
 	gchar       *label;       /* "typesafe / jev-latest" */
+	gchar       *name;        /* "Jev": what hidden results say */
 };
 
 static void result_filter_init(LrsResultFilterInterface *iface);
@@ -183,7 +188,7 @@ on_decided(
 	Job *job = g_task_get_task_data(task);
 	g_autoptr(AiDecisionResponse) response = NULL;
 	g_autoptr(GError) error = NULL;
-	guint dropped = 0;
+	guint dropped = 0;  /* hidden, still disclosed */
 	guint i;
 
 	response = ai_decider_decide_finish(AI_DECIDER(source), result, &error);
@@ -205,7 +210,7 @@ on_decided(
 		cache_put(job->self, key, p);
 		dropped += lrs_decide_relevance_apply(job->all, r, p, &job->self->settings.policy);
 	}
-	g_debug("decide: %u results judged by %s in %" G_GINT64_FORMAT " ms, %u dropped",
+	g_debug("decide: %u results judged by %s in %" G_GINT64_FORMAT " ms, %u hidden",
 	        job->judged->len, job->self->label, (g_get_monotonic_time() - job->started) / 1000, dropped);
 	g_task_return_boolean(task, TRUE);
 }
@@ -424,7 +429,7 @@ lrs_decide_module_configure(
 	static const gchar * const known[] = {
 		"enabled", "backend", "model", "base_url", "api_key_file", "ai_config", "timeout_ms",
 		"relevance", "drop_below", "demote", "annotate", "categories", "max_results", "cache_ttl",
-		"allow_public", NULL
+		"allow_public", "display_name", NULL
 	};
 	Settings s = { 0 };
 	g_autoptr(GList) members = NULL;
@@ -446,6 +451,7 @@ lrs_decide_module_configure(
 		read_string(config, "base_url", &s.base_url);
 		read_string(config, "api_key_file", &s.api_key_file);
 		read_string(config, "ai_config", &s.ai_config);
+		read_string(config, "display_name", &s.display_name);
 		if (!read_int(config, "timeout_ms", 100, 60000, &s.timeout_ms, error) ||
 		    !read_bool(config, "relevance", &s.relevance, error) ||
 		    !read_probability(config, "drop_below", &s.policy.drop_below, error) ||
@@ -468,6 +474,7 @@ lrs_decide_module_configure(
 	}
 	settings_clear(&self->settings);
 	self->settings = s;
+	self->settings.policy.hidden_by = self->name;
 	return TRUE;
 }
 
@@ -502,6 +509,34 @@ read_api_key(
 	}
 	*out = g_strdup(g_strstrip(text));
 	return TRUE;
+}
+
+/*
+ * The short name hidden results are marked with: display_name when set,
+ * otherwise the model's first word capitalised ("jev-latest" -> "Jev",
+ * "tev1:latest" -> "Tev1"), or the backend's for a default model.
+ */
+static gchar *
+display_name_for(
+	const gchar  *configured,
+	const gchar  *label
+){
+	const gchar *slash = strstr(label, " / ");
+	g_autofree gchar *word = NULL;
+	gsize len;
+
+	if (configured[0] != '\0')
+		return g_strdup(configured);
+	if (slash != NULL && strcmp(slash + 3, "default") != 0)
+		word = g_strdup(slash + 3);
+	else
+		word = slash != NULL ? g_strndup(label, (gsize)(slash - label)) : g_strdup(label);
+	len = strcspn(word, "-:/ ");
+	word[len] = '\0';
+	if (word[0] == '\0')
+		return g_strdup("decide");
+	word[0] = g_ascii_toupper(word[0]);
+	return g_steal_pointer(&word);
 }
 
 static gboolean
@@ -541,6 +576,9 @@ lrs_decide_module_activate(
 	                                       (guint)s->timeout_ms, self->ai_config, &self->label, error);
 	if (self->decider == NULL)
 		return FALSE;
+	g_free(self->name);
+	self->name = display_name_for(s->display_name, self->label);
+	s->policy.hidden_by = self->name;
 	self->context = context;
 	g_message("decide: using %s%s", self->label, s->relevance ? " to filter results by relevance" : "");
 	return TRUE;
@@ -564,6 +602,7 @@ lrs_decide_module_finalize(GObject *object)
 	g_clear_object(&self->decider);
 	g_clear_object(&self->ai_config);
 	g_free(self->label);
+	g_free(self->name);
 	settings_clear(&self->settings);
 	G_OBJECT_CLASS(lrs_decide_module_parent_class)->finalize(object);
 }

@@ -9,8 +9,9 @@
  *   fail_activate: true   activation fails with an error
  * Hooks:
  *   query rewriter   "rewrite me" -> "rewritten"
- *   result filter    tags every result with extra.tested = "yes" (asynchronously,
- *                    from an idle callback; the sync variant does the same)
+ *   result filter    tags every result with extra.tested = "yes" and hides
+ *                    those titled "Hide..." (asynchronously, from an idle
+ *                    callback; the sync variant does the same)
  *   theme provider   contributes "test-theme"
  *   engine provider  contributes the JSON engine "module-engine"
  *   infobox          answers "module answer"
@@ -64,8 +65,13 @@ filter(
 
 	(void)self;
 	(void)query;
-	for (i = 0; i < results->len; i++)
-		lrs_result_set_extra(g_ptr_array_index(results, i), "tested", "yes");
+	for (i = 0; i < results->len; i++) {
+		LrsResult *r = g_ptr_array_index(results, i);
+
+		lrs_result_set_extra(r, "tested", "yes");
+		if (r->title != NULL && g_str_has_prefix(r->title, "Hide"))
+			lrs_result_hide(r, "test-module");
+	}
 }
 
 /* The async variant: tags the results from an idle callback, so the

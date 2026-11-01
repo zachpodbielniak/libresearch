@@ -64,7 +64,7 @@ main(void)
 | =LrsContext=          | GObject         | composition root: config, cache, HTTP client, engines, health, bangs, lens, infobox providers, modules |
 | =LrsSearchService=    | GObject         | the search operation                                         |
 | =LrsQuery=            | boxed (refcount) | text, category, page, limit, language, safesearch, time range, engine lists, flags |
-| =LrsSearchResponse=   | boxed (refcount) | results, infoboxes, per-engine statuses, suggestions, redirect, timing |
+| =LrsSearchResponse=   | boxed (refcount) | results, hidden results (=hidden=, see =lrs_result_hide()=), infoboxes, per-engine statuses, suggestions, redirect, timing |
 | =LrsResult=, =LrsInfobox=, =LrsEngineStatus= | boxed | the parts of a response                       |
 | =LrsEngine=           | abstract GObject | the engine contract (=build_message=, =parse=, =classify=, =configure=) |
 | =LrsDeclarativeEngine=| GObject         | YAML-defined engines                                         |

@@ -203,6 +203,13 @@ nav.tabs a:hover { color: var(--text); background: var(--surface0); text-decorat
 .meta { display: flex; flex-wrap: wrap; gap: 0.4rem; margin: 0 0 1rem; color: var(--overlay1); font-size: 0.8rem; }
 .meta span { padding: 0.1rem 0.6rem; border-radius: 999px; background: var(--surface0); }
 .meta strong { color: var(--text); }
+.meta .hidden-count { color: var(--peach); }
+/* results a filter hid: behind a toggle, dimmed, never silent */
+.hidden-results { margin: 0 0 1rem; }
+.hidden-results summary { cursor: pointer; color: var(--overlay1); font-size: 0.85rem; padding: 0.3rem 0; }
+.hidden-results summary:hover, .hidden-results[open] summary { color: var(--peach); }
+.hidden-results .result { opacity: 0.65; }
+.hidden-results .result:hover, .hidden-results .result:focus-within { opacity: 1; }
 
 /* results are cards that light up on hover; the negative margin keeps
  * their text in line with the rest of the column */

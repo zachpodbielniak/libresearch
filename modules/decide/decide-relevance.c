@@ -67,17 +67,18 @@ lrs_decide_relevance_request(
 
 /**
  * lrs_decide_relevance_apply:
- * @all: (element-type LrsResult): the search's results; @result is
- *   removed from it when dropped
- * @result: one judged result
+ * @all: (element-type LrsResult): the search's results
+ * @result: one judged result, in @all
  * @probability: the probability it is relevant, 0 to 1
  * @policy: what to do with the answer
  *
- * Drops @result when @probability is below the policy's threshold,
- * otherwise scales its score by 0.25 + 0.75 * @probability (demote) and
- * records extra.relevance (annotate).
+ * Hides @result (lrs_result_hide(), so the search can still disclose
+ * it) when @probability is below the policy's threshold, recording the
+ * probability as extra.relevance as the reason. Otherwise scales its
+ * score by 0.25 + 0.75 * @probability (demote) and records
+ * extra.relevance (annotate).
  *
- * Returns: %TRUE when @result was dropped
+ * Returns: %TRUE when @result was hidden
  */
 gboolean
 lrs_decide_relevance_apply(
@@ -86,20 +87,21 @@ lrs_decide_relevance_apply(
 	gdouble                    probability,
 	const LrsRelevancePolicy  *policy
 ){
+	gchar text[G_ASCII_DTOSTR_BUF_SIZE];
+	gboolean hide;
+
+	(void)all;
 	if (probability < 0.0 || probability > 1.0)
 		return FALSE;
-	if (probability < policy->drop_below) {
-		g_ptr_array_remove(all, result);
-		return TRUE;
-	}
-	if (policy->demote)
+	hide = probability < policy->drop_below;
+	if (hide)
+		lrs_result_hide(result, policy->hidden_by != NULL ? policy->hidden_by : "decide");
+	else if (policy->demote)
 		result->score *= 0.25 + 0.75 * probability;
-	if (policy->annotate) {
-		gchar text[G_ASCII_DTOSTR_BUF_SIZE];
-
+	if (hide || policy->annotate) {
 		/* locale independent, two decimals */
 		g_ascii_formatd(text, sizeof text, "%.2f", probability);
 		lrs_result_set_extra(result, "relevance", text);
 	}
-	return FALSE;
+	return hide;
 }

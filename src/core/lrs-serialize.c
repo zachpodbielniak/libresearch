@@ -150,6 +150,11 @@ lrs_result_to_json(
 		}
 		json_builder_end_object(b);
 	}
+	/* only on hidden results: who hid it */
+	if (result->hidden_by != NULL) {
+		json_builder_set_member_name(b, "hidden_by");
+		json_builder_add_string_value(b, result->hidden_by);
+	}
 	json_builder_end_object(b);
 	return json_builder_get_root(b);
 }
@@ -267,6 +272,12 @@ lrs_search_response_to_json(
 		json_builder_add_value(b, lrs_result_to_json(g_ptr_array_index(response->results, i), fields));
 	json_builder_end_array(b);
 
+	json_builder_set_member_name(b, "hidden");
+	json_builder_begin_array(b);
+	for (i = 0; i < response->hidden->len; i++)
+		json_builder_add_value(b, lrs_result_to_json(g_ptr_array_index(response->hidden, i), fields));
+	json_builder_end_array(b);
+
 	json_builder_set_member_name(b, "infoboxes");
 	json_builder_begin_array(b);
 	for (i = 0; i < response->infoboxes->len; i++)
@@ -345,6 +356,44 @@ obj_array(
 	return JSON_NODE_HOLDS_ARRAY(node) ? json_node_get_array(node) : NULL;
 }
 
+/* One result object back into a result, or NULL when it has no URL. */
+static LrsResult *
+result_from_json(
+	JsonObject  *r
+){
+	LrsResult *result;
+	LrsCategory category;
+	JsonArray *engines;
+	JsonObject *extra;
+	guint j;
+
+	if (r == NULL || obj_string(r, "url") == NULL)
+		return NULL;
+	result = lrs_result_new(obj_string(r, "url"), obj_string(r, "title"), obj_string(r, "snippet"));
+	result->thumbnail = g_strdup(obj_string(r, "thumbnail"));
+	result->image = g_strdup(obj_string(r, "image"));
+	result->published = g_strdup(obj_string(r, "published"));
+	result->author = g_strdup(obj_string(r, "author"));
+	result->position = (guint)obj_int(r, "position");
+	if (json_object_has_member(r, "score"))
+		result->score = json_object_get_double_member(r, "score");
+	if (lrs_category_from_string(obj_string(r, "category"), &category))
+		result->category = category;
+	engines = obj_array(r, "engines");
+	for (j = 0; engines != NULL && j < json_array_get_length(engines); j++)
+		lrs_result_add_engine(result, json_array_get_string_element(engines, j));
+	extra = json_object_has_member(r, "extra") ? json_object_get_object_member(r, "extra") : NULL;
+	if (extra != NULL) {
+		g_autoptr(GList) members = json_object_get_members(extra);
+		GList *l;
+
+		for (l = members; l != NULL; l = l->next)
+			lrs_result_set_extra(result, l->data, obj_string(extra, l->data));
+	}
+	lrs_result_hide(result, obj_string(r, "hidden_by"));
+	return result;
+}
+
 /**
  * lrs_search_response_from_json:
  * @node: a "libresearch.search/1" document
@@ -381,36 +430,17 @@ lrs_search_response_from_json(
 	response = lrs_search_response_new(query);
 	array = obj_array(root, "results");
 	for (i = 0; array != NULL && i < json_array_get_length(array); i++) {
-		JsonObject *r = json_array_get_object_element(array, i);
-		LrsResult *result;
-		JsonArray *engines;
-		JsonObject *extra;
-		guint j;
+		LrsResult *result = result_from_json(json_array_get_object_element(array, i));
 
-		if (r == NULL || obj_string(r, "url") == NULL)
-			continue;
-		result = lrs_result_new(obj_string(r, "url"), obj_string(r, "title"), obj_string(r, "snippet"));
-		result->thumbnail = g_strdup(obj_string(r, "thumbnail"));
-		result->image = g_strdup(obj_string(r, "image"));
-		result->published = g_strdup(obj_string(r, "published"));
-		result->author = g_strdup(obj_string(r, "author"));
-		result->position = (guint)obj_int(r, "position");
-		if (json_object_has_member(r, "score"))
-			result->score = json_object_get_double_member(r, "score");
-		if (lrs_category_from_string(obj_string(r, "category"), &category))
-			result->category = category;
-		engines = obj_array(r, "engines");
-		for (j = 0; engines != NULL && j < json_array_get_length(engines); j++)
-			lrs_result_add_engine(result, json_array_get_string_element(engines, j));
-		extra = json_object_has_member(r, "extra") ? json_object_get_object_member(r, "extra") : NULL;
-		if (extra != NULL) {
-			g_autoptr(GList) members = json_object_get_members(extra);
-			GList *l;
+		if (result != NULL)
+			g_ptr_array_add(response->results, result);
+	}
+	array = obj_array(root, "hidden");
+	for (i = 0; array != NULL && i < json_array_get_length(array); i++) {
+		LrsResult *result = result_from_json(json_array_get_object_element(array, i));
 
-			for (l = members; l != NULL; l = l->next)
-				lrs_result_set_extra(result, l->data, obj_string(extra, l->data));
-		}
-		g_ptr_array_add(response->results, result);
+		if (result != NULL)
+			g_ptr_array_add(response->hidden, result);
 	}
 
 	array = obj_array(root, "infoboxes");
@@ -997,12 +1027,14 @@ lrs_serialize_plain(
 	/* header: the query in bold, the counts dim */
 	{
 		g_autofree gchar *query_line = one_line(response->query->text);
+		g_autofree gchar *hidden = lrs_search_response_describe_hidden(response);
 
-		g_string_append_printf(out, "%s# \"%s\"%s%s (%s, page %u): %u results, %u/%u engines answered, %"
+		g_string_append_printf(out, "%s# \"%s\"%s%s (%s, page %u): %u results%s%s, %u/%u engines answered, %"
 		                       G_GINT64_FORMAT " ms%s\n",
 		                       PAINT(SGR_BOLD), query_line, RESET, PAINT(SGR_DIM),
 		                       lrs_category_to_string(response->query->category),
-		                       response->query->page, response->results->len, answered,
+		                       response->query->page, response->results->len,
+		                       hidden != NULL ? ", " : "", hidden != NULL ? hidden : "", answered,
 		                       response->statuses->len, response->elapsed_ms, RESET);
 	}
 
@@ -1071,6 +1103,19 @@ lrs_serialize_plain(
 
 			g_string_append_printf(out, "   %s[%s]%s\n", PAINT(SGR_DIM), engines, RESET);
 		}
+	}
+
+	/* hidden results, dim, so a filter's judgement can be checked */
+	for (i = 0; i < response->hidden->len; i++) {
+		LrsResult *r = g_ptr_array_index(response->hidden, i);
+		g_autofree gchar *title = one_line(r->title);
+		const gchar *relevance = lrs_result_get_extra(r, "relevance");
+
+		if (i == 0)
+			g_string_append_c(out, '\n');
+		g_string_append_printf(out, "%s- hidden by %s%s%s%s: %s  %s%s\n", PAINT(SGR_DIM), r->hidden_by,
+		                       relevance != NULL ? " (relevance " : "", relevance != NULL ? relevance : "",
+		                       relevance != NULL ? ")" : "", title, r->url, RESET);
 	}
 
 	/* engines that did not answer: blocked/suspended yellow, failures red */

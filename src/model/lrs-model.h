@@ -146,6 +146,9 @@ G_DEFINE_AUTOPTR_CLEANUP_FUNC(LrsQuery, lrs_query_unref)
  * @position: 1-based rank within the first engine that returned it
  * @score: merged relevance score; higher ranks first
  * @extra: (element-type utf8 utf8): engine-specific facts (stars, version, duration)
+ * @hidden_by: (nullable): set by a result filter that hid the result
+ *   (see lrs_result_hide()); the search moves it to
+ *   #LrsSearchResponse.hidden instead of showing it
  *
  * One search result. Reference counted. Text fields are plain text:
  * engines strip markup when parsing, and every renderer escapes.
@@ -165,6 +168,7 @@ struct _LrsResult
 	guint         position;
 	gdouble       score;
 	GHashTable   *extra;
+	gchar        *hidden_by;
 
 	/*< private >*/
 	gint          ref_count;
@@ -218,6 +222,12 @@ const gchar *
 lrs_result_get_extra(
 	const LrsResult  *self,
 	const gchar      *key
+);
+
+void
+lrs_result_hide(
+	LrsResult    *self,
+	const gchar  *by
 );
 
 void
@@ -356,6 +366,8 @@ G_DEFINE_AUTOPTR_CLEANUP_FUNC(LrsEngineStatus, lrs_engine_status_unref)
  * @infoboxes: (element-type LrsInfobox): instant answers
  * @statuses: (element-type LrsEngineStatus): one entry per selected engine
  * @suggestions: (element-type utf8): related query suggestions
+ * @hidden: (element-type LrsResult): results a filter hid (each with
+ *   @hidden_by set), best first; not counted in @results or the page size
  * @redirect: (nullable): a bang resolved to this URL; no search was run
  * @elapsed_ms: total wall time
  * @created: UNIX time the response was produced
@@ -370,6 +382,7 @@ struct _LrsSearchResponse
 	GPtrArray   *infoboxes;
 	GPtrArray   *statuses;
 	GPtrArray   *suggestions;
+	GPtrArray   *hidden;
 	gchar       *redirect;
 	gint64       elapsed_ms;
 	gint64       created;
@@ -403,6 +416,11 @@ lrs_search_response_count_failed(
 
 gboolean
 lrs_search_response_all_failed(
+	const LrsSearchResponse  *self
+);
+
+gchar *
+lrs_search_response_describe_hidden(
 	const LrsSearchResponse  *self
 );
 

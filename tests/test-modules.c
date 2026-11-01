@@ -341,7 +341,9 @@ test_context_integration(void)
 	LrsResult *first;
 
 	lrs_test_server_add(server, "/s", 200, "application/json",
-	                    "{\"results\":[{\"url\":\"https://r.example/\",\"title\":\"R\"}]}");
+	                    "{\"results\":[{\"url\":\"https://r.example/\",\"title\":\"R\"},"
+	                    "{\"url\":\"https://h.example/\",\"title\":\"Hide me\"},"
+	                    "{\"url\":\"https://s.example/\",\"title\":\"S\"}]}");
 	yaml = g_strdup_printf("plugins:\n  dirs: [\"%s\"]\nengines:\n  fake:\n    categories: [web]\n"
 	                       "    format: json\n    url: \"%s/s?q={query}\"\n    results: results\n"
 	                       "    fields: { url: url, title: title }\n",
@@ -354,6 +356,7 @@ test_context_integration(void)
 
 	service = lrs_search_service_new(context);
 	lrs_query_set_engines(query, ids);
+	query->limit = 2;
 	lrs_search_service_search_async(service, query, NULL, NULL, lrs_test_store_result, &result);
 	lrs_test_wait(&result);
 	response = lrs_search_service_search_finish(service, result, &error);
@@ -364,6 +367,11 @@ test_context_integration(void)
 	/* the filter tagged results */
 	first = g_ptr_array_index(response->results, 0);
 	g_assert_cmpstr(lrs_result_get_extra(first, "tested"), ==, "yes");
+	/* the hidden result is kept apart and does not use up the page size */
+	g_assert_cmpuint(response->results->len, ==, 2);
+	g_assert_cmpuint(response->hidden->len, ==, 1);
+	g_assert_cmpstr(((LrsResult *)g_ptr_array_index(response->hidden, 0))->url, ==, "https://h.example/");
+	g_assert_cmpstr(((LrsResult *)g_ptr_array_index(response->hidden, 0))->hidden_by, ==, "test-module");
 }
 
 int

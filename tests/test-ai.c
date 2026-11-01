@@ -641,15 +641,15 @@ test_decide_request(void)
 	g_assert_null(strstr(json, "\"r3\""));
 }
 
-/* What an answer does: drop, demote, annotate; nonsense is ignored. */
+/* What an answer does: hide (with the reason), demote, annotate; nonsense is ignored. */
 static void
 test_decide_apply(void)
 {
 	g_autoptr(GPtrArray) all = two_sources();
 	LrsResult *one = g_ptr_array_index(all, 0);
 	LrsResult *two = g_ptr_array_index(all, 1);
-	LrsRelevancePolicy policy = { 0.15, TRUE, TRUE };
-	LrsRelevancePolicy plain = { 0.15, FALSE, FALSE };
+	LrsRelevancePolicy policy = { 0.15, TRUE, TRUE, "Jev" };
+	LrsRelevancePolicy plain = { 0.15, FALSE, FALSE, NULL };
 
 	one->score = 1.0;
 	g_assert_false(lrs_decide_relevance_apply(all, one, 0.5, &policy));
@@ -660,9 +660,16 @@ test_decide_apply(void)
 	g_assert_cmpfloat_with_epsilon(one->score, 0.625, 1e-9);
 	g_assert_false(lrs_decide_relevance_apply(all, one, 0.9, &plain));
 	g_assert_cmpfloat_with_epsilon(one->score, 0.625, 1e-9);
+	g_assert_null(one->hidden_by);
+	/* hidden, not removed: the search discloses it with its score */
 	g_assert_true(lrs_decide_relevance_apply(all, two, 0.05, &policy));
-	g_assert_cmpuint(all->len, ==, 1);
-	g_assert_true(g_ptr_array_index(all, 0) == one);
+	g_assert_cmpuint(all->len, ==, 2);
+	g_assert_cmpstr(two->hidden_by, ==, "Jev");
+	g_assert_cmpstr(lrs_result_get_extra(two, "relevance"), ==, "0.05");
+	/* without annotate the reason is still recorded on a hidden result */
+	g_assert_true(lrs_decide_relevance_apply(all, two, 0.01, &plain));
+	g_assert_cmpstr(two->hidden_by, ==, "decide");
+	g_assert_cmpstr(lrs_result_get_extra(two, "relevance"), ==, "0.01");
 }
 
 /* Backend names, auto selection and the API key requirement. */
@@ -801,7 +808,30 @@ search_json(
 	return body;
 }
 
-/* Ollama: the junk result is dropped, the answer cached, the probability shown. */
+/* The "results" array of a search document (it comes before "hidden"). */
+static gchar *
+results_part(
+	const gchar  *body
+){
+	const gchar *end = strstr(body, "\"hidden\" :");
+
+	g_assert_nonnull(end);
+	return g_strndup(body, (gsize)(end - body));
+}
+
+/* The "hidden" array of a search document (it comes before "infoboxes"). */
+static gchar *
+hidden_part(
+	const gchar  *body
+){
+	const gchar *start = strstr(body, "\"hidden\" :");
+	const gchar *end = start != NULL ? strstr(start, "\"infoboxes\" :") : NULL;
+
+	g_assert_nonnull(end);
+	return g_strndup(start, (gsize)(end - start));
+}
+
+/* Ollama: the junk result is hidden (disclosed), the answer cached, the probability shown. */
 static void
 test_decide_ollama(
 	Fixture        *f,
@@ -810,13 +840,24 @@ test_decide_ollama(
 	g_autofree gchar *first = NULL;
 	g_autofree gchar *again = NULL;
 	g_autofree gchar *other = NULL;
+	g_autofree gchar *shown = NULL;
+	g_autofree gchar *hidden = NULL;
+	g_autofree gchar *again_shown = NULL;
+	g_autofree gchar *html = NULL;
 	const gchar *sent;
 
 	(void)data;
 	first = search_json(f, "gobject");
-	g_assert_nonnull(strstr(first, "/article\""));
-	g_assert_null(strstr(first, "two.example"));
-	g_assert_nonnull(strstr(first, "\"relevance\" : \"0.93\""));
+	shown = results_part(first);
+	hidden = hidden_part(first);
+	g_assert_nonnull(strstr(shown, "/article\""));
+	g_assert_null(strstr(shown, "two.example"));
+	g_assert_nonnull(strstr(shown, "\"relevance\" : \"0.93\""));
+	/* disclosed: in "hidden", marked with the model's name and the score */
+	g_assert_nonnull(strstr(hidden, "two.example"));
+	g_assert_nonnull(strstr(hidden, "\"hidden_by\" : \"Tev1\""));
+	g_assert_nonnull(strstr(hidden, "\"relevance\" : \"0.04\""));
+	g_assert_null(strstr(hidden, "/article\""));
 	g_assert_cmpuint(lrs_test_server_hits(f->server, "/v1/systemone"), ==, 1);
 	sent = lrs_test_server_last_body(f->server, "/v1/systemone");
 	g_assert_nonnull(strstr(sent, "\"model\":\"tev1\""));
@@ -826,7 +867,14 @@ test_decide_ollama(
 
 	/* the same search again: answered from the cache */
 	again = search_json(f, "gobject");
-	g_assert_null(strstr(again, "two.example"));
+	again_shown = results_part(again);
+	g_assert_null(strstr(again_shown, "two.example"));
+	g_assert_nonnull(strstr(again, "\"hidden_by\" : \"Tev1\""));
+	/* the page: a count in the meta line and the toggle holding the card */
+	g_assert_cmpuint(request(f, "GET", "/search?q=gobject&engines=fake", NULL, &html), ==, 200);
+	g_assert_nonnull(strstr(html, "<span class=\"hidden-count\">1 hidden by Tev1</span>"));
+	g_assert_nonnull(strstr(html, "<details class=\"hidden-results\"><summary>Show the 1 hidden by Tev1</summary>"));
+	g_assert_nonnull(strstr(strstr(html, "<details class=\"hidden-results\">"), "two.example"));
 	g_assert_cmpuint(lrs_test_server_hits(f->server, "/v1/systemone"), ==, 1);
 	/* another query is a new decision */
 	other = search_json(f, "glib");
@@ -840,11 +888,14 @@ test_decide_jev(
 	gconstpointer   data
 ){
 	g_autofree gchar *body = NULL;
+	g_autofree gchar *shown = NULL;
 	const gchar *sent;
 
 	(void)data;
 	body = search_json(f, "gobject");
-	g_assert_null(strstr(body, "two.example"));
+	shown = results_part(body);
+	g_assert_null(strstr(shown, "two.example"));
+	g_assert_nonnull(strstr(body, "\"hidden_by\" : \"Jev\""));
 	sent = lrs_test_server_last_body(f->server, "/v1/systemone");
 	g_assert_nonnull(sent);
 	g_assert_nonnull(strstr(sent, "\"model\":\"jev-latest\""));
@@ -862,6 +913,7 @@ test_decide_fail_open(
 	body = search_json(f, "gobject");
 	g_assert_nonnull(strstr(body, "two.example"));
 	g_assert_nonnull(strstr(body, "/article\""));
+	g_assert_null(strstr(body, "hidden_by"));
 	g_assert_cmpuint(lrs_test_server_hits(f->server, "/broken/v1/systemone"), ==, 1);
 }
 
@@ -957,7 +1009,7 @@ decide_block_activates(
 			keys++;
 		g_string_append_printf(yaml, "%s\n", line);
 	}
-	g_assert_cmpuint(keys, ==, 15);
+	g_assert_cmpuint(keys, ==, 16);
 	g_unsetenv("TYPESAFE_API_KEY");
 	config = lrs_test_config(yaml->str);
 	context = lrs_context_new(config, NULL, LRS_CONTEXT_NO_MODULES, NULL);
