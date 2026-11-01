@@ -15,6 +15,18 @@ $(VERSION_H): src/lrs-version.h.in config.mk
 	        -e 's|@VERSION@|$(VERSION)|g' \
 	        -e 's|@API_VERSION@|$(API_VERSION)|g' $< > $@
 
+# The commit hash is compiled into the binaries (LRS_GIT_SHA). The stamp is
+# rewritten only when HEAD moves, so the files using it rebuild after a
+# commit instead of keeping the hash of the build before it.
+$(GIT_SHA_STAMP): FORCE
+	@$(MKDIR_P) $(dir $@)
+	$(Q)if [ "$$(cat $@ 2>/dev/null)" != "$(GIT_SHA)" ]; then echo "$(GIT_SHA)" > $@; fi
+
+$(GIT_SHA_OBJS): $(GIT_SHA_STAMP)
+
+.PHONY: FORCE
+FORCE:
+
 # The resource manifests are generated from the file lists so adding an
 # engine definition or a theme is a matter of dropping a file into data/.
 define gen_gresource

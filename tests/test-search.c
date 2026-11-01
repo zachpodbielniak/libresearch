@@ -661,6 +661,34 @@ test_venture(void)
 }
 
 /*
+ * Suggestions: a query with a bang selecting a confidential engine gets
+ * none, answered at once without asking the suggestion service.
+ */
+static void
+test_autocomplete_confidential(void)
+{
+	g_autoptr(LrsContext) context = lrs_test_context(
+		"search:\n  autocomplete: duckduckgo\n"
+		"engines:\n  venture:\n    instance: https://v.example\n    token: vk_test\n"
+		"  forgejo:\n    instance: https://f.example\n    token: t\n");
+	const gchar *queries[] = { "!venture acme invoices", "acme invoices !venture", "!fj secret-repo" };
+	guint i;
+
+	for (i = 0; i < G_N_ELEMENTS(queries); i++) {
+		g_autoptr(GPtrArray) suggestions = NULL;
+		g_autoptr(GError) error = NULL;
+		GAsyncResult *result = NULL;
+
+		lrs_context_autocomplete_async(context, queries[i], NULL, lrs_test_store_result, &result);
+		lrs_test_wait(&result);
+		suggestions = lrs_context_autocomplete_finish(context, result, &error);
+		g_object_unref(result);
+		g_assert_no_error(error);
+		g_assert_cmpuint(suggestions->len, ==, 0);
+	}
+}
+
+/*
  * search.straggler_ms: once an engine answered with results, a slow one
  * (2 s here, inside its 3 s timeout) is cut off after the grace period
  * and reported as a timeout with the reason; 0 waits for it.
@@ -754,6 +782,7 @@ main(
 	g_test_add_func("/search/forgejo-instances", test_forgejo_instances);
 	g_test_add_func("/search/forgejo-misconfigured", test_forgejo_misconfigured);
 	g_test_add_func("/search/venture", test_venture);
+	g_test_add_func("/search/autocomplete-confidential", test_autocomplete_confidential);
 	g_test_add("/search/all-failed-suspension", Fixture, NULL, fixture_setup,
 	           test_all_failed_and_suspension, fixture_teardown);
 	g_test_add("/search/cache", Fixture, NULL, fixture_setup, test_cache, fixture_teardown);
