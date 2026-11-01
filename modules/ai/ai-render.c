@@ -290,3 +290,109 @@ lrs_ai_build_prompt(
 	g_string_append(out, "\nSummarize what these results say about the query, citing them.");
 	return g_string_free(out, FALSE);
 }
+
+/**
+ * lrs_ai_research_system_prompt:
+ *
+ * The built-in instructions for deep research: a longer, structured,
+ * fully cited answer from the text of the pages read.
+ * modules.ai.system_prompt replaces these too.
+ *
+ * Returns: (transfer none): the instructions
+ */
+const gchar *
+lrs_ai_research_system_prompt(void)
+{
+	return
+	"You are the research assistant of libresearch, a metasearch engine. You are given a "
+	"question and the text of several numbered web pages that were selected as relevant to "
+	"it. Write a researched answer in Markdown from that material only. Start with a direct "
+	"answer in two or three sentences, then give the details under short headings. Cite "
+	"every factual statement with the numbers of the pages that support it, as [1], [2], "
+	"right after the statement. Where pages disagree, say so and cite each side. End with a "
+	"short \"Gaps\" section naming what the pages do not answer. Never invent a source, a "
+	"URL or a quotation. You have no tools; do not try to open files, run commands or browse.";
+}
+
+/**
+ * lrs_ai_research_select:
+ * @pool: (element-type LrsResult): ranked results, best first
+ * @max: the most sources to return
+ * @min_relevance: the lowest relevance (0-1) a judged result needs
+ * @judged: (out) (optional): %TRUE when a relevance filter judged the
+ *   results and the selection is by relevance
+ *
+ * Picks the pages deep research reads. When a relevance filter (the
+ * decide module) judged the results, those judged at least
+ * @min_relevance, in rank order; otherwise, or when none qualifies, the
+ * top @max results.
+ *
+ * Returns: (transfer container) (element-type LrsResult): the sources
+ */
+GPtrArray *
+lrs_ai_research_select(
+	GPtrArray  *pool,
+	guint       max,
+	gdouble     min_relevance,
+	gboolean   *judged
+){
+	GPtrArray *out = g_ptr_array_new_with_free_func((GDestroyNotify)lrs_result_unref);
+	gboolean any_judged = FALSE;
+	guint i;
+
+	for (i = 0; i < pool->len; i++)
+		any_judged |= ((LrsResult *)g_ptr_array_index(pool, i))->relevance >= 0.0;
+	for (i = 0; any_judged && i < pool->len && out->len < max; i++) {
+		LrsResult *r = g_ptr_array_index(pool, i);
+
+		if (r->relevance >= min_relevance)
+			g_ptr_array_add(out, lrs_result_ref(r));
+	}
+	if (out->len == 0) {
+		any_judged = FALSE;
+		for (i = 0; i < pool->len && out->len < max; i++)
+			g_ptr_array_add(out, lrs_result_ref(g_ptr_array_index(pool, i)));
+	}
+	if (judged != NULL)
+		*judged = any_judged;
+	return out;
+}
+
+/**
+ * lrs_ai_build_research_prompt:
+ * @query: the search query
+ * @sources: (element-type LrsResult): the numbered pages
+ * @excerpts: (element-type utf8): page text per source, same order;
+ *   %NULL entries were not readable and fall back to the snippet
+ *
+ * Returns: (transfer full): the first user message of a deep research
+ *   conversation
+ */
+gchar *
+lrs_ai_build_research_prompt(
+	const gchar  *query,
+	GPtrArray    *sources,
+	GPtrArray    *excerpts
+){
+	GString *out = g_string_new(NULL);
+	guint i;
+
+	g_string_append_printf(out, "Research question: %s\n\nSources:\n", query);
+	for (i = 0; i < sources->len; i++) {
+		LrsResult *r = g_ptr_array_index(sources, i);
+
+		g_string_append_printf(out, "[%u] %s\n    %s\n", i + 1, r->title != NULL ? r->title : r->url, r->url);
+	}
+	for (i = 0; i < sources->len; i++) {
+		LrsResult *r = g_ptr_array_index(sources, i);
+		const gchar *text = excerpts != NULL && i < excerpts->len ? g_ptr_array_index(excerpts, i) : NULL;
+
+		if (text != NULL && text[0] != '\0')
+			g_string_append_printf(out, "\nText of [%u]:\n%s\n", i + 1, text);
+		else if (r->snippet != NULL && r->snippet[0] != '\0')
+			g_string_append_printf(out, "\nText of [%u] (page not readable; search snippet only):\n%s\n",
+			                       i + 1, r->snippet);
+	}
+	g_string_append(out, "\nWrite a researched answer to the question from these sources, citing them.");
+	return g_string_free(out, FALSE);
+}

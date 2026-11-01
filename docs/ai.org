@@ -3,11 +3,13 @@
 #+authors: Zach Podbielniak
 #+categories: libresearch documentation
 #+created: 2026-10-28T00:00:00-04:00
-#+updated: 2026-10-28T00:00:00-04:00
-#+version: 0.2.0
+#+updated: 2026-11-01T00:00:00-04:00
+#+version: 0.3.3
 
 * Overview
 The =ai= module adds an *AI summary* panel to the results page. It sends the top results (and the readable text of the first few pages) to a language model through [[https://git.podbielniak.com/zachpodbielniak/ai-glib][ai-glib]], shows the answer with numbered citations that link to the results, and lets you ask follow-up questions about them.
+
+Beside the summary it offers *deep research*: it reads the pages the [[file:decide.org][decide]] module rated relevant (or the top pages when decide is not running) in full, and the model writes a longer, structured answer that cites every statement.
 
 It is a loadable module, off twice over:
 - it is only *built* with =make AI=1=, and
@@ -84,8 +86,13 @@ This is verified, not assumed: =LIBRESEARCH_TEST_LIVE_AI=1 make AI=1 tests= runs
 | =max_turns= | =20= | follow-up questions per conversation |
 | =per_minute= | =6= | summaries + questions per client address per minute |
 | =max_busy= | =4= | answers generated at the same time |
-| =system_prompt= | =""= | replaces the built-in instructions |
+| =system_prompt= | =""= | replaces the built-in instructions (summary and deep research) |
 | =workdir= | =""= | agent CLI working directory; empty: a private empty directory |
+| =research= | =true= | offer deep research |
+| =research_pages= | =6= | pages deep research reads in full (1-20) |
+| =research_chars= | =12000= | characters kept per page read (500-50000) |
+| =research_min_relevance= | =0.7= | with decide running: only pages judged at least this relevant (0-1) |
+| =research_max_tokens= | =3000= | length cap of a deep research answer |
 Unknown keys and out-of-range values keep the module inactive with an error naming the key.
 
 #+begin_src yaml
@@ -97,6 +104,16 @@ modules:
     # provider: ollama          # use a local model instead of ai-tui's
     # model: qwen2.5:14b
 #+end_src
+
+* Deep research
+A summary skims: a few snippets and the start of the top =read_pages= pages, in a short answer. Deep research reads: up to =research_pages= whole pages (=research_chars= each), chosen for relevance, and writes a report.
+
+1. *Which pages.* When the [[file:decide.org][decide]] module judged the results, the pages it rated at least =research_min_relevance= (0.7, a confident "yes"), in rank order, up to =research_pages=; the button reads "Deep research: read the 5 relevant pages". Without decide, or when no page reaches the bar, the top =research_pages= results ("read the top 6 pages"). Results decide hid are never read.
+2. *Reading.* Every page is fetched through the SSRF guard at once. A page that cannot be read (blocked, not HTML, too slow) is given to the model as its search snippet, and the panel lists each source as "page read" or "snippet only".
+3. *Writing.* Its own instructions ask for a direct answer first, then details under headings, a citation =[n]= after every factual statement, disagreements between pages called out, and a closing "Gaps" section on what the pages do not answer; up to =research_max_tokens=.
+4. *Follow-ups* work as in a summary and keep the research instructions and page text.
+
+It starts from the panel's "Deep research" button, or from the button under a finished summary; either opens a new conversation (a summary's numbering and research's differ). It counts once against =per_minute= and =max_busy=. It costs more than a summary: several whole pages of input and a longer answer.
 
 * Privacy and cost
 - The query, the top results and the fetched page text go to the model's provider. With a hosted provider that is a third party; with =ollama= it stays local.
@@ -113,12 +130,14 @@ On a =server.public= instance the module refuses to start unless =allow_public: 
 3. The answer streams in when the provider supports it; the panel polls =/x/ai/poll= about once a second and shows the text so far.
 4. The answer is rendered from a Markdown subset into HTML after escaping, so model output can never inject markup: paragraphs, headings, lists, code, bold, =[n]= citations (links to the results) and =http(s)= links only.
 5. *Ask* posts to =/x/ai/ask=; the whole conversation (prompt, answers, questions) is sent again with the new question.
+6. *Deep research* posts to =/x/ai/research= with any conversation of the page; a new conversation picks its pages (=lrs_ai_research_select()=, using each result's =relevance= set by decide), reads them all, and answers as in step 3 with the research instructions.
 
 | Action | Method | Answers |
 |--------+--------+---------|
 | =/x/ai/start= | POST =c= | starts the summary; the chat body |
 | =/x/ai/poll= | GET =c= | the chat body; it polls again while an answer is being written |
 | =/x/ai/ask= | POST =c=, =message= | adds a question (up to 2000 characters); the chat body |
+| =/x/ai/research= | POST =c= | starts deep research in a new conversation over =c='s results; its chat body (=404= when =research: false=) |
 Errors: =404= expired or unknown conversation, =400= empty question, =409= an answer is still being written, =429= rate or question limit, =503= =max_busy= reached. Cross-site POSTs are refused by the daemon before they reach the module.
 
 * Troubleshooting

@@ -24,6 +24,10 @@
  *   poll    GET: the chat body; while the model is still answering it
  *           shows the text so far and polls again
  *   ask     POST: append a follow-up question and ask the model
+ *   research POST: deep research, a new conversation over the pages a
+ *           relevance filter (decide) rated relevant, or the top pages:
+ *           read research_pages pages in full (research_chars each),
+ *           then a longer, structured answer citing every statement
  *
  * Conversations live in memory only, expire after ttl seconds unused and
  * are capped in number. Generation starts are rate-limited per client and
@@ -57,6 +61,11 @@ typedef struct
 	gint64     max_busy;          /* answers generated at once */
 	gchar     *system_prompt;     /* "" = built in */
 	gchar     *workdir;           /* agent CLI working directory */
+	gboolean   research;          /* offer deep research */
+	gint64     research_pages;    /* pages read in full */
+	gint64     research_chars;    /* characters kept per page */
+	gdouble    research_min_relevance;
+	gint64     research_max_tokens;
 } Settings;
 
 static void
@@ -93,6 +102,11 @@ settings_defaults(
 	s->max_turns = 20;
 	s->per_minute = 6;
 	s->max_busy = 4;
+	s->research = TRUE;
+	s->research_pages = 6;
+	s->research_chars = 12000;
+	s->research_min_relevance = 0.7;
+	s->research_max_tokens = 3000;
 }
 
 /* ------------------------------------------------------------------------ */
@@ -114,7 +128,8 @@ typedef struct
 	LrsAiModule    *module;     /* borrowed: the module outlives its chats */
 	gchar          *id;
 	gchar          *query;
-	GPtrArray      *sources;    /* LrsResult (owned refs) */
+	GPtrArray      *pool;       /* LrsResult: every result of the page (refs) */
+	GPtrArray      *sources;    /* LrsResult (owned refs), numbered [n] */
 	GPtrArray      *excerpts;   /* gchar* page text per source, or NULL */
 	GPtrArray      *turns;      /* Turn* */
 	GList          *messages;   /* AiMessage history (owned) */
@@ -125,6 +140,10 @@ typedef struct
 	guint           pending_fetches;
 	gboolean        started;
 	gboolean        busy;
+	gboolean        research;   /* a deep research conversation */
+	gboolean        judged;     /* research sources chosen by relevance */
+	gint64          page_chars; /* characters kept per page read */
+	gint64          max_tokens; /* answer length cap */
 	gint64          used;
 } Chat;
 
@@ -193,6 +212,7 @@ chat_unref(
 		g_signal_handler_disconnect(chat->provider, chat->delta_id);
 	g_free(chat->id);
 	g_free(chat->query);
+	g_ptr_array_unref(chat->pool);
 	g_ptr_array_unref(chat->sources);
 	g_ptr_array_unref(chat->excerpts);
 	g_ptr_array_unref(chat->turns);
@@ -256,6 +276,69 @@ evict_oldest(
 		chat_forget(self, oldest);
 }
 
+/*
+ * A new conversation over @pool (a results page, best first), stored
+ * under a fresh 128-bit random id. A summary uses the top max_results
+ * of the pool; deep research the pages lrs_ai_research_select() picks.
+ */
+static Chat *
+chat_new(
+	LrsAiModule  *self,
+	const gchar  *query,
+	GPtrArray    *pool,
+	gboolean      research
+){
+	Settings *s = &self->settings;
+	Chat *chat;
+	guint i;
+
+	if ((gint64)g_hash_table_size(self->chats) >= s->max_conversations)
+		evict_oldest(self);
+	chat = g_new0(Chat, 1);
+	chat->ref_count = 1;
+	chat->module = self;
+	chat->id = lrs_random_token(16);
+	chat->query = g_strdup(query);
+	chat->pool = g_ptr_array_new_with_free_func((GDestroyNotify)lrs_result_unref);
+	for (i = 0; i < pool->len; i++)
+		g_ptr_array_add(chat->pool, lrs_result_ref(g_ptr_array_index(pool, i)));
+	chat->research = research;
+	if (research) {
+		chat->sources = lrs_ai_research_select(pool, (guint)s->research_pages, s->research_min_relevance,
+		                                       &chat->judged);
+		chat->page_chars = s->research_chars;
+		chat->max_tokens = s->research_max_tokens;
+	} else {
+		chat->sources = g_ptr_array_new_with_free_func((GDestroyNotify)lrs_result_unref);
+		for (i = 0; i < pool->len && (gint64)i < s->max_results; i++)
+			g_ptr_array_add(chat->sources, lrs_result_ref(g_ptr_array_index(pool, i)));
+		chat->page_chars = s->page_chars;
+		chat->max_tokens = s->max_tokens;
+	}
+	chat->excerpts = g_ptr_array_new_with_free_func(g_free);
+	g_ptr_array_set_size(chat->excerpts, chat->sources->len);
+	chat->turns = g_ptr_array_new_with_free_func(turn_free);
+	chat->used = g_get_monotonic_time();
+	g_hash_table_insert(self->chats, chat->id, chat);
+	return chat;
+}
+
+/* The deep research button's text, e.g. "read the 5 relevant pages". */
+static gchar *
+research_label(
+	LrsAiModule  *self,
+	GPtrArray    *pool
+){
+	gboolean judged = FALSE;
+	g_autoptr(GPtrArray) picked = lrs_ai_research_select(pool, (guint)self->settings.research_pages,
+	                                                     self->settings.research_min_relevance, &judged);
+
+	if (judged)
+		return g_strdup_printf("Deep research: read the %u relevant page%s", picked->len,
+		                       picked->len == 1 ? "" : "s");
+	return g_strdup_printf("Deep research: read the top %u page%s", picked->len, picked->len == 1 ? "" : "s");
+}
+
 /* ------------------------------------------------------------------------ */
 /* Rate limit: starts and questions per client per minute                   */
 /* ------------------------------------------------------------------------ */
@@ -310,6 +393,24 @@ render_body(
 		                       mount_url, chat->id);
 	g_string_append(out, " aria-live=\"polite\">");
 
+	/* deep research: the pages read, once reading is over */
+	if (chat->research && chat->started && chat->pending_fetches == 0) {
+		g_string_append_printf(out, "<p class=\"ai-note\">%s</p><ol class=\"ai-sources\">",
+		                       chat->judged ? "Read the pages rated relevant:" : "Read the top pages:");
+		for (i = 0; i < chat->sources->len; i++) {
+			LrsResult *r = g_ptr_array_index(chat->sources, i);
+			g_autofree gchar *href = lrs_text_escape_html(r->url);
+			g_autofree gchar *title = lrs_text_escape_html(r->title != NULL && r->title[0] != '\0' ?
+			                                               r->title : r->url);
+			gboolean read = g_ptr_array_index(chat->excerpts, i) != NULL;
+
+			g_string_append_printf(out, "<li><a href=\"%s\" rel=\"noreferrer\">%s</a>"
+			                       "<small class=\"%s\">%s</small></li>", href, title,
+			                       read ? "ai-read" : "ai-unread", read ? "page read" : "snippet only");
+		}
+		g_string_append(out, "</ol>");
+	}
+
 	for (i = 0; i < chat->turns->len; i++) {
 		Turn *turn = g_ptr_array_index(chat->turns, i);
 
@@ -345,6 +446,15 @@ render_body(
 				mount_url, chat->id, chat->id);
 		else
 			g_string_append(out, "<p class=\"ai-note\">This conversation has reached its question limit.</p>");
+		/* a summary can be followed by deep research (a new conversation) */
+		if (!chat->research && self->settings.research && self->context != NULL) {
+			g_autofree gchar *label = research_label(self, chat->pool);
+
+			g_string_append_printf(out,
+				"<form class=\"ai-research\" hx-post=\"%s/research\" hx-target=\"#ai-body-%s\" "
+				"hx-swap=\"outerHTML\"><input type=\"hidden\" name=\"c\" value=\"%s\">"
+				"<button type=\"submit\">%s</button></form>", mount_url, chat->id, chat->id, label);
+		}
 	}
 	g_string_append(out, "</div>");
 	return g_string_free(out, FALSE);
@@ -469,8 +579,8 @@ answer_next(
 	LrsAiModule  *self,
 	Chat         *chat
 ){
-	const gchar *system = self->settings.system_prompt[0] != '\0' ?
-		self->settings.system_prompt : lrs_ai_default_system_prompt();
+	const gchar *system = self->settings.system_prompt[0] != '\0' ? self->settings.system_prompt :
+		chat->research ? lrs_ai_research_system_prompt() : lrs_ai_default_system_prompt();
 	g_autoptr(GError) error = NULL;
 
 	g_ptr_array_add(chat->turns, turn_new(FALSE, ""));
@@ -488,11 +598,11 @@ answer_next(
 	if (AI_IS_STREAMABLE(chat->provider)) {
 		chat->delta_id = g_signal_connect(chat->provider, "delta", G_CALLBACK(on_delta), chat);
 		ai_streamable_chat_stream_async(AI_STREAMABLE(chat->provider), chat->messages, system,
-		                                (gint)self->settings.max_tokens, NULL, chat->cancellable,
+		                                (gint)chat->max_tokens, NULL, chat->cancellable,
 		                                on_answer, chat_ref(chat));
 	} else {
 		ai_provider_chat_async(AI_PROVIDER(chat->provider), chat->messages, system,
-		                       (gint)self->settings.max_tokens, NULL, chat->cancellable,
+		                       (gint)chat->max_tokens, NULL, chat->cancellable,
 		                       on_answer, chat_ref(chat));
 	}
 }
@@ -503,7 +613,9 @@ begin_summary(
 	LrsAiModule  *self,
 	Chat         *chat
 ){
-	g_autofree gchar *prompt = lrs_ai_build_prompt(chat->query, chat->sources, chat->excerpts);
+	g_autofree gchar *prompt = chat->research ?
+		lrs_ai_build_research_prompt(chat->query, chat->sources, chat->excerpts) :
+		lrs_ai_build_prompt(chat->query, chat->sources, chat->excerpts);
 	Turn *turn = turn_new(TRUE, prompt);
 
 	turn->hidden = TRUE;
@@ -532,7 +644,7 @@ on_page_fetched(
 	page = lrs_context_fetch_finish(LRS_CONTEXT(source), result, &error);
 	if (page != NULL && page->text != NULL)
 		g_ptr_array_index(chat->excerpts, job->index) =
-			lrs_text_truncate(page->text, (glong)chat->module->settings.page_chars);
+			lrs_text_truncate(page->text, (glong)chat->page_chars);
 	else if (error != NULL)
 		g_debug("ai: page %u not read: %s", job->index + 1, error->message);
 	if (--chat->pending_fetches == 0) {
@@ -549,13 +661,15 @@ on_page_fetched(
 	g_free(job);
 }
 
-/* Starts the summary: reads the top pages first when configured. */
+/* Starts the summary: reads the top pages first when configured; deep
+ * research reads every one of its sources. */
 static void
 start_summary(
 	LrsAiModule  *self,
 	Chat         *chat
 ){
-	guint pages = (guint)MIN(self->settings.read_pages, (gint64)chat->sources->len);
+	guint pages = chat->research ? chat->sources->len :
+		(guint)MIN(self->settings.read_pages, (gint64)chat->sources->len);
 	guint i;
 
 	chat->started = TRUE;
@@ -601,27 +715,12 @@ render_panel(
 	GString *out;
 	Chat *chat;
 	g_autofree gchar *label = NULL;
-	guint i;
 
 	if (response->results->len == 0 || response->redirect != NULL)
 		return NULL;
 
-	/* a conversation over a snapshot of the top results */
-	if ((gint64)g_hash_table_size(self->chats) >= self->settings.max_conversations)
-		evict_oldest(self);
-	chat = g_new0(Chat, 1);
-	chat->ref_count = 1;
-	chat->module = self;
-	chat->id = lrs_random_token(16);
-	chat->query = g_strdup(response->query->text);
-	chat->sources = g_ptr_array_new_with_free_func((GDestroyNotify)lrs_result_unref);
-	for (i = 0; i < response->results->len && (gint64)i < self->settings.max_results; i++)
-		g_ptr_array_add(chat->sources, lrs_result_ref(g_ptr_array_index(response->results, i)));
-	chat->excerpts = g_ptr_array_new_with_free_func(g_free);
-	g_ptr_array_set_size(chat->excerpts, chat->sources->len);
-	chat->turns = g_ptr_array_new_with_free_func(turn_free);
-	chat->used = g_get_monotonic_time();
-	g_hash_table_insert(self->chats, chat->id, chat);
+	/* a conversation over a snapshot of the results */
+	chat = chat_new(self, response->query->text, response->results, FALSE);
 
 	label = g_strdup_printf("%s%s%s", ai_provider_type_to_string(self->provider_type),
 	                        self->model != NULL ? " \xc2\xb7 " : "", self->model != NULL ? self->model : "");
@@ -634,17 +733,28 @@ render_panel(
 			"<header><span class=\"ai-badge\">AI</span><span class=\"ai-title\">Summary</span>"
 			"<small>%s</small></header>", label_html);
 	}
-	/* the start form: submitted on load (auto_summary) or by the button */
+	/* the start form: submitted on load (auto_summary) or by the button;
+	 * with deep research beside it, either replaces both */
+	g_string_append_printf(out, "<div class=\"ai-actions\" id=\"ai-actions-%s\">", chat->id);
 	g_string_append_printf(out,
-		"<form class=\"ai-start\" hx-post=\"%s/start\" hx-swap=\"outerHTML\"%s>"
+		"<form class=\"ai-start\" hx-post=\"%s/start\" hx-target=\"#ai-actions-%s\" hx-swap=\"outerHTML\"%s>"
 		"<input type=\"hidden\" name=\"c\" value=\"%s\">",
-		page->mount_url, self->settings.auto_summary ? " hx-trigger=\"load\"" : "", chat->id);
+		page->mount_url, chat->id, self->settings.auto_summary ? " hx-trigger=\"load\"" : "", chat->id);
 	if (self->settings.auto_summary)
 		g_string_append(out, "<p class=\"ai-note\">Reading the results\xe2\x80\xa6<span class=\"ai-dots\"></span></p>");
 	else
 		g_string_append_printf(out, "<button type=\"submit\" class=\"ai-go\">Summarize %u results with AI</button>",
 		                       chat->sources->len);
-	g_string_append(out, "</form><noscript><p class=\"ai-note\">The assistant needs JavaScript (htmx).</p></noscript>"
+	g_string_append(out, "</form>");
+	if (self->settings.research && !self->settings.auto_summary && self->context != NULL) {
+		g_autofree gchar *research = research_label(self, chat->pool);
+
+		g_string_append_printf(out,
+			"<form class=\"ai-research\" hx-post=\"%s/research\" hx-target=\"#ai-actions-%s\" "
+			"hx-swap=\"outerHTML\"><input type=\"hidden\" name=\"c\" value=\"%s\">"
+			"<button type=\"submit\">%s</button></form>", page->mount_url, chat->id, chat->id, research);
+	}
+	g_string_append(out, "</div><noscript><p class=\"ai-note\">The assistant needs JavaScript (htmx).</p></noscript>"
 	                     "<footer>AI-generated from these results; check the cited sources.</footer></section>");
 	return g_string_free(out, FALSE);
 }
@@ -692,7 +802,19 @@ get_css(
 		".ai-ask input[type=\"text\"]:focus { outline: none; border-color: var(--accent);"
 		" box-shadow: 0 0 0 3px var(--accent-soft); }\n"
 		".ai-ask button { padding: 0 0.9rem; font: inherit; font-weight: 600; cursor: pointer;"
-		" color: var(--crust); background: var(--accent); border: 0; border-radius: 999px; }\n");
+		" color: var(--crust); background: var(--accent); border: 0; border-radius: 999px; }\n"
+		".ai-actions { display: flex; flex-direction: column; gap: 0.45rem; }\n"
+		".ai-research { margin-top: 0.5rem; }\n"
+		".ai-actions .ai-research { margin-top: 0; }\n"
+		".ai-research button { width: 100%; padding: 0.5rem 1rem; font: inherit; font-weight: 600;"
+		" cursor: pointer; color: var(--accent); background: transparent; border: 1px solid var(--accent-line);"
+		" border-radius: 999px; }\n"
+		".ai-research button:hover { background: var(--accent-soft); }\n"
+		".ai-sources { margin: 0.2rem 0 0.8rem; padding-left: 1.4rem; font-size: 0.85rem; }\n"
+		".ai-sources li { margin: 0.15rem 0; }\n"
+		".ai-sources small { margin-left: 0.4rem; font-size: 0.72rem; }\n"
+		".ai-sources .ai-read { color: var(--green); }\n"
+		".ai-sources .ai-unread { color: var(--overlay1); }\n");
 }
 
 /* Finds the conversation named by the request, refreshing its use time. */
@@ -739,6 +861,23 @@ dispatch(
 	}
 	if (!post)
 		return reply_note(405, "Use POST.");
+
+	/* deep research: a new conversation over this one's results */
+	if (g_strcmp0(request->action, "research") == 0) {
+		Chat *research;
+		g_autofree gchar *body = NULL;
+
+		if (!self->settings.research || self->context == NULL)
+			return reply_note(404, "Deep research is turned off.");
+		if (!rate_allow(self, request->client))
+			return reply_note(429, "Too many questions from this address; try again in a minute.");
+		if ((gint64)self->busy >= self->settings.max_busy)
+			return reply_note(503, "The assistant is busy with other answers; try again shortly.");
+		research = chat_new(self, chat->query, chat->pool, TRUE);
+		start_summary(self, research);
+		body = render_body(self, research, request->mount_url);
+		return lrs_web_reply_new_html(body);
+	}
 
 	if (g_strcmp0(request->action, "start") == 0 || g_strcmp0(request->action, "ask") == 0) {
 		gboolean ask = g_strcmp0(request->action, "ask") == 0;
@@ -876,6 +1015,28 @@ read_bool(
 	return FALSE;
 }
 
+static gboolean
+read_probability(
+	YamlMapping  *config,
+	const gchar  *key,
+	gdouble      *out,
+	GError      **error
+){
+	const gchar *text = yaml_mapping_get_string_member(config, key);
+	gchar *end = NULL;
+	gdouble value;
+
+	if (text == NULL)
+		return TRUE;
+	value = g_ascii_strtod(text, &end);
+	if (end == text || *end != '\0' || value < 0.0 || value > 1.0) {
+		g_set_error(error, LRS_ERROR, LRS_ERROR_CONFIG, "modules.ai.%s must be a number from 0 to 1", key);
+		return FALSE;
+	}
+	*out = value;
+	return TRUE;
+}
+
 static void
 read_string(
 	YamlMapping  *config,
@@ -900,7 +1061,8 @@ lrs_ai_module_configure(
 	static const gchar * const known[] = {
 		"enabled", "provider", "model", "app", "ai_config", "allow_files", "allow_public",
 		"auto_summary", "max_results", "read_pages", "page_chars", "max_tokens", "timeout", "ttl",
-		"max_conversations", "max_turns", "per_minute", "max_busy", "system_prompt", "workdir", NULL
+		"max_conversations", "max_turns", "per_minute", "max_busy", "system_prompt", "workdir",
+		"research", "research_pages", "research_chars", "research_min_relevance", "research_max_tokens", NULL
 	};
 	Settings s = { 0 };
 	g_autoptr(GList) members = NULL;
@@ -936,7 +1098,12 @@ lrs_ai_module_configure(
 		    !read_int(config, "max_conversations", 1, 10000, &s.max_conversations, error) ||
 		    !read_int(config, "max_turns", 1, 200, &s.max_turns, error) ||
 		    !read_int(config, "per_minute", 1, 1000, &s.per_minute, error) ||
-		    !read_int(config, "max_busy", 1, 100, &s.max_busy, error)) {
+		    !read_int(config, "max_busy", 1, 100, &s.max_busy, error) ||
+		    !read_bool(config, "research", &s.research, error) ||
+		    !read_int(config, "research_pages", 1, 20, &s.research_pages, error) ||
+		    !read_int(config, "research_chars", 500, 50000, &s.research_chars, error) ||
+		    !read_probability(config, "research_min_relevance", &s.research_min_relevance, error) ||
+		    !read_int(config, "research_max_tokens", 64, 32000, &s.research_max_tokens, error)) {
 			settings_clear(&s);
 			return FALSE;
 		}

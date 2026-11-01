@@ -72,7 +72,9 @@ lrs_decide_relevance_request(
  * @probability: the probability it is relevant, 0 to 1
  * @policy: what to do with the answer
  *
- * Hides @result (lrs_result_hide(), so the search can still disclose
+ * Records @probability as @result's relevance (for consumers such as
+ * the ai module's deep research), then hides @result
+ * (lrs_result_hide(), so the search can still disclose
  * it) when @probability is below the policy's threshold, recording the
  * probability as extra.relevance as the reason. Otherwise scales its
  * score by 0.25 + 0.75 * @probability (demote) and records
@@ -93,6 +95,7 @@ lrs_decide_relevance_apply(
 	(void)all;
 	if (probability < 0.0 || probability > 1.0)
 		return FALSE;
+	result->relevance = probability;
 	hide = probability < policy->drop_below;
 	if (hide)
 		lrs_result_hide(result, policy->hidden_by != NULL ? policy->hidden_by : "decide");

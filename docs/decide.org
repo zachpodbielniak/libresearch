@@ -11,6 +11,8 @@ The =decide= module asks a *decision model* typed questions about search results
 
 Its first job is a *relevance filter*. For each search, one request asks for every one of the top results: "is this result about what the query is looking for?". Results the model is confident are junk (another meaning of a query word, an unrelated product, SEO spam, a page that only shares a word) are hidden; results it is unsure about are moved down; the rest keep their place. On "what is emacs" it hides the video-tool spam some engines return and leaves only pages about Emacs.
 
+Every probability is also kept on the result (=LrsResult.relevance=); the [[file:ai.org][ai]] module's deep research reads only the pages rated relevant.
+
 Hiding is never silent. The results page says "2 hidden by Jev" in the line above the results, and a "Show the 2 hidden by Jev" toggle under it lists them dimmed, each with its relevance score as the reason. The JSON API lists them under =hidden= (with =hidden_by=), and the CLI's plain output counts them in its header and lists them at the end. Hidden results do not use up the page size.
 
 Like the =ai= module it is off twice over: built only with =make AI=1=, and run only with =modules.decide.enabled: true= (an opt-in module).
