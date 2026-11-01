@@ -24,6 +24,8 @@ search:
   results_per_page: 20
   # Default per-engine timeout in milliseconds
   timeout_ms: 4000
+  # Once an engine has answered with results, the slower ones get at most this many more milliseconds; 0 waits for each engine's own timeout
+  straggler_ms: 1500
   # Default safe-search level (off|moderate|strict)
   safesearch: moderate
   # Default result language tag
@@ -64,6 +66,8 @@ cache:
   ttl_infobox: 86400
   # Seconds a proxied image stays fresh
   ttl_media: 604800
+  # Seconds a failed or refused /proxy image is remembered (not fetched again); 0 never remembers
+  ttl_media_miss: 1800
   # Entries kept in the in-memory front cache
   memory_entries: 256
   # Disk budget; the oldest entries are evicted by the sweep
@@ -116,8 +120,10 @@ ui:
 safe_fetch:
   # Largest body /proxy and fetch will read
   max_bytes: 5242880
-  # Timeout for /proxy and fetch
+  # Timeout for fetch (page text)
   timeout_ms: 10000
+  # Timeout for /proxy images; a slow image host must not hold a browser connection long
+  media_timeout_ms: 5000
   # Redirects followed (each hop is re-validated)
   max_redirects: 5
   # Allow fetching loopback/private/link-local addresses (never on a public instance)

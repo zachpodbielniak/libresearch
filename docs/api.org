@@ -141,7 +141,7 @@ Another libresearch (or SearXNG) instance can also be used as an engine; see the
 | =/autocomplete=   | suggestion list fragment (htmx)                               |
 | =/help=           | how to use and configure the instance: bangs, engines per category, instant answers, themes, API/CLI examples, all rendered live from this instance; linked from the top bar and footer |
 | =/settings=       | preferences (GET form, POST save with CSRF token)              |
-| =/proxy?url== | image proxy (SSRF-guarded, =image/*= only)                 |
+| =/proxy?url== | image proxy (SSRF-guarded, =image/*= only; images cached for =cache.ttl_media=, failures for =cache.ttl_media_miss= with a matching =Cache-Control=) |
 | =/opensearch.xml= | browser search-engine description                              |
 | =/static/…=       | stylesheet, themes, scripts; pages link them as =?v=TOKEN= (cached for a year, =immutable=), other URLs are =no-cache= |
 | =/healthz=        | liveness                                                       |

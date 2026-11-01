@@ -18,7 +18,8 @@ Every search reports each engine's state in =engines[]= (JSON) or the =!= lines 
 | State            | Meaning                                         | What to do                                          |
 |------------------+-------------------------------------------------+-----------------------------------------------------|
 | =blocked=        | captcha, 403, 429 or 503                        | the engine is rate-limiting this address; it is suspended with backoff. Use outbound proxies/Tor (=proxy.*=), lower traffic, or disable it |
-| =timeout=        | no answer within the deadline                   | raise =search.timeout_ms= or =engines.<id>.timeout_ms=; check connectivity/proxy |
+| =timeout=        | no answer within the deadline, or "cut off N ms after the first engine answered" | raise =search.timeout_ms= or =engines.<id>.timeout_ms=; check connectivity/proxy. A cut-off engine was slower than the others by more than =search.straggler_ms= (1500): raise it to wait longer, or =0= to always wait for each engine's own timeout |
+| slow image or video thumbnails | a slow or broken image host | images give up after =safe_fetch.media_timeout_ms= (5 s); failures and refusals are remembered for =cache.ttl_media_miss= (30 min) and answered at once |
 | =fetch-error=    | transport error or unexpected HTTP status        | the message has the details (DNS, TLS, HTTP 500, ...) |
 | =parse-mismatch= | a results page that the selectors no longer match | the engine changed its markup; see "When an engine breaks" in [[file:engines.org][engines.org]] |
 | =suspended=      | skipped after recent failures                   | wait (the message says how long) or restart the process to clear |

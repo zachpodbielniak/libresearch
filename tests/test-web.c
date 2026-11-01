@@ -60,6 +60,11 @@ fixture_setup(
 	lrs_test_server_add(f->engines, "/fake", 200, "application/json", hostile_json);
 	lrs_test_server_add_fixture(f->engines, "/article", 200, "text/html; charset=utf-8", "pages/article.html");
 	lrs_test_server_add(f->engines, "/img", 200, "image/png", "PNG");
+	lrs_test_server_add(f->engines, "/not-an-image", 200, "text/html", "<html>an app shell</html>");
+	lrs_test_server_add(f->engines, "/slow-img", 200, "image/png", "PNG");
+	lrs_test_server_set_delay(f->engines, "/slow-img", 1500);
+	lrs_test_server_add(f->engines, "/shared-img", 200, "image/png", "PNG");
+	lrs_test_server_set_delay(f->engines, "/shared-img", 300);
 	lrs_test_server_add(f->engines, "/gone", 404, "text/html", "<html><body>gone</body></html>");
 	lrs_test_server_add(f->engines, "/wayback/available", 200, "application/json",
 		"{\"archived_snapshots\":{\"closest\":{\"available\":true,\"timestamp\":\"20200102030405\"}}}");
@@ -685,6 +690,98 @@ test_settings_csrf_and_cookies(
 	}
 }
 
+/* A /proxy path for a fixture server path. */
+static gchar *
+proxy_path(
+	Fixture      *f,
+	const gchar  *path
+){
+	g_autofree gchar *url = lrs_test_server_url(f->engines, path);
+	g_autofree gchar *encoded = g_uri_escape_string(url, NULL, FALSE);
+
+	return g_strconcat("/proxy?url=", encoded, NULL);
+}
+
+static void
+on_proxied(
+	GObject       *source,
+	GAsyncResult  *result,
+	gpointer       user_data
+){
+	guint *done = user_data;
+	g_autoptr(GBytes) body = soup_session_send_and_read_finish(SOUP_SESSION(source), result, NULL);
+
+	(void)body;
+	(*done)++;
+}
+
+/*
+ * The image proxy's speed rules: images are cached; a refusal is
+ * remembered (and cacheable by the browser) instead of fetched again;
+ * a slow image host is cut at safe_fetch.media_timeout_ms; simultaneous
+ * requests for one image share one fetch.
+ */
+static void
+test_proxy_speed(
+	Fixture        *f,
+	gconstpointer   data
+){
+	g_autofree gchar *img = proxy_path(f, "/img");
+	g_autofree gchar *page = proxy_path(f, "/not-an-image");
+	g_autofree gchar *slow = proxy_path(f, "/slow-img");
+	g_autofree gchar *shared = proxy_path(f, "/shared-img");
+	g_autoptr(SoupMessageHeaders) h = NULL;
+	g_autoptr(SoupMessageHeaders) h2 = NULL;
+	gint64 started;
+	guint i;
+
+	(void)data;
+	/* an image: fetched once, then from the cache */
+	g_assert_cmpuint(get(f, img, NULL, NULL, &h), ==, 200);
+	g_assert_cmpstr(header(h, "Cache-Control"), ==, "public, max-age=86400");
+	g_assert_cmpuint(get(f, img, NULL, NULL, NULL), ==, 200);
+	g_assert_cmpuint(lrs_test_server_hits(f->engines, "/img"), ==, 1);
+
+	/* not an image: refused, remembered, and cacheable for ttl_media_miss */
+	g_assert_cmpuint(get(f, page, NULL, NULL, &h2), ==, 403);
+	g_assert_cmpstr(header(h2, "Cache-Control"), ==, "public, max-age=1800");
+	g_clear_pointer(&h2, soup_message_headers_unref);
+	g_assert_cmpuint(get(f, page, NULL, NULL, &h2), ==, 403);
+	g_assert_cmpstr(header(h2, "Cache-Control"), ==, "public, max-age=1800");
+	g_assert_cmpuint(lrs_test_server_hits(f->engines, "/not-an-image"), ==, 1);
+
+	/* a slow host: given up after media_timeout_ms (500), not 10 s */
+	started = g_get_monotonic_time();
+	g_assert_cmpuint(get(f, slow, NULL, NULL, NULL), >=, 500);
+	g_assert_cmpint(g_get_monotonic_time() - started, <, 1300 * 1000);
+
+	/* four browsers asking at once: one fetch, four images */
+	{
+		g_autoptr(SoupSession) session = soup_session_new();
+		g_autoptr(GProxyResolver) direct = g_simple_proxy_resolver_new(NULL, NULL);
+		g_autofree gchar *url = g_strconcat(f->base, shared, NULL);
+		GPtrArray *messages = g_ptr_array_new_with_free_func(g_object_unref);
+		guint done = 0;
+		gint64 deadline = g_get_monotonic_time() + 5 * G_USEC_PER_SEC;
+
+		soup_session_set_proxy_resolver(session, direct);
+		for (i = 0; i < 4; i++) {
+			SoupMessage *message = soup_message_new("GET", url);
+
+			g_ptr_array_add(messages, message);
+			soup_session_send_and_read_async(session, message, G_PRIORITY_DEFAULT, NULL, on_proxied, &done);
+		}
+		while (done < 4) {
+			g_assert_cmpint(g_get_monotonic_time(), <, deadline);
+			g_main_context_iteration(NULL, TRUE);
+		}
+		for (i = 0; i < 4; i++)
+			g_assert_cmpuint(soup_message_get_status(g_ptr_array_index(messages, i)), ==, 200);
+		g_assert_cmpuint(lrs_test_server_hits(f->engines, "/shared-img"), ==, 1);
+		g_ptr_array_unref(messages);
+	}
+}
+
 static void
 test_proxy_and_static(
 	Fixture        *f,
@@ -941,6 +1038,8 @@ main(
 	           test_rate_limit, fixture_teardown);
 	g_test_add("/web/settings", Fixture, NULL, fixture_setup, test_settings_csrf_and_cookies, fixture_teardown);
 	g_test_add("/web/proxy-static", Fixture, NULL, fixture_setup, test_proxy_and_static, fixture_teardown);
+	g_test_add("/web/proxy-speed", Fixture, "safe_fetch:\n  allow_private: true\n  media_timeout_ms: 500\n",
+	           fixture_setup, test_proxy_speed, fixture_teardown);
 	g_test_add_func("/web/systemd-unit", test_systemd_unit);
 	g_test_add_func("/web/systemd-binary", test_systemd_binary);
 	g_test_add("/web/extension", Fixture,

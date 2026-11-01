@@ -14,7 +14,7 @@ curl -fsS "$S/api/v1/modules" | jq .errors
 | State | Meaning | Action |
 |---|---|---|
 | `blocked` | captcha/403/429/503 | rate-limited; suspended with backoff. Use `proxy.*`/Tor, a long-running server, or disable the engine |
-| `timeout` | too slow | raise `search.timeout_ms` or `engines.ID.timeout_ms`; check proxy |
+| `timeout` | too slow | raise `search.timeout_ms` or `engines.ID.timeout_ms`; check proxy. "cut off N ms after the first engine answered": slower than the others by more than `search.straggler_ms` (1500; 0 = always wait); not counted toward suspension |
 | `fetch-error` | transport/HTTP error | read `message` |
 | `parse-mismatch` | page no longer matches selectors | engine markup changed: refresh fixture + YAML |
 | `suspended` | skipped after failures | wait (message has seconds left) or restart |

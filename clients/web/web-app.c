@@ -338,6 +338,8 @@ web_app_new(
 	app->flags = flags;
 	app->service = lrs_search_service_new(app->context);
 	app->themes = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_free);
+	app->proxy_inflight = g_hash_table_new_full(g_str_hash, g_str_equal, g_free,
+	                                            (GDestroyNotify)g_ptr_array_unref);
 	app->started = g_get_monotonic_time();
 	app->limit_search = new_limiter(lrs_config_get_int(config, "rate_limit.search_per_minute"));
 	app->limit_api = new_limiter(lrs_config_get_int(config, "rate_limit.api_per_minute"));
@@ -447,6 +449,7 @@ web_app_free(
 	g_clear_object(&app->service);
 	g_clear_object(&app->context);
 	g_hash_table_unref(app->themes);
+	g_hash_table_unref(app->proxy_inflight);
 	g_free(app->themes_css);
 	g_free(app->asset_version);
 	g_free(app->config_path);

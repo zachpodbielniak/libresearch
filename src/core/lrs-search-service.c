@@ -162,6 +162,11 @@ typedef struct
 	gchar        *base_uri;
 	gint64        started;
 	guint         index;
+	GCancellable *cancellable;    /* this engine's: cut off as a straggler */
+	GCancellable *parent;         /* the search's, may be NULL */
+	gulong        parent_handler;
+	gboolean      done;
+	gboolean      cut_off;
 } EngineJob;
 
 struct _SearchOp
@@ -182,6 +187,8 @@ struct _SearchOp
 	GPtrArray          *merged;         /* LrsResult, while the filters run */
 	GPtrArray          *filters;        /* LrsResultFilter (owned refs) */
 	guint               next_filter;
+	guint               straggler_ms;   /* search.straggler_ms */
+	GSource            *straggler;      /* cuts off slow engines, once armed */
 };
 
 static void
@@ -190,6 +197,10 @@ engine_job_free(
 ){
 	EngineJob *job = data;
 
+	if (job->parent != NULL && job->parent_handler != 0)
+		g_cancellable_disconnect(job->parent, job->parent_handler);
+	g_clear_object(&job->parent);
+	g_clear_object(&job->cancellable);
 	g_clear_object(&job->engine);
 	g_clear_object(&job->message);
 	g_free(job->cache_key);
@@ -203,6 +214,10 @@ search_op_free(
 ){
 	SearchOp *op = data;
 
+	if (op->straggler != NULL) {
+		g_source_destroy(op->straggler);
+		g_source_unref(op->straggler);
+	}
 	g_clear_object(&op->service);
 	g_clear_object(&op->context);
 	g_clear_object(&op->lens);
@@ -330,6 +345,10 @@ complete(
 	if (op->finished)
 		return;
 	op->finished = TRUE;
+	if (op->straggler != NULL) {
+		g_source_destroy(op->straggler);
+		g_clear_pointer(&op->straggler, g_source_unref);
+	}
 
 	if (g_task_return_error_if_cancelled(op->task)) {
 		g_object_unref(op->task);
@@ -375,6 +394,61 @@ job_done(
 		complete(op);
 }
 
+/*
+ * Stragglers: once one engine has answered with results, the engines
+ * still running get search.straggler_ms more, not their whole timeout.
+ * One slow engine (Openverse often takes 4-50 s) then no longer holds
+ * every search of its category to the timeout. A cut-off engine is
+ * reported as a timeout, with the reason.
+ */
+static gboolean
+on_stragglers(
+	gpointer  user_data
+){
+	SearchOp *op = user_data;
+	guint i;
+
+	g_clear_pointer(&op->straggler, g_source_unref);
+	for (i = 0; i < op->jobs->len; i++) {
+		EngineJob *job = g_ptr_array_index(op->jobs, i);
+
+		if (!job->done && job->cancellable != NULL) {
+			job->cut_off = TRUE;
+			g_cancellable_cancel(job->cancellable);
+		}
+	}
+	return G_SOURCE_REMOVE;
+}
+
+/* The search's cancellation reaches each engine's own cancellable. */
+static void
+forward_cancel(
+	GCancellable  *parent,
+	gpointer       user_data
+){
+	(void)parent;
+	g_cancellable_cancel(G_CANCELLABLE(user_data));
+}
+
+/* Called when an engine answered with results: arms the cut-off once. */
+static void
+arm_stragglers(
+	SearchOp  *op
+){
+	gboolean waiting = FALSE;
+	guint i;
+
+	if (op->straggler != NULL || op->straggler_ms == 0 || op->finished)
+		return;
+	for (i = 0; i < op->jobs->len; i++)
+		waiting |= !((EngineJob *)g_ptr_array_index(op->jobs, i))->done;
+	if (!waiting)
+		return;
+	op->straggler = g_timeout_source_new(op->straggler_ms);
+	g_source_set_callback(op->straggler, on_stragglers, op, NULL);
+	g_source_attach(op->straggler, g_main_context_get_thread_default());
+}
+
 /* Records the outcome of one engine, parsing @body when there is one. */
 static void
 finish_job(
@@ -396,8 +470,14 @@ finish_job(
 	status->http_status = http_status;
 	status->cached = cached;
 	status->elapsed_ms = (g_get_monotonic_time() - job->started) / 1000;
+	job->done = TRUE;
 
-	if (transport_error != NULL) {
+	if (transport_error != NULL && job->cut_off &&
+	    g_error_matches(transport_error, G_IO_ERROR, G_IO_ERROR_CANCELLED)) {
+		state = LRS_ENGINE_STATE_TIMEOUT;
+		status->message = g_strdup_printf("cut off %u ms after the first engine answered (search.straggler_ms)",
+		                                  op->straggler_ms);
+	} else if (transport_error != NULL) {
 		if (g_error_matches(transport_error, G_IO_ERROR, G_IO_ERROR_CANCELLED))
 			state = LRS_ENGINE_STATE_CANCELLED;
 		else if (g_error_matches(transport_error, LRS_ERROR, LRS_ERROR_TIMEOUT))
@@ -430,8 +510,11 @@ finish_job(
 	if (state == LRS_ENGINE_STATE_OK && results != NULL) {
 		status->n_results = results->len;
 		g_ptr_array_index(op->engine_lists, job->index) = g_steal_pointer(&results);
+		arm_stragglers(op);
 	}
-	if (!cached)
+	/* a cut-off straggler did not fail, it was only slower than the
+	 * others: it never counts toward suspension */
+	if (!cached && !job->cut_off)
 		lrs_engine_health_record(lrs_context_get_health(op->context), lrs_engine_get_id(job->engine),
 		                         state, status->elapsed_ms, status->message);
 	if (lrs_config_get_bool(config, "privacy.log_queries"))
@@ -514,6 +597,7 @@ run_local_engine(
 
 	results = lrs_engine_search_local(job->engine, op->response->query, &error);
 	status->elapsed_ms = (g_get_monotonic_time() - job->started) / 1000;
+	job->done = TRUE;
 	if (results == NULL) {
 		status->state = LRS_ENGINE_STATE_FETCH_ERROR;
 		status->message = g_strdup(error != NULL ? error->message : "local engine failed");
@@ -523,6 +607,7 @@ run_local_engine(
 		status->state = LRS_ENGINE_STATE_OK;
 		status->n_results = results->len;
 		g_ptr_array_index(op->engine_lists, job->index) = g_steal_pointer(&results);
+		arm_stragglers(op);
 	}
 	lrs_engine_health_record(lrs_context_get_health(op->context), lrs_engine_get_id(job->engine),
 	                         status->state, status->elapsed_ms, status->message);
@@ -595,8 +680,15 @@ start_engine(
 	options.max_bytes = (gsize)lrs_config_get_int(config, "http.max_response_bytes");
 	options.max_retries = (guint)lrs_config_get_int(config, "http.max_retries");
 	options.language = query->language;
+	/* the engine's own cancellable, so a straggler can be cut off alone */
+	job->cancellable = g_cancellable_new();
+	if (cancellable != NULL) {
+		job->parent = g_object_ref(cancellable);
+		job->parent_handler = g_cancellable_connect(cancellable, G_CALLBACK(forward_cancel),
+		                                            job->cancellable, NULL);
+	}
 	lrs_http_client_send_async(lrs_context_get_http_client(op->context), job->message, &options,
-	                           cancellable, on_engine_response, job);
+	                           job->cancellable, on_engine_response, job);
 }
 
 typedef struct
@@ -733,6 +825,7 @@ lrs_search_service_search_async(
 	op->infoboxes = g_ptr_array_new_with_free_func(null_safe_infobox_unref);
 	op->started = g_get_monotonic_time();
 	op->lucky = lucky;
+	op->straggler_ms = (guint)lrs_config_get_int(config, "search.straggler_ms");
 	g_task_set_task_data(task, op, search_op_free);
 	/* engines report cancellation themselves; complete() maps it */
 	g_task_set_check_cancellable(task, FALSE);
