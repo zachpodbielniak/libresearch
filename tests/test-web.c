@@ -1146,6 +1146,8 @@ test_query_disabled(
 	(void)data;
 	g_assert_cmpuint(get(f, "/api/v1/query?q=data%20%5B%7Ba%3A%201%7D%5D", NULL, NULL, NULL), ==, 403);
 	g_assert_cmpuint(get(f, "/query?q=data%20%5B%7Ba%3A%201%7D%5D", NULL, NULL, NULL), ==, 403);
+	g_assert_cmpuint(get(f, "/query/assist?q=x%20%7C%20limit%201", NULL, NULL, NULL), ==, 403);
+	g_assert_cmpuint(get(f, "/api/v1/query/environment", NULL, NULL, NULL), ==, 403);
 	/* the search box searches the text as written */
 	g_assert_cmpuint(get(f, "/search?q=q%20%7C%20limit%201&engines=fake", NULL, NULL, NULL), ==, 200);
 }
@@ -1160,6 +1162,118 @@ test_query_rate_limit(
 	g_assert_cmpuint(get(f, "/query?q=data%20%5B%7Ba%3A%201%7D%5D", NULL, NULL, NULL), ==, 429);
 	/* searches have their own budget */
 	g_assert_cmpuint(get(f, "/api/v1/search?q=q&engines=fake", NULL, NULL, NULL), ==, 200);
+}
+
+/* Editing LQL in the browser: /query/assist, the description, the overlay
+ * markup, highlighted examples, the theme mapping. */
+static void
+test_query_assist(
+	Fixture        *f,
+	gconstpointer   data
+){
+	g_autoptr(JsonParser) parser = json_parser_new();
+	g_autofree gchar *body = NULL;
+	JsonObject *root;
+	JsonArray *completions;
+
+	(void)data;
+	/* a plain search: nothing to do */
+	g_assert_cmpuint(get(f, "/query/assist?mode=search&pos=3&q=gtk%20docs", NULL, &body, NULL), ==, 200);
+	g_assert_false(json_object_get_boolean_member(parse_object(parser, body), "lql"));
+	g_clear_pointer(&body, g_free);
+
+	/* the shorthand: the analysis runs on the search query, positions in
+	 * the typed text ("é" is one UTF-16 unit) */
+	g_assert_cmpuint(get(f, "/query/assist?mode=search&pos=21&q=caf%C3%A9%20docs%20%7C%20filter%20si", NULL, &body,
+	                     NULL), ==, 200);
+	root = parse_object(parser, body);
+	g_assert_true(json_object_get_boolean_member(root, "lql"));
+	g_assert_cmpstr(json_object_get_string_member(root, "html"), ==,
+	                "<span class=\"lql-text\">caf\xc3\xa9 docs </span><span class=\"lql-pipe\">|</span> "
+	                "<span class=\"lql-command\">filter</span> <span class=\"lql-field\">si</span>");
+	completions = json_object_get_array_member(root, "completions");
+	g_assert_cmpstr(json_object_get_string_member(json_array_get_object_element(completions, 0), "label"), ==, "site");
+	g_assert_cmpstr(json_object_get_string_member(json_array_get_object_element(completions, 0), "insert"), ==, "site(");
+	g_assert_cmpint(json_object_get_int_member(root, "from"), ==, 19);
+	g_assert_cmpint(json_object_get_int_member(root, "to"), ==, 21);
+	g_clear_pointer(&body, g_free);
+
+	/* a command half typed after "|" completes in the search box */
+	g_assert_cmpuint(get(f, "/query/assist?mode=search&pos=9&q=gtk%20%7C%20fil", NULL, &body, NULL), ==, 200);
+	root = parse_object(parser, body);
+	g_assert_true(json_object_get_boolean_member(root, "lql"));
+	completions = json_object_get_array_member(root, "completions");
+	g_assert_cmpstr(json_object_get_string_member(json_array_get_object_element(completions, 0), "label"), ==, "filter");
+	g_clear_pointer(&body, g_free);
+
+	/* the editor: a signature inside a call, and a diagnostic with a range */
+	g_assert_cmpuint(get(f, "/query/assist?mode=query&pos=25&q=search%20%22x%22%20%7C%20filter%20site(", NULL, &body,
+	                     NULL), ==, 200);
+	root = parse_object(parser, body);
+	g_assert_cmpstr(json_object_get_string_member(json_object_get_object_member(root, "signature"), "label"), ==,
+	                "site(text: String) -> Boolean");
+	g_assert_cmpint(json_object_get_int_member(json_object_get_object_member(root, "signature"), "active"), ==, 0);
+	g_assert_true(json_object_get_boolean_member(json_object_get_object_member(root, "diagnostic"), "at_end"));
+	g_clear_pointer(&body, g_free);
+	g_assert_cmpuint(get(f, "/query/assist?mode=query&pos=0&q=search%20%22x%22%20%7C%20nope%201", NULL, &body, NULL),
+	                 ==, 200);
+	root = parse_object(parser, body);
+	{
+		JsonObject *diagnostic = json_object_get_object_member(root, "diagnostic");
+
+		g_assert_nonnull(strstr(json_object_get_string_member(diagnostic, "message"), "nope"));
+		g_assert_cmpint(json_object_get_int_member(diagnostic, "from"), ==, 13);
+		g_assert_cmpint(json_object_get_int_member(diagnostic, "to"), ==, 17);
+		g_assert_false(json_object_get_boolean_member(diagnostic, "at_end"));
+		g_assert_nonnull(strstr(json_object_get_string_member(root, "html"), "<span class=\"lql-command lql-diag\">nope</span>"));
+	}
+	g_clear_pointer(&body, g_free);
+
+	/* the description, for editors */
+	g_assert_cmpuint(get(f, "/api/v1/query/environment", NULL, &body, NULL), ==, 200);
+	g_assert_true(g_str_has_prefix(body, "{\n  \"schema\": \"lql-environment/1\""));
+	g_assert_nonnull(strstr(body, "{\"name\": \"search\", \"parameters\": [{\"name\": \"category\""));
+	g_clear_pointer(&body, g_free);
+
+	/* the pages: the overlay, the server-highlighted editor and examples */
+	g_assert_cmpuint(get(f, "/", NULL, &body, NULL), ==, 200);
+	g_assert_nonnull(strstr(body, "<div class=\"lql-input\"><textarea name=\"q\""));
+	g_assert_nonnull(strstr(body, "<pre class=\"lql-code lql-overlay\" aria-hidden=\"true\"></pre></div>"));
+	g_clear_pointer(&body, g_free);
+	g_assert_cmpuint(get(f, "/query?q=search%20%22x%22%20%7C%20limit%201&explain=1", NULL, &body, NULL), ==, 200);
+	g_assert_nonnull(strstr(body, "<pre class=\"lql-code lql-overlay\" aria-hidden=\"true\"><span class=\"lql-command\">"
+	                              "search</span> <span class=\"lql-string\">&quot;x&quot;</span>"));
+	g_assert_nonnull(strstr(body, "<div id=\"lql-status\" class=\"lql-status\""));
+	g_assert_nonnull(strstr(body, "<code class=\"lql-code\"><span class=\"lql-command\">search</span>"));
+	g_clear_pointer(&body, g_free);
+	g_assert_cmpuint(get(f, "/help", NULL, &body, NULL), ==, 200);
+	g_assert_nonnull(strstr(body, "<code class=\"lql-code\"><span class=\"lql-text\">gtk4 list view </span>"));
+	g_clear_pointer(&body, g_free);
+
+	/* liblql's rules in themes.css, mapped onto the palette in main.css */
+	g_assert_cmpuint(get(f, "/static/themes.css", NULL, &body, NULL), ==, 200);
+	g_assert_nonnull(strstr(body, ".lql-command { color: var(--lql-command, #cba6f7); font-weight: 600; }"));
+	g_clear_pointer(&body, g_free);
+	g_assert_cmpuint(get(f, "/static/main.css", NULL, &body, NULL), ==, 200);
+	g_assert_nonnull(strstr(body, "--lql-command: var(--mauve);"));
+	g_clear_pointer(&body, g_free);
+
+	/* LQL never goes to the suggestion service */
+	g_assert_cmpuint(get(f, "/autocomplete?q=gtk%20%7C%20limit%201", NULL, &body, NULL), ==, 200);
+	g_assert_true(body == NULL || body[0] == '\0');
+}
+
+static void
+test_query_assist_limits(
+	Fixture        *f,
+	gconstpointer   data
+){
+	g_autoptr(GString) long_query = g_string_new("/query/assist?mode=query&pos=0&q=");
+
+	(void)data;
+	while (long_query->len < 200)
+		g_string_append(long_query, "aaaa");
+	g_assert_cmpuint(get(f, long_query->str, NULL, NULL, NULL), ==, 413);
 }
 
 int
@@ -1210,6 +1324,9 @@ main(
 	g_test_add("/web/query", Fixture, NULL, fixture_setup, test_query_routes, fixture_teardown);
 	g_test_add("/web/query-disabled", Fixture, "lql:\n  enabled: false\n", fixture_setup, test_query_disabled,
 	           fixture_teardown);
+	g_test_add("/web/query-assist", Fixture, NULL, fixture_setup, test_query_assist, fixture_teardown);
+	g_test_add("/web/query-assist-limits", Fixture, "lql:\n  max_query_chars: 64\n", fixture_setup,
+	           test_query_assist_limits, fixture_teardown);
 	g_test_add("/web/query-rate-limit", Fixture, "rate_limit:\n  enabled: true\n  query_per_minute: 1\n",
 	           fixture_setup, test_query_rate_limit, fixture_teardown);
 	return g_test_run();

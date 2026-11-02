@@ -681,6 +681,29 @@ search_source_get_columns(
 	return lrs_lql_search_columns();
 }
 
+/* The named parameters of `search`, for completion, hover and descriptions. */
+static GPtrArray *
+search_source_get_parameters(
+	LqlSource  *source
+){
+	static const struct { const gchar *name; LqlValueType type; const gchar *description; } params[] = {
+		{ "category", LQL_VALUE_TYPE_STRING, "WEB, IMAGES, VIDEOS, NEWS or CODE" },
+		{ "engines", LQL_VALUE_TYPE_ARRAY, "only these engines: [\"github\", \"gitlab\"] or \"a,b\"" },
+		{ "page", LQL_VALUE_TYPE_INT, "the results page, 1 to 50" },
+		{ "language", LQL_VALUE_TYPE_STRING, "a language tag, e.g. \"de\"" },
+		{ "safesearch", LQL_VALUE_TYPE_STRING, "off, moderate or strict" },
+		{ "time_range", LQL_VALUE_TYPE_STRING, "day, week, month or year" },
+		{ "limit", LQL_VALUE_TYPE_INT, "results kept after merging, 1 to 100" },
+	};
+	GPtrArray *out = g_ptr_array_new_with_free_func((GDestroyNotify)lql_column_unref);
+	guint i;
+
+	(void)source;
+	for (i = 0; i < G_N_ELEMENTS(params); i++)
+		g_ptr_array_add(out, lql_column_new(params[i].name, params[i].type, params[i].description));
+	return out;
+}
+
 static LqlPushdown
 search_source_classify_predicate(
 	LqlSource        *source,
@@ -1129,6 +1152,7 @@ lrs_lql_search_source_iface_init(LqlSourceInterface *iface)
 {
 	iface->get_name = search_source_get_name;
 	iface->get_columns = search_source_get_columns;
+	iface->get_parameters = search_source_get_parameters;
 	iface->classify_predicate = search_source_classify_predicate;
 	iface->accepts_limit = search_source_accepts_limit;
 	iface->explain = search_source_explain;
@@ -1356,6 +1380,150 @@ is_source_word(
 	                        lql_environment_lookup_source_command(environment, word) != NULL);
 }
 
+/* The first "|" in text[from, to) followed by a known, non-source command
+ * and a word boundary: the pipe shorthand's split point, or NULL. */
+static const gchar *
+find_shorthand_pipe(
+	LqlEnvironment  *environment,
+	const gchar     *from,
+	const gchar     *to
+){
+	const gchar *p;
+
+	for (p = from; p < to; p++) {
+		const gchar *end = NULL;
+		g_autofree gchar *word = NULL;
+
+		if (*p != '|')
+			continue;
+		word = word_at(p + 1, &end);
+		if (word == NULL || end > to || is_source_word(environment, word) ||
+		    !lql_environment_is_command_name(environment, word))
+			continue;
+		if (end < to && *end != ' ' && *end != '\t' && *end != '\n' && *end != '\r' && *end != '|')
+			continue;
+		return p;
+	}
+	return NULL;
+}
+
+/**
+ * lrs_lql_split:
+ * @environment: the environment whose commands are recognised
+ * @text: what was typed
+ * @expected: %TRUE where LQL is expected (`query`, /query, /api/v1/query):
+ *   a query starting with a source is taken as written and anything else
+ *   unrecognised is returned as is; %FALSE in a search box, where only
+ *   "lql:" and the pipe shorthand are LQL
+ * @out_query: (out) (optional) (transfer full): the LQL to run
+ * @out_text_start: (out) (optional): where the part of @text that is copied
+ *   into the query begins
+ * @out_query_start: (out) (optional): where that part begins in the query
+ *
+ * Recognises LQL in @text and says how the query lines up with it: from
+ * the two starts on, query and text are the same bytes (up to the text's
+ * trailing white space). Editors use this to map positions: a completion
+ * in the search box "gtk docs | filter si" is computed in the query
+ * `search "gtk docs" | filter si` and placed back in the text.
+ *
+ *   "lql: QUERY" starting with a source   the query is QUERY
+ *   "TEXT | COMMAND ..."                  `search "TEXT" | COMMAND ...`; the
+ *                                         part from "|" on lines up
+ *   "lql: plain words"                    `search "plain words"`; nothing
+ *                                         lines up (both starts at the ends)
+ *
+ * Returns: %TRUE if @text is LQL (always %TRUE when @expected)
+ */
+gboolean
+lrs_lql_split(
+	LqlEnvironment  *environment,
+	const gchar     *text,
+	gboolean         expected,
+	gchar          **out_query,
+	guint           *out_text_start,
+	guint           *out_query_start
+){
+	const gchar *body;
+	const gchar *end;
+	const gchar *pipe;
+	gboolean prefixed;
+	g_autofree gchar *query = NULL;
+	guint text_start = 0;
+	guint query_start = 0;
+
+	g_return_val_if_fail(LQL_IS_ENVIRONMENT(environment), FALSE);
+	if (out_query != NULL)
+		*out_query = NULL;
+	if (text == NULL)
+		return FALSE;
+
+	/* the body: after leading blanks and "lql:", before trailing blanks */
+	body = text;
+	while (g_ascii_isspace(*body))
+		body++;
+	prefixed = g_ascii_strncasecmp(body, LRS_LQL_PREFIX, strlen(LRS_LQL_PREFIX)) == 0;
+	if (prefixed) {
+		body += strlen(LRS_LQL_PREFIX);
+		while (g_ascii_isspace(*body))
+			body++;
+	}
+	end = body + strlen(body);
+	while (end > body && g_ascii_isspace(end[-1]))
+		end--;
+
+	/* a query starting with a source runs as written */
+	if (prefixed || expected) {
+		const gchar *after = NULL;
+		g_autofree gchar *first = word_at(body, &after);
+
+		if (is_source_word(environment, first) && (*after == '\0' || !g_ascii_isalnum(*after))) {
+			if (prefixed) {
+				query = g_strndup(body, (gsize)(end - body));
+				text_start = (guint)(body - text);
+			} else {
+				query = g_strdup(text);
+			}
+			goto done;
+		}
+	}
+
+	/* TEXT | COMMAND ... */
+	pipe = find_shorthand_pipe(environment, body, end);
+	if (pipe != NULL) {
+		g_autofree gchar *left = g_strstrip(g_strndup(body, (gsize)(pipe - body)));
+		g_autofree gchar *quoted = lrs_lql_quote(left);
+		g_autofree gchar *rest = g_strndup(pipe, (gsize)(end - pipe));
+
+		query = g_strdup_printf("%s %s %s", LRS_LQL_SEARCH_COMMAND, quoted, rest);
+		text_start = (guint)(pipe - text);
+		query_start = (guint)(strlen(LRS_LQL_SEARCH_COMMAND) + 1 + strlen(quoted) + 1);
+		goto done;
+	}
+
+	/* lql: plain words */
+	if (prefixed) {
+		g_autofree gchar *words = g_strndup(body, (gsize)(end - body));
+		g_autofree gchar *quoted = lrs_lql_quote(words);
+
+		query = g_strdup_printf("%s %s", LRS_LQL_SEARCH_COMMAND, quoted);
+		text_start = (guint)strlen(text);
+		query_start = (guint)strlen(query);
+		goto done;
+	}
+	if (!expected)
+		return FALSE;
+	query = g_strdup(text);
+
+done:
+	if (out_text_start != NULL)
+		*out_text_start = text_start;
+	if (out_query_start != NULL)
+		*out_query_start = query_start;
+	if (out_query != NULL)
+		*out_query = g_steal_pointer(&query);
+	return TRUE;
+}
+
 /**
  * lrs_lql_detect:
  * @environment: the environment whose commands are recognised
@@ -1370,6 +1538,7 @@ is_source_word(
  *     non-source command: it becomes `search "TEXT" | COMMAND ...`.
  *
  * Text with a "|" not followed by a command ("a | b") stays a plain search.
+ * See lrs_lql_split() for how the query lines up with @text.
  *
  * Returns: %TRUE if @text is LQL
  */
@@ -1379,59 +1548,7 @@ lrs_lql_detect(
 	const gchar     *text,
 	gchar          **out_query
 ){
-	g_autofree gchar *body = NULL;
-	gboolean prefixed;
-	const gchar *p;
-
-	g_return_val_if_fail(LQL_IS_ENVIRONMENT(environment), FALSE);
-	if (out_query != NULL)
-		*out_query = NULL;
-	if (text == NULL)
-		return FALSE;
-	while (g_ascii_isspace(*text))
-		text++;
-	prefixed = g_ascii_strncasecmp(text, LRS_LQL_PREFIX, strlen(LRS_LQL_PREFIX)) == 0;
-	body = g_strstrip(g_strdup(prefixed ? text + strlen(LRS_LQL_PREFIX) : text));
-
-	/* lql: QUERY starting with a source is taken as written */
-	if (prefixed) {
-		g_autofree gchar *first = word_at(body, &p);
-
-		if (is_source_word(environment, first) && (*p == '\0' || !g_ascii_isalnum(*p))) {
-			if (out_query != NULL)
-				*out_query = g_steal_pointer(&body);
-			return TRUE;
-		}
-	}
-
-	/* TEXT | COMMAND ...: the first "|" followed by a non-source command */
-	for (p = strchr(body, '|'); p != NULL; p = strchr(p + 1, '|')) {
-		const gchar *end = NULL;
-		g_autofree gchar *word = word_at(p + 1, &end);
-
-		if (word == NULL || is_source_word(environment, word) || !lql_environment_is_command_name(environment, word))
-			continue;
-		if (*end != '\0' && *end != ' ' && *end != '\t' && *end != '\n' && *end != '|')
-			continue;
-		if (out_query != NULL) {
-			g_autofree gchar *left = g_strstrip(g_strndup(body, p - body));
-			g_autofree gchar *quoted = lrs_lql_quote(left);
-
-			*out_query = g_strdup_printf("%s %s %s", LRS_LQL_SEARCH_COMMAND, quoted, p);
-		}
-		return TRUE;
-	}
-
-	/* lql: plain text is a search of that text */
-	if (prefixed) {
-		if (out_query != NULL) {
-			g_autofree gchar *quoted = lrs_lql_quote(body);
-
-			*out_query = g_strdup_printf("%s %s", LRS_LQL_SEARCH_COMMAND, quoted);
-		}
-		return TRUE;
-	}
-	return FALSE;
+	return lrs_lql_split(environment, text, FALSE, out_query, NULL, NULL);
 }
 
 /**
@@ -1452,19 +1569,13 @@ lrs_lql_normalize(
 	LqlEnvironment  *environment,
 	const gchar     *text
 ){
-	g_autofree gchar *first = NULL;
-	gchar *rewritten = NULL;
-	const gchar *end = NULL;
+	gchar *query = NULL;
 
 	g_return_val_if_fail(LQL_IS_ENVIRONMENT(environment), NULL);
 	if (text == NULL)
 		return g_strdup("");
-	first = word_at(text, &end);
-	if (is_source_word(environment, first) && (*end == '\0' || !g_ascii_isalnum(*end)))
-		return g_strdup(text);
-	if (lrs_lql_detect(environment, text, &rewritten))
-		return rewritten;
-	return g_strdup(text);
+	(void)lrs_lql_split(environment, text, TRUE, &query, NULL, NULL);
+	return query;
 }
 
 /* ------------------------------------------------------------------------ */

@@ -426,9 +426,15 @@ section_lql(
 		close_section(out);
 		return;
 	}
+	/* each example runs in this instance, shown highlighted */
 	g_string_append(out, "<div class=\"examples\">");
-	for (i = 0; examples[i] != NULL; i++)
-		example_link(out, examples[i], NULL);
+	for (i = 0; examples[i] != NULL; i++) {
+		g_autofree gchar *encoded = g_uri_escape_string(examples[i], NULL, FALSE);
+		g_autofree gchar *highlighted = web_lql_highlight_html(app, examples[i]);
+
+		g_string_append_printf(out, "<a class=\"example\" href=\"/search?q=%s\"><code class=\"lql-code\">%s</code></a>",
+		                       encoded, highlighted);
+	}
 	g_string_append(out, "</div>");
 	g_string_append(out,
 		"<div class=\"cards two\">"

@@ -1036,6 +1036,71 @@ test_live_operators(void)
 	g_assert_cmpuint(failures, ==, 0);
 }
 
+/* lrs_lql_split(): the query and how it lines up with the text. */
+static void
+test_split(void)
+{
+	static const struct {
+		const gchar *text; gboolean expected; gboolean lql; const gchar *query; guint text_start; guint query_start;
+	} cases[] = {
+		{ "gtk docs | filter si", FALSE, TRUE, "search \"gtk docs\" | filter si", 9, 18 },
+		{ "  lql:  search \"x\" | limit 1  ", FALSE, TRUE, "search \"x\" | limit 1", 8, 0 },
+		{ "lql: gtk | limit 2", FALSE, TRUE, "search \"gtk\" | limit 2", 9, 13 },
+		{ "lql: plain words", FALSE, TRUE, "search \"plain words\"", 16, 20 },
+		{ "plain words", FALSE, FALSE, NULL, 0, 0 },
+		{ "search \"x\" | limit 1", TRUE, TRUE, "search \"x\" | limit 1", 0, 0 },
+		{ "not lql", TRUE, TRUE, "not lql", 0, 0 },
+		{ "x | limit 1", TRUE, TRUE, "search \"x\" | limit 1", 2, 11 },
+	};
+	g_autoptr(LrsContext) context = lrs_test_context(NULL);
+	LqlEnvironment *env = lrs_context_get_lql_environment(context);
+	guint i;
+
+	for (i = 0; i < G_N_ELEMENTS(cases); i++) {
+		g_autofree gchar *query = NULL;
+		guint text_start = 99;
+		guint query_start = 99;
+		gboolean lql = lrs_lql_split(env, cases[i].text, cases[i].expected, &query, &text_start, &query_start);
+
+		g_assert_cmpint(lql, ==, cases[i].lql);
+		if (!lql)
+			continue;
+		g_assert_cmpstr(query, ==, cases[i].query);
+		g_assert_cmpuint(text_start, ==, cases[i].text_start);
+		g_assert_cmpuint(query_start, ==, cases[i].query_start);
+		/* from the starts on, query and text are the same bytes */
+		if (query_start < strlen(query))
+			g_assert_true(strncmp(query + query_start, cases[i].text + text_start,
+			                      strlen(query) - query_start) == 0);
+	}
+}
+
+/* The search source declares its parameters: completion and descriptions. */
+static void
+test_search_parameters(void)
+{
+	g_autoptr(LrsContext) context = lrs_test_context(NULL);
+	LqlEnvironment *env = lrs_context_get_lql_environment(context);
+	g_autoptr(GPtrArray) params = lql_source_get_parameters(lql_environment_lookup_source_command(env, "search"));
+	g_autoptr(GPtrArray) items = lql_assist_complete(env, "search \"x\", ca", 14);
+	g_autofree gchar *json = lql_environment_describe(env);
+
+	g_assert_cmpuint(params->len, ==, 7);
+	g_assert_cmpstr(lql_column_get_name(g_ptr_array_index(params, 0)), ==, "category");
+	g_assert_cmpuint(items->len, >, 0);
+	g_assert_cmpstr(((LqlCompletion *)g_ptr_array_index(items, 0))->label, ==, "category");
+	g_assert_cmpstr(((LqlCompletion *)g_ptr_array_index(items, 0))->insert_text, ==, "category: ");
+	g_assert_nonnull(strstr(json, "{\"name\": \"search\", \"parameters\": [{\"name\": \"category\""));
+	g_assert_nonnull(strstr(json, "{\"name\": \"site\", \"kind\": \"scalar\", \"return_type\": \"Boolean\""));
+	g_assert_nonnull(strstr(json, "{\"name\": \"CODE\", \"type\": \"String\", \"value\": \"code\"}"));
+	/* and the predicates complete first in a filter */
+	{
+		g_autoptr(GPtrArray) filter = lql_assist_complete(env, "search \"x\" | filter si", 22);
+
+		g_assert_cmpstr(((LqlCompletion *)g_ptr_array_index(filter, 0))->label, ==, "site");
+	}
+}
+
 int
 main(
 	int     argc,
@@ -1047,6 +1112,8 @@ main(
 	g_test_add_func("/lql/translation/golden", test_translation_golden);
 	g_test_add_func("/lql/translation/plain-engine", test_translation_plain_engine);
 	g_test_add_func("/lql/detect", test_detect);
+	g_test_add_func("/lql/split", test_split);
+	g_test_add_func("/lql/search-parameters", test_search_parameters);
 	g_test_add_func("/lql/pushdown", test_pushdown);
 	g_test_add("/lql/run/fallback", Fixture, NULL, fixture_setup, test_run_fallback, fixture_teardown);
 	g_test_add("/lql/run/vouching", Fixture, NULL, fixture_setup, test_run_vouching, fixture_teardown);

@@ -643,3 +643,121 @@ footer a { color: var(--overlay1); }
 .lql-engines .state-ok, .lql-engines .state-empty { color: var(--subtext0); }
 .lql-engines li:not(.state-ok):not(.state-empty) { color: var(--peach); }
 .lql-cheats code { font-size: 0.8rem; }
+
+/* --------------------------------------------------- LQL highlighting */
+
+/* liblql's rules (in themes.css) colour each token kind with --lql-KIND;
+ * mapping those onto the palette makes every theme apply */
+:root {
+	--lql-font: "JetBrains Mono", "Fira Code", ui-monospace, monospace;
+	--lql-command: var(--mauve);
+	--lql-source: var(--pink);
+	--lql-function: var(--blue);
+	--lql-keyword: var(--red);
+	--lql-constant: var(--peach);
+	--lql-type: var(--yellow);
+	--lql-field: var(--text);
+	--lql-parameter-name: var(--teal);
+	--lql-parameter: var(--maroon);
+	--lql-string: var(--green);
+	--lql-number: var(--peach);
+	--lql-duration: var(--flamingo);
+	--lql-operator: var(--sky);
+	--lql-pipe: var(--sapphire);
+	--lql-punctuation: var(--overlay2);
+	--lql-comment: var(--overlay1);
+	--lql-error: var(--red);
+}
+.lql-text { color: var(--text); }
+.lql-diag { text-decoration: underline wavy var(--red); text-decoration-skip-ink: none; text-underline-offset: 3px; }
+code.lql-code { background: var(--mantle); padding: 0.1rem 0.4rem; border-radius: 0.3rem; font-size: 0.85em; }
+
+/* the editing overlay: a <pre> over the textarea shows the highlighted
+ * text while the textarea's own text turns transparent (app.js copies the
+ * textarea's metrics onto it, so lines and the caret match) */
+.lql-input { position: relative; flex: 1 1 auto; display: flex; min-width: 0; }
+.lql-input > textarea { flex: 1; }
+.lql-overlay {
+	display: none;
+	position: absolute;
+	inset: 0;
+	margin: 0;
+	z-index: 1;
+	overflow: hidden;
+	pointer-events: none;
+	background: transparent;
+	border-color: transparent;
+	border-style: solid;
+	box-shadow: none;
+}
+.lql-input.lql-live > .lql-overlay { display: block; }
+.lql-input.lql-live > textarea { color: transparent; caret-color: var(--text); }
+.lql-input.lql-live > textarea::selection { color: transparent; background: var(--accent-line); }
+.lql-input.lql-live > textarea::placeholder { color: var(--overlay1); }
+.lql-mark { display: inline-block; width: 0; }
+
+/* the completion popup */
+.lql-popup {
+	position: absolute;
+	z-index: 50;
+	min-width: 20rem;
+	max-width: min(38rem, calc(100vw - 1rem));
+	overflow: hidden;
+	background: var(--mantle);
+	border: 1px solid var(--surface1);
+	border-radius: 0.6rem;
+	box-shadow: 0 14px 36px rgb(0 0 0 / 0.38);
+	font-size: 0.85rem;
+}
+.lql-popup[hidden] { display: none; }
+.lql-sig {
+	padding: 0.4rem 0.75rem;
+	border-bottom: 1px solid var(--surface0);
+	font-family: var(--lql-font);
+	font-size: 0.8rem;
+	color: var(--subtext1);
+	white-space: pre-wrap;
+}
+.lql-sig:empty { display: none; }
+.lql-sig b { color: var(--accent); }
+.lql-items { list-style: none; margin: 0; padding: 0.25rem 0; max-height: 16rem; overflow-y: auto; }
+.lql-items:empty { display: none; }
+.lql-item { display: flex; gap: 0.6rem; align-items: baseline; padding: 0.28rem 0.75rem; cursor: pointer; }
+.lql-item[aria-selected="true"] { background: var(--accent-soft); box-shadow: inset 2px 0 0 var(--accent); }
+.lql-badge {
+	flex: none;
+	width: 2.6rem;
+	font-size: 0.66rem;
+	font-weight: 700;
+	letter-spacing: 0.05em;
+	text-transform: uppercase;
+	color: var(--overlay2);
+}
+.lql-badge.k-command { color: var(--lql-command); }
+.lql-badge.k-source { color: var(--lql-source); }
+.lql-badge.k-function { color: var(--lql-function); }
+.lql-badge.k-field { color: var(--lql-field); }
+.lql-badge.k-constant { color: var(--lql-constant); }
+.lql-badge.k-keyword { color: var(--lql-keyword); }
+.lql-badge.k-type { color: var(--lql-type); }
+.lql-badge.k-parameter-name { color: var(--lql-parameter-name); }
+.lql-label { font-family: var(--lql-font); color: var(--text); white-space: nowrap; }
+.lql-label b { color: var(--accent); }
+.lql-detail {
+	margin-left: auto;
+	max-width: 20rem;
+	overflow: hidden;
+	color: var(--overlay1);
+	font-family: var(--lql-font);
+	font-size: 0.76rem;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.lql-doc { padding: 0.45rem 0.75rem; border-top: 1px solid var(--surface0); color: var(--subtext0); line-height: 1.45; }
+.lql-doc:empty { display: none; }
+.lql-status { min-height: 1.25em; font-size: 0.82rem; color: var(--overlay1); }
+.lql-status.error { color: var(--red); }
+.lql-keys { color: var(--overlay1); font-size: 0.8rem; }
+.lql-keys kbd { font-family: var(--lql-font); font-size: 0.75rem; padding: 0 0.3rem; border: 1px solid var(--surface1); border-radius: 0.25rem; }
+.help .examples .example code.lql-code { background: transparent; padding: 0; }
+.lql-cheats code.lql-code { background: transparent; padding: 0; }

@@ -99,6 +99,16 @@ lrs_lql_environment_new(
 );
 
 gboolean
+lrs_lql_split(
+	LqlEnvironment  *environment,
+	const gchar     *text,
+	gboolean         expected,
+	gchar          **out_query,
+	guint           *out_text_start,
+	guint           *out_query_start
+);
+
+gboolean
 lrs_lql_detect(
 	LqlEnvironment  *environment,
 	const gchar     *text,
