@@ -3,8 +3,8 @@
 #+authors: Zach Podbielniak
 #+categories: libresearch documentation
 #+created: 2026-10-28T00:00:00-04:00
-#+updated: 2026-10-28T00:00:00-04:00
-#+version: 0.1.0
+#+updated: 2026-11-01T00:00:00-04:00
+#+version: 0.6.0
 
 * Shape
 libresearch is one library with thin surfaces. Every surface (HTML pages, REST API, SearXNG-compatible endpoint, CLI, embedders) builds an =LrsQuery= and calls the same operation, =lrs_search_service_search_async()=. The CLI's =--server= mode calls the REST API, whose JSON it parses back into the same =LrsSearchResponse=, so local and remote runs print identical output.
@@ -35,6 +35,7 @@ libresearch is one library with thin surfaces. Every surface (HTML pages, REST A
 | =src/lens/=, =bang/= | domain rules and bang shortcuts                                            |
 | =src/extract/=      | readable-text extraction for =fetch=                                        |
 | =src/core/=         | composition (context), the search service, ranking, serializers, helpers    |
+| =src/lql/=          | LQL: the environment, the =search= source, predicates and pushdown, running and serializing queries |
 | =clients/=          | CLI and web server; no business rules live here                             |
 | =data/=             | engine definitions, bangs, schemas, web assets and themes (GResources)      |
 
@@ -49,9 +50,21 @@ libresearch is one library with thin surfaces. Every surface (HTML pages, REST A
    Deadlines are hard. The HTTP client answers at the deadline, or at a caller's cancellation, by itself rather than when libsoup reports the cancelled request: over HTTP/2 libsoup completes a cancelled request only when the server finally responds, which turned a 4 s engine timeout into 50 s behind a slow Cloudflare-fronted API. The late callbacks only clean up.
 6. *Parse and classify*: =ok=, =empty=, =blocked= (captcha, 403/429/503), =timeout=, =fetch-error=, =parse-mismatch= (a results page that no longer matches the selectors). Health is updated; only =ok= / =empty= bodies are cached.
 7. *Infoboxes* run concurrently with the engines (page 1 only).
-8. *Merge* with weighted reciprocal-rank fusion, apply the lens (block, rewrite, boost), run module =LrsResultFilter= hooks one after another (each awaited: a filter may be asynchronous, e.g. the =decide= module asking a decision model; a failing filter is logged and skipped), sort, cut to the page size.
+8. *Merge* with weighted reciprocal-rank fusion, apply the lens (block, rewrite, boost), check the query's constraints (the LQL fallback, below; nothing to do without constraints), run module =LrsResultFilter= hooks one after another (each awaited: a filter may be asynchronous, e.g. the =decide= module asking a decision model; a failing filter is logged and skipped), sort, cut to the page size.
 
 Partial failure is normal and visible: every response carries one status per selected engine.
+
+* How an LQL query flows
+=libresearch query=, =/api/v1/query=, =/query= and LQL typed into =search= all end in =lrs_lql_run_async()= (=src/lql/lrs-lql.c=); the language itself (parser, checker, planner, executor, built-in commands and functions) is the LQL library in =deps/libre-query-language=. See [[file:lql.org][lql.org]] for the user's view.
+1. *Detect and normalise.* =lrs_lql_detect()= recognises LQL typed as a search (=lql:= or =TEXT | COMMAND ...= with a known, non-source command); =lrs_lql_normalize()= turns either into a query that starts with a source, leaving text that already starts with one alone.
+2. *Prepare.* With =lql.enabled= on, =lql_environment_prepare()= parses and type-checks the text against the context's environment (=lrs_context_get_lql_environment()=, built on first use after modules activate: built-ins, the =search= source, the predicates, the constants =WEB= ... =CODE=, module functions and sources, the =lql.*= limits) and plans it.
+3. *Pushdown.* The planner splits each =filter= stage directly after the source into AND conjuncts and asks the =search= source to classify each. Conjuncts it can express entirely (predicates, their negations, =host= comparisons, =or= groups of predicates, =published= ranges, =extra.NAME= comparisons) become =LrsConstraint=s on the search's =LrsQuery= and leave local evaluation; everything else stays a local filter. A =limit= of at most 100 right after fully pushed filters becomes the search's limit.
+4. *Search.* The source copies the base query (the surface's defaults), applies its parameters and constraints, and runs the ordinary search pipeline above, with bangs, lens, health and cache. Each YAML engine renders the constraints it has templates for into ={query}= (=lrs_declarative_engine_render_query()=, the =operators:= block of [[file:engines.org][engines.org]]); the rest are not sent.
+5. *Fallback.* After the lens and before the result filters (step 8 above), the search service checks every merged result against every constraint on its own fields; an engine that applied a constraint (=lrs_engine_applies_constraint()=) vouches only where the result cannot decide. Each response joins the run's state on the =LqlExecutor=, which also records whether any search was confidential.
+6. *Stages.* The executor turns the results into rows (=lrs_lql_search_row()=) and runs the remaining stages in order, under the =lql.*= limits (rows per stage, wall time). Sub-pipelines (=append=, =lookup=) can run further searches.
+7. *Module functions.* A batch function (=ai_*=, =decide_*=) receives a whole stage's rows in one call; it checks =lrs_lql_check_model_call()= (confidential runs are refused) and the executor has already enforced its row cap (=lql.max_model_rows=). It answers asynchronously on the main context, so a query never blocks the loop.
+8. *Result.* =LrsLqlResult= carries the table, every search response (for =engines[]=), the plan for =explain=, the confidential flag and the elapsed time; =lrs_serialize_table()= renders it, and =--server= parses the =libresearch.query/1= document back with =lrs_lql_result_from_json()=.
+=--explain= stops after step 3 and prints, for each search, the constraints and the query each engine would receive (=src/lql/lrs-lql.c=, =lrs_lql_explain()=).
 
 * Ranking
 Each engine contributes =weight / (k + rank)= for every result it returned (=k= is =search.rrf_k=, default 60). Duplicates are found by a normalized URL (scheme dropped, =www.= and mobile =m.= hosts folded, default ports, trailing slashes, fragments and tracking parameters removed, parameters sorted) and merged: the result keeps every engine that returned it, the longer snippet, and missing thumbnails/dates. Pages several engines agree on rise to the top without comparing engines' incomparable raw scores. Ties are broken by the number of agreeing engines, then by first appearance.

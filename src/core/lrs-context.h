@@ -14,6 +14,7 @@
 #include "cache/lrs-cache.h"
 #include "net/lrs-http-client.h"
 #include "engine/lrs-engine.h"
+#include <lql.h>
 #include "engine/lrs-engine-health.h"
 #include "bang/lrs-bang-table.h"
 #include "lens/lrs-lens.h"
@@ -88,6 +89,11 @@ lrs_context_get_lens(
 
 LrsModuleManager *
 lrs_context_get_modules(
+	LrsContext  *self
+);
+
+LqlEnvironment *
+lrs_context_get_lql_environment(
 	LrsContext  *self
 );
 

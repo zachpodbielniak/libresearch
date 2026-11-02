@@ -13,11 +13,13 @@
 #include <libsoup/soup.h>
 #include <json-glib/json-glib.h>
 #include <yaml-glib.h>
+#include <lql.h>
 
 #include "lrs-version.h"
 #include "lrs-types.h"
 #include "lrs-error.h"
 #include "model/lrs-model.h"
+#include "model/lrs-constraint.h"
 #include "core/lrs-url.h"
 #include "core/lrs-text.h"
 #include "core/lrs-template.h"
@@ -46,6 +48,7 @@
 #include "core/lrs-context.h"
 #include "core/lrs-search-service.h"
 #include "core/lrs-serialize.h"
+#include "lql/lrs-lql.h"
 
 #undef LRS_INSIDE
 

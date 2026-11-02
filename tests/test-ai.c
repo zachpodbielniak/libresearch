@@ -1259,6 +1259,140 @@ test_both_modules(void)
 	g_assert_true(lrs_module_is_active(lrs_module_manager_find(manager, "decide")));
 }
 
+/* ------------------------------------------------------------------------ */
+/* LQL functions                                                            */
+/* ------------------------------------------------------------------------ */
+
+static gchar *
+query_json(
+	Fixture      *f,
+	const gchar  *lql,
+	guint         expect
+){
+	g_autofree gchar *escaped = g_uri_escape_string(lql, NULL, FALSE);
+	g_autofree gchar *path = g_strdup_printf("/api/v1/query?q=%s", escaped);
+	gchar *body = NULL;
+	guint status = request(f, "GET", path, NULL, &body);
+
+	if (status != expect)
+		g_error("%s: HTTP %u, expected %u: %s", lql, status, expect, body);
+	return body;
+}
+
+/* decide_*: one decision request for every row, the row cap, the
+ * confidential refusal, argument checks. */
+static void
+test_decide_lql(
+	Fixture        *f,
+	gconstpointer   data
+){
+	g_autofree gchar *body = NULL;
+	g_autofree gchar *capped = NULL;
+	g_autofree gchar *unknown = NULL;
+	g_autofree gchar *labels = NULL;
+	g_autofree gchar *secret = NULL;
+	const gchar *sent;
+
+	(void)data;
+	body = query_json(f, "search \"gobject\", engines: [\"fake\"] | fields url, rel = decide_relevance() "
+	                     "| sort rel DESC", 200);
+	g_assert_cmpuint(lrs_test_server_hits(f->server, "/v1/systemone"), ==, 1);
+	g_assert_nonnull(strstr(body, "\"rel\" : 0.93"));
+	g_assert_nonnull(strstr(body, "\"rel\" : 0.04"));
+	sent = lrs_test_server_last_body(f->server, "/v1/systemone");
+	/* the search's text is the topic; every row is an item */
+	g_assert_nonnull(strstr(sent, "Search query: gobject"));
+	g_assert_nonnull(strstr(sent, "\"r1\""));
+	g_assert_nonnull(strstr(sent, "\"r2\""));
+	g_assert_nonnull(strstr(sent, "two.example"));
+
+	/* the row cap: lql.max_model_rows is 2 in this fixture */
+	capped = query_json(f, "data [{a: 1}, {a: 2}, {a: 3}] | fields p = decide_ask(\"is it one?\")", 422);
+	g_assert_nonnull(strstr(capped, "invalid_query"));
+	g_assert_cmpuint(lrs_test_server_hits(f->server, "/v1/systemone"), ==, 1);
+
+	/* the TypeSafe aliases exist only with that backend */
+	unknown = query_json(f, "data [{a: 1}] | fields p = jev_ask(\"x?\")", 400);
+	g_assert_nonnull(strstr(unknown, "jev_ask"));
+	labels = query_json(f, "data [{a: 1}] | fields c = decide_classify([\"only\"])", 400);
+	g_assert_nonnull(strstr(labels, "at least two"));
+	g_assert_cmpuint(lrs_test_server_hits(f->server, "/v1/systemone"), ==, 1);
+
+	/* confidential results are never sent */
+	lrs_engine_set_confidential(lrs_context_get_engine(f->app->context, "fake"), TRUE);
+	secret = query_json(f, "search \"private\", engines: [\"fake\"] | fields rel = decide_relevance()", 400);
+	g_assert_nonnull(strstr(secret, "confidential"));
+	g_assert_cmpuint(lrs_test_server_hits(f->server, "/v1/systemone"), ==, 1);
+}
+
+/* With the TypeSafe backend the jev_* names answer too. */
+static void
+test_decide_lql_jev(
+	Fixture        *f,
+	gconstpointer   data
+){
+	g_autofree gchar *body = NULL;
+
+	(void)data;
+	body = query_json(f, "search \"gobject\", engines: [\"fake\"] | fields url, rel = jev_relevance(\"gobject\")", 200);
+	g_assert_nonnull(strstr(body, "\"rel\" : 0.93"));
+	g_assert_nonnull(strstr(lrs_test_server_last_body(f->server, "/v1/systemone"), "jev-latest"));
+}
+
+/* ai_*: one chat request for every row, answered as a JSON array; a
+ * wrong-length answer and a non-array answer fail the query. */
+static void
+test_ai_lql(
+	Fixture        *f,
+	gconstpointer   data
+){
+	g_autofree gchar *body = NULL;
+	g_autofree gchar *wrong = NULL;
+	g_autofree gchar *prose = NULL;
+	g_autofree gchar *secret = NULL;
+	guint before;
+	const gchar *sent;
+
+	(void)data;
+	lrs_test_server_add(f->server, "/api/chat", 200, "application/json",
+		"{\"model\":\"test-model\",\"message\":{\"role\":\"assistant\",\"content\":"
+		"\"Sure: [\\\"About GObject.\\\", \\\"About two.\\\"]\"},\"done\":true}");
+	before = lrs_test_server_hits(f->server, "/api/chat");
+	body = query_json(f, "search \"gobject\", engines: [\"fake\"] | fields url, s = ai_summarize()", 200);
+	g_assert_cmpuint(lrs_test_server_hits(f->server, "/api/chat"), ==, before + 1);
+	g_assert_nonnull(strstr(body, "\"s\" : \"About GObject.\""));
+	g_assert_nonnull(strstr(body, "\"s\" : \"About two.\""));
+	sent = lrs_test_server_last_body(f->server, "/api/chat");
+	g_assert_nonnull(strstr(sent, "Items (2)"));
+	g_assert_nonnull(strstr(sent, "two.example"));
+	g_assert_nonnull(strstr(sent, "JSON array"));
+
+	/* ai_ask with an explicit text: the text is the item */
+	{
+		g_autofree gchar *asked = query_json(f, "data [{t: \"red apple\"}, {t: \"blue sky\"}] "
+		                                        "| fields a = ai_ask(\"what colour?\", t)", 200);
+
+		g_assert_nonnull(strstr(lrs_test_server_last_body(f->server, "/api/chat"), "Question: what colour?"));
+		g_assert_nonnull(strstr(lrs_test_server_last_body(f->server, "/api/chat"), "red apple"));
+		g_assert_nonnull(strstr(asked, "\"a\" : \"About GObject.\""));
+	}
+
+	/* one row, two answers: an error, not misaligned values */
+	wrong = query_json(f, "search \"gobject\", engines: [\"fake\"] | limit 1 | fields s = ai_summarize()", 400);
+	g_assert_nonnull(strstr(wrong, "answered 2 items for 1 rows"));
+	lrs_test_server_add(f->server, "/api/chat", 200, "application/json",
+		"{\"model\":\"test-model\",\"message\":{\"role\":\"assistant\",\"content\":\"I cannot.\"},\"done\":true}");
+	prose = query_json(f, "data [{a: 1}] | fields s = ai_summarize()", 400);
+	g_assert_nonnull(strstr(prose, "JSON array"));
+
+	/* confidential results are never sent */
+	before = lrs_test_server_hits(f->server, "/api/chat");
+	lrs_engine_set_confidential(lrs_context_get_engine(f->app->context, "fake"), TRUE);
+	secret = query_json(f, "search \"private\", engines: [\"fake\"] | fields s = ai_summarize()", 400);
+	g_assert_nonnull(strstr(secret, "confidential"));
+	g_assert_cmpuint(lrs_test_server_hits(f->server, "/api/chat"), ==, before);
+}
+
 int
 main(
 	int     argc,
@@ -1281,6 +1415,15 @@ main(
 	g_test_add("/ai/research-off", Fixture, "    research: false\n", fixture_setup, test_research_off,
 	           fixture_teardown);
 	g_test_add_func("/ai/both-modules", test_both_modules);
+	g_test_add("/ai/lql", Fixture, NULL, fixture_setup, test_ai_lql, fixture_teardown);
+	g_test_add("/decide/lql", Fixture,
+	           "    backend: ollama\n    ai_config: \"@AICONFIG@\"\n    relevance: false\n"
+	           "lql:\n  max_model_rows: 2\n",
+	           decide_setup, test_decide_lql, fixture_teardown);
+	g_test_add("/decide/lql-jev", Fixture,
+	           "    backend: jev\n    base_url: \"@BASE@\"\n    api_key_file: ~/.config/libresearch/typesafe.key\n"
+	           "    relevance: false\n",
+	           decide_setup, test_decide_lql_jev, fixture_teardown);
 	g_test_add_func("/decide/request", test_decide_request);
 	g_test_add_func("/decide/apply", test_decide_apply);
 	g_test_add_func("/decide/backend", test_decide_backend);

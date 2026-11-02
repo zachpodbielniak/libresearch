@@ -13,6 +13,7 @@
 G_BEGIN_DECLS
 
 typedef struct _LrsQuery            LrsQuery;
+typedef struct _LrsConstraint       LrsConstraint;
 typedef struct _LrsResult           LrsResult;
 typedef struct _LrsInfobox          LrsInfobox;
 typedef struct _LrsEngineStatus     LrsEngineStatus;

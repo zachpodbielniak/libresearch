@@ -362,6 +362,70 @@ test_module_flow(void)
 	g_assert_cmpint(removed, ==, 1);
 }
 
+/* LQL: fetch personal_index and in_personal_index(). */
+static void
+test_module_lql(void)
+{
+	g_autoptr(LrsTestServer) server = page_server();
+	g_autofree gchar *db = db_path("lql.db");
+	g_autofree gchar *yaml = module_yaml(server, db, NULL);
+	g_autoptr(LrsContext) context = module_context(yaml);
+	g_autofree gchar *article = lrs_test_server_url(server, "/article");
+	g_autofree gchar *text = NULL;
+	g_autoptr(LrsLqlResult) found = NULL;
+	g_autoptr(LrsLqlResult) flags = NULL;
+	g_autoptr(GError) error = NULL;
+	GAsyncResult *result = NULL;
+	static const gchar * const bad[] = {
+		"fetch personal_index",
+		"fetch personal_index, match: \"\"",
+		"fetch personal_index, match: \"x\", limit: 0",
+		"fetch personal_index, match: \"x\", colour: 1",
+		NULL
+	};
+	guint i;
+
+	fetch_page(context, article);
+
+	/* the index's matches as search rows */
+	lrs_lql_run_async(context, "fetch personal_index, match: \"object system\" | fields url, title, saved = extra.saved",
+	                  NULL, NULL, FALSE, NULL, lrs_test_store_result, &result);
+	lrs_test_wait(&result);
+	found = lrs_lql_run_finish(context, result, &error);
+	g_clear_object(&result);
+	g_assert_no_error(error);
+	g_assert_cmpuint(lql_table_get_n_rows(found->table), ==, 1);
+	g_assert_cmpstr(lql_value_get_string(lql_record_get(lql_table_get_row(found->table, 0), "url")), ==, article);
+	g_assert_cmpstr(lql_value_get_string(lql_record_get(lql_table_get_row(found->table, 0), "title")), ==,
+	                "Understanding GObject");
+
+	/* in_personal_index: the row's url, or an argument */
+	text = g_strdup_printf("data [{url: \"%s\"}, {url: \"https://nowhere.example/\"}] "
+	                       "| fields here = in_personal_index(), there = in_personal_index(\"https://x.example/\")",
+	                       article);
+	lrs_lql_run_async(context, text, NULL, NULL, FALSE, NULL, lrs_test_store_result, &result);
+	lrs_test_wait(&result);
+	flags = lrs_lql_run_finish(context, result, &error);
+	g_clear_object(&result);
+	g_assert_no_error(error);
+	g_assert_true(lql_value_get_boolean(lql_record_get(lql_table_get_row(flags->table, 0), "here")));
+	g_assert_false(lql_value_get_boolean(lql_record_get(lql_table_get_row(flags->table, 1), "here")));
+	g_assert_false(lql_value_get_boolean(lql_record_get(lql_table_get_row(flags->table, 0), "there")));
+
+	/* parameters are checked */
+	for (i = 0; bad[i] != NULL; i++) {
+		g_autoptr(LrsLqlResult) none = NULL;
+		g_autoptr(GError) bad_error = NULL;
+
+		lrs_lql_run_async(context, bad[i], NULL, NULL, FALSE, NULL, lrs_test_store_result, &result);
+		lrs_test_wait(&result);
+		none = lrs_lql_run_finish(context, result, &bad_error);
+		g_clear_object(&result);
+		g_assert_null(none);
+		g_assert_error(bad_error, LQL_ERROR, LQL_ERROR_ARGUMENT);
+	}
+}
+
 /* auto_save: false and exclude keep pages out. */
 static void
 test_module_not_saved(void)
@@ -629,6 +693,7 @@ main(
 	g_test_add_func("/index/store", test_store);
 	g_test_add_func("/index/store-newer-schema", test_store_newer_schema);
 	g_test_add_func("/index/module-flow", test_module_flow);
+	g_test_add_func("/index/module-lql", test_module_lql);
 	g_test_add_func("/index/module-not-saved", test_module_not_saved);
 	g_test_add_func("/index/module-refusals", test_module_refusals);
 	g_test_add_func("/index/cli", test_cli);

@@ -4,7 +4,7 @@
 #+categories: libresearch documentation
 #+created: 2026-11-01T00:00:00-04:00
 #+updated: 2026-11-01T00:00:00-04:00
-#+version: 0.4.0
+#+version: 0.6.0
 
 * Overview
 The =index= module keeps a *personal index*: a full-text index, on your machine, of the pages libresearch has read for you. It becomes an engine of its own, =index=, so pages you already read come back in later web, news and code searches, ranked with the other engines' results.
@@ -51,6 +51,25 @@ The engine =index= ("Personal index") serves the =web=, =news= and =code= catego
 Matching is SQLite FTS5 with the Porter stemmer ("emit" finds "emitted") and diacritics folded. Every word of the query must appear; the query is never interpreted as FTS5 syntax. Ranking is bm25 with the title weighted 10, the description 4 and the text 1. Snippets come from the best-matching part of the page. Index results carry =extra.indexed= (the date it was saved or last read) and =extra.saved: yes= for pages saved on purpose.
 
 The search runs locally on the search's main loop (=LrsEngineClass.search_local=); with thousands of pages a query takes milliseconds.
+
+* LQL functions
+With the module active, LQL queries ([[file:lql.org][lql.org]]) can read the index directly:
+
+| Name                                             | Kind     | Value                                                                  |
+|--------------------------------------------------+----------+------------------------------------------------------------------------|
+| =fetch personal_index, match: "words"[, limit: N]= | source | the index's full-text matches (the same matching and ranking as the =index= engine) as rows with the =search= source's columns; =extra.indexed=, =extra.saved= and =extra.source= carry the index's facts |
+| =in_personal_index([url])=                       | function | Boolean: whether the row's =url= (or the given URL) is in the index; NULL when there is no URL |
+
+#+begin_src sh
+libresearch query 'fetch personal_index, match: "gobject" | sort published DESC | fields title, url'
+libresearch query 'fetch personal_index, match: "wayland", limit: 200 | filter extra.saved == "yes" | fields title, url'
+libresearch query 'gobject signals | fields title, url, saved = in_personal_index()'
+libresearch query 'gtk list view | filter not in_personal_index() | fields title, url'    # only what you have not read
+#+end_src
+
+- =match= is required and is searched like a query of the =index= engine: every word must appear, never FTS5 syntax. =limit= is 1 to 1000 (default 50); a =limit N= stage right after the source is passed down when it is smaller.
+- Both answer locally from the database and send nothing anywhere, so neither is subject to =lql.max_model_rows= or the confidential rule of the model functions. =personal_index= rows can still be passed to =ai_*= or =decide_*= functions; those send them to their provider like any other rows.
+- On a =server.public= instance the module only activates with =allow_public: true=, so without it neither exists there.
 
 * Configuration (modules.index)
 | Key | Default | Meaning |

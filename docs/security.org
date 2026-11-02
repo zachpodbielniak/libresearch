@@ -3,8 +3,8 @@
 #+authors: Zach Podbielniak
 #+categories: libresearch documentation
 #+created: 2026-10-28T00:00:00-04:00
-#+updated: 2026-10-28T00:00:00-04:00
-#+version: 0.1.0
+#+updated: 2026-11-01T00:00:00-04:00
+#+version: 0.6.0
 
 * Threat model
 A public instance takes untrusted queries, untrusted URLs (image proxy, =fetch=) and untrusted engine responses. The goals: no request reaches the operator's internal network, no engine or query text can run script in a visitor's browser, visitors' addresses and queries are not leaked to third parties or logs, and one abusive client cannot exhaust the instance or get it banned by engines. Configuration, modules, script plugins, themes and =config.c= are trusted operator input.
@@ -55,6 +55,15 @@ Rate limits are token buckets per client address and scope (=rate_limit.*=), alw
 - With the image proxy (always on for public instances) thumbnails and favicons are fetched by the server, so image hosts never see visitors.
 - Engines receive the query, a rotated browser User-Agent and an =Accept-Language=; never visitor addresses, cookies or referrers.
 - Outbound proxies or Tor (=proxy.*=, =proxy.randomize_credentials=) hide the instance's own address from engines.
+
+* LQL queries
+=libresearch query=, =/api/v1/query=, the =/query= page and the search box accept LQL ([[file:lql.org][lql.org]]): untrusted query text that runs a small program over search results. What bounds it:
+- *Reach.* A query reads rows only from sources registered in its environment: the =search= source (the ordinary search service, with its bangs, lens, engine health, cache and confidential rules) and sources that active modules add (=fetch personal_index=). The LQL library itself registers no file sources (reading JSON, CSV or YAML files is the separate =lql= program's), so a query cannot read local files, and no source fetches an arbitrary URL; =data= builds rows from literals in the query and the URL functions only parse text. Every outbound request a query causes is an engine request, as for a typed search.
+- *Limits* (=lql.*=, checked by the LQL executor): =max_query_chars= (4096) for the text, =max_stages= (32, sub-pipelines included), =max_rows= (10000) per stage, =timeout_ms= (30 s) of wall time, and =max_model_rows= (20) rows per model function call; at most 32 constraints per search. A limit answers =422= on the API.
+- *Rate limiting.* =/query= and =/api/v1/query= share a separate per-client bucket, =rate_limit.query_per_minute= (10), because one query may run several searches and model calls. It applies whenever rate limiting is on (always on a =server.public= instance). Searches a query runs also go through the engines' health and the cache.
+- *Model functions and confidential results.* The =ai_*= and =decide_*= functions send rows to a provider. They refuse when any search of the query touched a confidential engine (a token, =confidential: true=), so private repositories and business records never reach a provider through LQL either; on a =server.public= instance they exist only with the module's =allow_public: true=. A model sees only the rows (no tools, no files) and an answer with the wrong shape is an error.
+- *Output.* On the =/query= page every value, column name, error message and plan is HTML-escaped; links are emitted only for http(s) URLs, with =rel="noreferrer"=. The page uses no inline script. The typed query comes back only escaped: in the editor and in the error's caret excerpt.
+- =lql.enabled: false= turns all of it off: =403= on the API and the page, and the search box searches the text as written.
 
 * The AI module
 The optional =ai= module ([[file:ai.org][ai.org]]) sends queries, results and page text to a language model provider. It is opt-in twice (built with =AI=1=, enabled with =modules.ai.enabled=), refuses to run on =server.public= instances unless =allow_public=, never lets the model read or write local files or run commands unless =allow_files= (and refuses providers where that cannot be enforced), runs agent CLIs in a private empty directory, renders model output only after escaping it, keeps conversations in memory under 128-bit random ids, and rate-limits generation per client and in total.

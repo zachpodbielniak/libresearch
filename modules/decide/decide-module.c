@@ -92,9 +92,11 @@ struct _LrsDecideModule
 };
 
 static void result_filter_init(LrsResultFilterInterface *iface);
+static void function_provider_init(LqlFunctionProviderInterface *iface);
 
 G_DEFINE_FINAL_TYPE_WITH_CODE(LrsDecideModule, lrs_decide_module, LRS_TYPE_MODULE,
-	G_IMPLEMENT_INTERFACE(LRS_TYPE_RESULT_FILTER, result_filter_init))
+	G_IMPLEMENT_INTERFACE(LRS_TYPE_RESULT_FILTER, result_filter_init)
+	G_IMPLEMENT_INTERFACE(LQL_TYPE_FUNCTION_PROVIDER, function_provider_init))
 
 /* ------------------------------------------------------------------------ */
 /* Decision cache                                                           */
@@ -294,6 +296,294 @@ result_filter_init(LrsResultFilterInterface *iface)
 {
 	iface->filter_async = filter_async;
 	iface->filter_finish = filter_finish;
+}
+
+/* ------------------------------------------------------------------------ */
+/* LQL functions                                                            */
+/* ------------------------------------------------------------------------ */
+
+/*
+ * Batch functions: one decision request per stage, one question per row
+ * (r1..rN), whatever the number of rows up to lql.max_model_rows:
+ *
+ *   decide_relevance([query])   Double  P(the row is about the query); the
+ *                                       query defaults to the search's text
+ *   decide_ask(question)        Double  P(yes) for the question about each row
+ *   decide_classify(labels)     String  the most likely of the labels
+ *
+ * With the TypeSafe backend the same functions are also jev_relevance,
+ * jev_ask and jev_classify. Rows of a confidential search are refused.
+ */
+
+typedef enum
+{
+	DECIDE_RELEVANCE = 0,
+	DECIDE_ASK,
+	DECIDE_CLASSIFY
+} DecideKind;
+
+typedef struct
+{
+	LrsDecideModule  *self;       /* a reference, for the life of the function */
+	DecideKind        kind;
+} DecideFunction;
+
+typedef struct
+{
+	LqlBatchCall       *call;
+	AiDecisionRequest  *request;
+	DecideKind          kind;
+} DecideCall;
+
+static void
+decide_function_free(
+	gpointer  data
+){
+	DecideFunction *f = data;
+
+	g_object_unref(f->self);
+	g_free(f);
+}
+
+static void
+decide_call_free(
+	DecideCall  *dc
+){
+	lql_batch_call_unref(dc->call);
+	g_clear_object(&dc->request);
+	g_free(dc);
+}
+
+static void
+on_lql_decided(
+	GObject       *source,
+	GAsyncResult  *result,
+	gpointer       user_data
+){
+	DecideCall *dc = user_data;
+	g_autoptr(AiDecisionResponse) response = NULL;
+	g_autoptr(GPtrArray) values = NULL;
+	GError *error = NULL;
+	guint n = lql_batch_call_get_n_rows(dc->call);
+	guint i;
+
+	response = ai_decider_decide_finish(AI_DECIDER(source), result, &error);
+	if (response == NULL) {
+		lql_batch_call_return_error(dc->call, error);
+		decide_call_free(dc);
+		return;
+	}
+	values = g_ptr_array_new_with_free_func((GDestroyNotify)lql_value_unref);
+	for (i = 0; i < n; i++) {
+		g_autofree gchar *id = g_strdup_printf("r%u", i + 1);
+
+		if (dc->kind == DECIDE_CLASSIFY) {
+			const gchar *choice = ai_decision_response_get_choice(response, id);
+
+			g_ptr_array_add(values, choice != NULL ? lql_value_new_string(choice) : lql_value_new_null());
+		} else {
+			gdouble p = ai_decision_response_get_probability(response, id, NULL);
+
+			g_ptr_array_add(values, p >= 0.0 && p <= 1.0 ? lql_value_new_double(p) : lql_value_new_null());
+		}
+	}
+	lql_batch_call_return_values(dc->call, values);
+	decide_call_free(dc);
+}
+
+/* The labels of decide_classify: an Array of Strings, at least two. */
+static GStrv
+classify_labels(
+	LqlValue  *value,
+	GError   **error
+){
+	g_autoptr(GStrvBuilder) builder = g_strv_builder_new();
+	GPtrArray *items;
+	guint i;
+
+	if (value == NULL || lql_value_get_value_type(value) != LQL_VALUE_TYPE_ARRAY ||
+	    lql_value_get_array(value)->len < 2) {
+		g_set_error_literal(error, LQL_ERROR, LQL_ERROR_ARGUMENT,
+		                    "decide_classify: labels must be an Array of at least two Strings");
+		return NULL;
+	}
+	items = lql_value_get_array(value);
+	for (i = 0; i < items->len; i++) {
+		LqlValue *item = g_ptr_array_index(items, i);
+
+		if (lql_value_get_value_type(item) != LQL_VALUE_TYPE_STRING || *lql_value_get_string(item) == '\0') {
+			g_set_error_literal(error, LQL_ERROR, LQL_ERROR_ARGUMENT,
+			                    "decide_classify: every label must be a non-empty String");
+			return NULL;
+		}
+		g_strv_builder_add(builder, lql_value_get_string(item));
+	}
+	return g_strv_builder_end(builder);
+}
+
+static void
+decide_batch(
+	LqlBatchCall  *call,
+	gpointer       user_data
+){
+	DecideFunction *f = user_data;
+	LrsDecideModule *self = f->self;
+	g_autoptr(GString) state = g_string_new(NULL);
+	g_autoptr(AiDecisionRequest) request = NULL;
+	g_auto(GStrv) labels = NULL;
+	const gchar *topic = NULL;
+	const gchar *question = NULL;
+	GError *error = NULL;
+	DecideCall *dc;
+	guint n = lql_batch_call_get_n_rows(call);
+	guint i;
+
+	if (!lrs_lql_check_model_call(call, self->label, &error)) {
+		lql_batch_call_return_error(call, error);
+		return;
+	}
+	if (n == 0) {
+		g_autoptr(GPtrArray) none = g_ptr_array_new();
+
+		lql_batch_call_return_values(call, none);
+		return;
+	}
+
+	/* the arguments are the same for every row: take the first row's */
+	switch (f->kind) {
+	case DECIDE_RELEVANCE:
+		if (lql_batch_call_get_n_args(call) > 0 && !lql_value_is_null(lql_batch_call_get_arg(call, 0, 0)))
+			topic = lql_value_get_string(lql_batch_call_get_arg(call, 0, 0));
+		else
+			topic = lrs_lql_executor_get_search_text(lql_batch_call_get_executor(call));
+		if (topic == NULL || topic[0] == '\0') {
+			lql_batch_call_return_error(call, g_error_new_literal(LQL_ERROR, LQL_ERROR_ARGUMENT,
+				"decide_relevance: no search ran; pass the query: decide_relevance(\"what I want\")"));
+			return;
+		}
+		g_string_append_printf(state, "Search query: %s\n\n", topic);
+		break;
+	case DECIDE_ASK:
+		question = lql_value_get_string(lql_batch_call_get_arg(call, 0, 0));
+		break;
+	case DECIDE_CLASSIFY:
+		labels = classify_labels(lql_batch_call_get_arg(call, 0, 0), &error);
+		if (labels == NULL) {
+			lql_batch_call_return_error(call, error);
+			return;
+		}
+		break;
+	}
+
+	/* the rows, as r1..rN */
+	g_string_append(state, "Items:\n");
+	for (i = 0; i < n; i++) {
+		g_autofree gchar *text = lrs_lql_describe_row(lql_batch_call_get_row(call, i), 300);
+
+		g_string_append_printf(state, "r%u:\n%s\n\n", i + 1, text);
+	}
+	request = ai_decision_request_new(state->str);
+	for (i = 0; i < n; i++) {
+		g_autofree gchar *id = g_strdup_printf("r%u", i + 1);
+		gboolean ok = FALSE;
+
+		if (f->kind == DECIDE_RELEVANCE) {
+			g_autofree gchar *q = g_strdup_printf("Is item %s relevant to what the search query is looking for?", id);
+			g_autofree gchar *yes = g_strdup_printf("%s is about what the query is looking for", id);
+			g_autofree gchar *no = g_strdup_printf("%s is about something else or only shares a word with the query", id);
+
+			ok = ai_decision_request_add_noul(request, id, q, yes, no, &error);
+		} else if (f->kind == DECIDE_ASK) {
+			g_autofree gchar *q = g_strdup_printf("About item %s: %s", id, question);
+
+			ok = ai_decision_request_add_boolean(request, id, q, &error);
+		} else {
+			g_autofree gchar *q = g_strdup_printf("Which label fits item %s best?", id);
+
+			ok = ai_decision_request_add_choice(request, id, q, (const gchar * const *)labels,
+			                                    (const gchar * const *)labels, &error);
+		}
+		if (!ok) {
+			lql_batch_call_return_error(call, error);
+			return;
+		}
+	}
+
+	dc = g_new0(DecideCall, 1);
+	dc->call = lql_batch_call_ref(call);
+	dc->request = g_steal_pointer(&request);
+	dc->kind = f->kind;
+	ai_decider_decide_async(AI_DECIDER(self->decider), dc->request, lql_batch_call_get_cancellable(call),
+	                        on_lql_decided, dc);
+}
+
+static LqlFunction *
+decide_function_new(
+	LrsDecideModule  *self,
+	const gchar      *prefix,
+	DecideKind        kind
+){
+	static const LqlValueType string_arg[] = { LQL_VALUE_TYPE_STRING };
+	static const LqlValueType array_arg[] = { LQL_VALUE_TYPE_ARRAY };
+	static const gchar * const suffixes[] = { "relevance", "ask", "classify" };
+	DecideFunction *data = g_new0(DecideFunction, 1);
+	g_autofree gchar *name = g_strdup_printf("%s_%s", prefix, suffixes[kind]);
+	g_autofree gchar *signature = NULL;
+	LqlFunction *f;
+
+	data->self = g_object_ref(self);
+	data->kind = kind;
+	f = lql_function_new_batch(name, kind == DECIDE_CLASSIFY ? LQL_VALUE_TYPE_STRING : LQL_VALUE_TYPE_DOUBLE,
+	                           decide_batch, data, decide_function_free);
+	switch (kind) {
+	case DECIDE_RELEVANCE:
+		lql_function_set_arguments(f, 0, 1, string_arg, 1);
+		signature = g_strdup_printf("%s([query: String]) -> Double", name);
+		lql_function_set_doc(f, signature, "probability (0-1) that the row is about the query; the "
+		                     "query defaults to the search's text");
+		break;
+	case DECIDE_ASK:
+		lql_function_set_arguments(f, 1, 1, string_arg, 1);
+		signature = g_strdup_printf("%s(question: String) -> Double", name);
+		lql_function_set_doc(f, signature, "probability (0-1) that the answer to a yes/no question about the row is yes");
+		break;
+	case DECIDE_CLASSIFY:
+		lql_function_set_arguments(f, 1, 1, array_arg, 1);
+		signature = g_strdup_printf("%s(labels: Array) -> String", name);
+		lql_function_set_doc(f, signature, "the label that fits the row best");
+		break;
+	}
+	lql_function_set_category(f, "decide");
+	lql_function_set_flags(f, LQL_FUNCTION_FLAG_NEEDS_ROW | LQL_FUNCTION_FLAG_VOLATILE);
+	if (self->context != NULL)
+		lql_function_set_max_rows(f, (guint)lrs_config_get_int(lrs_context_get_config(self->context),
+		                                                         "lql.max_model_rows"));
+	return f;
+}
+
+static GPtrArray *
+get_functions(
+	LqlFunctionProvider  *provider
+){
+	LrsDecideModule *self = LRS_DECIDE_MODULE(provider);
+	GPtrArray *functions = g_ptr_array_new_with_free_func((GDestroyNotify)lql_function_unref);
+	guint kind;
+
+	if (self->decider == NULL)
+		return functions;
+	for (kind = DECIDE_RELEVANCE; kind <= DECIDE_CLASSIFY; kind++) {
+		g_ptr_array_add(functions, decide_function_new(self, "decide", (DecideKind)kind));
+		/* the TypeSafe model answers by its own name too */
+		if (self->label != NULL && g_str_has_prefix(self->label, "typesafe"))
+			g_ptr_array_add(functions, decide_function_new(self, "jev", (DecideKind)kind));
+	}
+	return functions;
+}
+
+static void
+function_provider_init(LqlFunctionProviderInterface *iface)
+{
+	iface->get_functions = get_functions;
 }
 
 /* ------------------------------------------------------------------------ */

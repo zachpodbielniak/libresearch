@@ -162,9 +162,11 @@ struct _LrsAiModule
 };
 
 static void web_extension_init(LrsWebExtensionInterface *iface);
+static void function_provider_init(LqlFunctionProviderInterface *iface);
 
 G_DEFINE_FINAL_TYPE_WITH_CODE(LrsAiModule, lrs_ai_module, LRS_TYPE_MODULE,
-	G_IMPLEMENT_INTERFACE(LRS_TYPE_WEB_EXTENSION, web_extension_init))
+	G_IMPLEMENT_INTERFACE(LRS_TYPE_WEB_EXTENSION, web_extension_init)
+	G_IMPLEMENT_INTERFACE(LQL_TYPE_FUNCTION_PROVIDER, function_provider_init))
 
 static void
 turn_free(
@@ -958,6 +960,256 @@ web_extension_init(LrsWebExtensionInterface *iface)
 	iface->get_css = get_css;
 	iface->handle_async = handle_async;
 	iface->handle_finish = handle_finish;
+}
+
+/* ------------------------------------------------------------------------ */
+/* LQL functions                                                            */
+/* ------------------------------------------------------------------------ */
+
+/*
+ * Batch functions: one model request per stage for all its rows (up to
+ * lql.max_model_rows), answered as a JSON array with one string per row:
+ *
+ *   ai_summarize([text])        String  a one-sentence summary of the row
+ *                                       (or of text, when given)
+ *   ai_ask(question[, text])    String  a short answer to the question about
+ *                                       the row (or about text)
+ *
+ * No tools, no files: the model sees only the rows. Rows of a confidential
+ * search are refused, as the summary panel refuses confidential results.
+ */
+
+#define LQL_SYSTEM_PROMPT \
+	"You fill one column of a data table. You get numbered items and a task. " \
+	"Answer with only a JSON array of strings, one per item, in the items' order, " \
+	"and nothing else: no prose, no code fence."
+
+typedef enum
+{
+	AI_LQL_SUMMARIZE = 0,
+	AI_LQL_ASK
+} AiLqlKind;
+
+typedef struct
+{
+	LrsAiModule  *self;     /* a reference, for the life of the function */
+	AiLqlKind     kind;
+} AiLqlFunction;
+
+typedef struct
+{
+	LqlBatchCall  *call;
+	GObject       *provider;
+	GList         *messages;
+} AiLqlCall;
+
+static void
+ai_lql_function_free(
+	gpointer  data
+){
+	AiLqlFunction *f = data;
+
+	g_object_unref(f->self);
+	g_free(f);
+}
+
+static void
+ai_lql_call_free(
+	AiLqlCall  *ac
+){
+	lql_batch_call_unref(ac->call);
+	g_clear_object(&ac->provider);
+	g_list_free_full(ac->messages, g_object_unref);
+	g_free(ac);
+}
+
+/* The model's answer as one value per row: the JSON array in @text (any
+ * text around it is ignored), which must have exactly @n items. */
+static GPtrArray *
+parse_column(
+	const gchar  *text,
+	guint         n,
+	GError      **error
+){
+	g_autoptr(JsonParser) parser = json_parser_new();
+	g_autofree gchar *json = NULL;
+	GPtrArray *values;
+	const gchar *start = text != NULL ? strchr(text, '[') : NULL;
+	const gchar *end = text != NULL ? strrchr(text, ']') : NULL;
+	JsonArray *array;
+	guint i;
+
+	if (start == NULL || end == NULL || end < start) {
+		g_set_error_literal(error, LQL_ERROR, LQL_ERROR_EVALUATION, "the model did not answer with a JSON array");
+		return NULL;
+	}
+	json = g_strndup(start, (gsize)(end - start + 1));
+	if (!json_parser_load_from_data(parser, json, -1, NULL) ||
+	    !JSON_NODE_HOLDS_ARRAY(json_parser_get_root(parser))) {
+		g_set_error_literal(error, LQL_ERROR, LQL_ERROR_EVALUATION, "the model's answer is not a valid JSON array");
+		return NULL;
+	}
+	array = json_node_get_array(json_parser_get_root(parser));
+	if (json_array_get_length(array) != n) {
+		g_set_error(error, LQL_ERROR, LQL_ERROR_EVALUATION, "the model answered %u items for %u rows",
+		            json_array_get_length(array), n);
+		return NULL;
+	}
+	values = g_ptr_array_new_with_free_func((GDestroyNotify)lql_value_unref);
+	for (i = 0; i < n; i++) {
+		JsonNode *item = json_array_get_element(array, i);
+
+		if (JSON_NODE_HOLDS_VALUE(item) && json_node_get_value_type(item) == G_TYPE_STRING)
+			g_ptr_array_add(values, lql_value_new_string(json_node_get_string(item)));
+		else if (JSON_NODE_HOLDS_NULL(item))
+			g_ptr_array_add(values, lql_value_new_null());
+		else
+			g_ptr_array_add(values, lql_value_new_string_take(json_to_string(item, FALSE)));
+	}
+	return values;
+}
+
+static void
+on_lql_answer(
+	GObject       *source,
+	GAsyncResult  *result,
+	gpointer       user_data
+){
+	AiLqlCall *ac = user_data;
+	g_autoptr(AiResponse) response = NULL;
+	g_autoptr(GPtrArray) values = NULL;
+	g_autofree gchar *text = NULL;
+	GError *error = NULL;
+
+	response = ai_provider_chat_finish(AI_PROVIDER(source), result, &error);
+	if (response != NULL) {
+		text = ai_response_get_text(response);
+		values = parse_column(text, lql_batch_call_get_n_rows(ac->call), &error);
+	}
+	if (values != NULL)
+		lql_batch_call_return_values(ac->call, values);
+	else
+		lql_batch_call_return_error(ac->call, error);
+	ai_lql_call_free(ac);
+}
+
+/* One row's text for the prompt: the text argument when given, the row
+ * otherwise. */
+static gchar *
+item_text(
+	LqlBatchCall  *call,
+	guint          row,
+	guint          text_arg
+){
+	LqlValue *text = lql_batch_call_get_n_args(call) > text_arg ? lql_batch_call_get_arg(call, row, text_arg) : NULL;
+
+	if (text != NULL && !lql_value_is_null(text))
+		return lql_value_to_string(text);
+	return lrs_lql_describe_row(lql_batch_call_get_row(call, row), 600);
+}
+
+static void
+ai_lql_batch(
+	LqlBatchCall  *call,
+	gpointer       user_data
+){
+	AiLqlFunction *f = user_data;
+	LrsAiModule *self = f->self;
+	g_autoptr(GString) prompt = g_string_new(NULL);
+	GError *error = NULL;
+	AiLqlCall *ac;
+	guint n = lql_batch_call_get_n_rows(call);
+	guint i;
+
+	if (!lrs_lql_check_model_call(call, "the AI provider", &error)) {
+		lql_batch_call_return_error(call, error);
+		return;
+	}
+	if (n == 0) {
+		g_autoptr(GPtrArray) none = g_ptr_array_new();
+
+		lql_batch_call_return_values(call, none);
+		return;
+	}
+
+	/* the task, then the items */
+	if (f->kind == AI_LQL_SUMMARIZE)
+		g_string_append(prompt, "Task: summarize each item in one plain sentence of at most 30 words.\n\n");
+	else
+		g_string_append_printf(prompt, "Task: answer this question for each item in at most 40 words, from "
+		                       "the item alone; answer \"unknown\" when the item does not say.\n"
+		                       "Question: %s\n\n", lql_value_get_string(lql_batch_call_get_arg(call, 0, 0)));
+	g_string_append_printf(prompt, "Items (%u):\n", n);
+	for (i = 0; i < n; i++) {
+		g_autofree gchar *text = item_text(call, i, f->kind == AI_LQL_SUMMARIZE ? 0 : 1);
+
+		g_string_append_printf(prompt, "[%u]\n%s\n\n", i + 1, text);
+	}
+
+	ac = g_new0(AiLqlCall, 1);
+	ac->call = lql_batch_call_ref(call);
+	ac->provider = new_provider(self, &error);
+	if (ac->provider == NULL) {
+		lql_batch_call_return_error(call, error);
+		ai_lql_call_free(ac);
+		return;
+	}
+	ac->messages = g_list_append(NULL, ai_message_new_user(prompt->str));
+	/* no tools, ever: the model answers from the rows alone */
+	ai_provider_chat_async(AI_PROVIDER(ac->provider), ac->messages, LQL_SYSTEM_PROMPT,
+	                       (gint)self->settings.max_tokens, NULL, lql_batch_call_get_cancellable(call),
+	                       on_lql_answer, ac);
+}
+
+static LqlFunction *
+ai_lql_function_new(
+	LrsAiModule  *self,
+	AiLqlKind     kind
+){
+	static const LqlValueType summarize_args[] = { LQL_VALUE_TYPE_ANY };
+	static const LqlValueType ask_args[] = { LQL_VALUE_TYPE_STRING, LQL_VALUE_TYPE_ANY };
+	AiLqlFunction *data = g_new0(AiLqlFunction, 1);
+	LqlFunction *f;
+
+	data->self = g_object_ref(self);
+	data->kind = kind;
+	if (kind == AI_LQL_SUMMARIZE) {
+		f = lql_function_new_batch("ai_summarize", LQL_VALUE_TYPE_STRING, ai_lql_batch, data, ai_lql_function_free);
+		lql_function_set_arguments(f, 0, 1, summarize_args, 1);
+		lql_function_set_doc(f, "ai_summarize([text]) -> String",
+		                     "a one-sentence summary of the row (title, URL, snippet), or of text");
+	} else {
+		f = lql_function_new_batch("ai_ask", LQL_VALUE_TYPE_STRING, ai_lql_batch, data, ai_lql_function_free);
+		lql_function_set_arguments(f, 1, 2, ask_args, 2);
+		lql_function_set_doc(f, "ai_ask(question: String[, text]) -> String",
+		                     "a short answer to the question about the row, or about text");
+	}
+	lql_function_set_category(f, "ai");
+	lql_function_set_flags(f, LQL_FUNCTION_FLAG_NEEDS_ROW | LQL_FUNCTION_FLAG_VOLATILE);
+	if (self->context != NULL)
+		lql_function_set_max_rows(f, (guint)lrs_config_get_int(lrs_context_get_config(self->context),
+		                                                         "lql.max_model_rows"));
+	return f;
+}
+
+static GPtrArray *
+get_functions(
+	LqlFunctionProvider  *provider
+){
+	LrsAiModule *self = LRS_AI_MODULE(provider);
+	GPtrArray *functions = g_ptr_array_new_with_free_func((GDestroyNotify)lql_function_unref);
+
+	if (self->context == NULL)
+		return functions;
+	g_ptr_array_add(functions, ai_lql_function_new(self, AI_LQL_SUMMARIZE));
+	g_ptr_array_add(functions, ai_lql_function_new(self, AI_LQL_ASK));
+	return functions;
+}
+
+static void
+function_provider_init(LqlFunctionProviderInterface *iface)
+{
+	iface->get_functions = get_functions;
 }
 
 /* ------------------------------------------------------------------------ */

@@ -703,6 +703,14 @@ handle_search(
 		return response;
 	}
 
+	/* LQL typed in the search box runs on the query page */
+	{
+		HtmxResponse *redirect = web_query_redirect(app, q);
+
+		if (redirect != NULL)
+			return redirect;
+	}
+
 	prefs = web_prefs_from_request(app, request);
 	query = web_query_from_request(app, request, prefs, TRUE, &error);
 	if (query == NULL) {

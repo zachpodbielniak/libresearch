@@ -3,6 +3,7 @@
 
 #include "lrs-error.h"
 #include "core/lrs-context.h"
+#include "lql/lrs-lql.h"
 #include "core/lrs-url.h"
 #include "engine/lrs-declarative-engine.h"
 #include "infobox/lrs-infobox-builtin.h"
@@ -42,6 +43,7 @@ struct _LrsContext
 	LrsBangTable      *bangs;
 	LrsLens           *lens;
 	LrsModuleManager  *modules;
+	LqlEnvironment    *lql;              /* built on first use */
 	GPtrArray         *warnings;         /* gchar*, NULL terminated */
 };
 
@@ -61,6 +63,7 @@ lrs_context_dispose(GObject *object)
 	LrsContext *self = LRS_CONTEXT(object);
 
 	/* modules may hold references into the context: stop them first */
+	g_clear_object(&self->lql);
 	if (self->modules != NULL)
 		lrs_module_manager_deactivate_all(self->modules);
 	g_clear_object(&self->modules);
@@ -654,6 +657,26 @@ lrs_context_get_lens(
 ){
 	g_return_val_if_fail(LRS_IS_CONTEXT(self), NULL);
 	return self->lens;
+}
+
+/**
+ * lrs_context_get_lql_environment:
+ * @self: a #LrsContext
+ *
+ * The LQL environment queries run in, built on first use: see
+ * lrs_lql_environment_new(). Modules are active by then, so their
+ * functions and sources are part of it.
+ *
+ * Returns: (transfer none): the environment
+ */
+LqlEnvironment *
+lrs_context_get_lql_environment(
+	LrsContext  *self
+){
+	g_return_val_if_fail(LRS_IS_CONTEXT(self), NULL);
+	if (self->lql == NULL)
+		self->lql = lrs_lql_environment_new(self);
+	return self->lql;
 }
 
 /**

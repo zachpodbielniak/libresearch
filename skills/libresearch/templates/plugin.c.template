@@ -9,6 +9,8 @@
  * you need and delete the rest (and their G_IMPLEMENT_INTERFACE lines).
  *   - infobox: answers "example QUERY" with a reversed string
  *   - result filter: drops results whose title contains a configured word
+ *   - LQL function: example_title_length() -> Int, the row's title length
+ *     (libresearch query 'gtk docs | fields title, n = example_title_length()')
  * Configuration: modules.example.enabled, modules.example.drop_word
  */
 
@@ -23,10 +25,12 @@ struct _ExampleModule
 
 static void example_infobox_init(LrsInfoboxProviderInterface *iface);
 static void example_filter_init(LrsResultFilterInterface *iface);
+static void example_lql_init(LqlFunctionProviderInterface *iface);
 
 G_DEFINE_FINAL_TYPE_WITH_CODE(ExampleModule, example_module, LRS_TYPE_MODULE,
 	G_IMPLEMENT_INTERFACE(LRS_TYPE_INFOBOX_PROVIDER, example_infobox_init)
-	G_IMPLEMENT_INTERFACE(LRS_TYPE_RESULT_FILTER, example_filter_init))
+	G_IMPLEMENT_INTERFACE(LRS_TYPE_RESULT_FILTER, example_filter_init)
+	G_IMPLEMENT_INTERFACE(LQL_TYPE_FUNCTION_PROVIDER, example_lql_init))
 
 /* infobox: matches() must be cheap; compute() is local and synchronous */
 static const gchar *example_get_id(LrsInfoboxProvider *p) { (void)p; return "example"; }
@@ -77,6 +81,77 @@ example_filter(LrsResultFilter *f, LrsQuery *query, GPtrArray *results)
 }
 
 static void example_filter_init(LrsResultFilterInterface *iface) { iface->filter = example_filter; }
+
+/* LQL: a scalar function reading the current row (NEEDS_ROW). Scalars run
+ * on the main loop: keep them local and quick. Names are lower_snake_case
+ * with the module's prefix. */
+static LqlValue *
+example_title_length(LqlFunctionCall *call, gpointer user_data, GError **error)
+{
+	LqlRecord *row = lql_function_call_get_row(call);
+	LqlValue *title = row != NULL ? lql_record_get(row, "title") : NULL;
+
+	(void)user_data;
+	(void)error;
+	if (title == NULL || lql_value_get_value_type(title) != LQL_VALUE_TYPE_STRING)
+		return lql_value_new_null();    /* NULL: no title */
+	return lql_value_new_int((gint64)g_utf8_strlen(lql_value_get_string(title), -1));
+}
+
+/*
+ * Anything remote (a model, an API) must be a BATCH function instead: one
+ * request per stage for all its rows. Skeleton:
+ *
+ * static void
+ * example_ask_batch(LqlBatchCall *call, gpointer user_data)
+ * {
+ *     GError *error = NULL;
+ *     guint n = lql_batch_call_get_n_rows(call);
+ *     guint i;
+ *
+ *     (first: never send the rows of a confidential search anywhere)
+ *     if (!lrs_lql_check_model_call(call, "the example service", &error)) {
+ *         lql_batch_call_return_error(call, error);
+ *         return;
+ *     }
+ *     for (i = 0; i < n; i++) {
+ *         g_autofree gchar *text = lrs_lql_describe_row(lql_batch_call_get_row(call, i), 300);
+ *         (add text to ONE request; send the rows only: no tools, no files)
+ *     }
+ *     (lql_batch_call_ref(call) and send the request asynchronously; on the
+ *      answer call lql_batch_call_return_values(call, values) with exactly n
+ *      values in row order, or lql_batch_call_return_error(call, error);
+ *      then lql_batch_call_unref(call))
+ * }
+ *
+ * and in example_get_functions():
+ *
+ *     f = lql_function_new_batch("example_ask", LQL_VALUE_TYPE_STRING, example_ask_batch, self, NULL);
+ *     lql_function_set_max_rows(f, (guint)lrs_config_get_int(lrs_context_get_config(context),
+ *                                                            "lql.max_model_rows"));
+ *
+ * (keep the LrsContext from activate(): the environment asks for functions
+ * after modules activate)
+ */
+
+/* LqlFunctionProvider: called once, when the context's LQL environment is built */
+static GPtrArray *
+example_get_functions(LqlFunctionProvider *provider)
+{
+	GPtrArray *functions = g_ptr_array_new_with_free_func((GDestroyNotify)lql_function_unref);
+	LqlFunction *f;
+
+	(void)provider;
+	f = lql_function_new_scalar("example_title_length", LQL_VALUE_TYPE_INT, example_title_length, NULL, NULL);
+	lql_function_set_arguments(f, 0, 0, NULL, 0);
+	lql_function_set_flags(f, LQL_FUNCTION_FLAG_NEEDS_ROW);
+	lql_function_set_doc(f, "example_title_length() -> Int", "the number of characters in the row's title");
+	lql_function_set_category(f, "example");
+	g_ptr_array_add(functions, f);
+	return functions;
+}
+
+static void example_lql_init(LqlFunctionProviderInterface *iface) { iface->get_functions = example_get_functions; }
 
 static gboolean
 example_configure(LrsModule *module, YamlMapping *config, GError **error)

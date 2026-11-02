@@ -3,8 +3,8 @@
 #+authors: Zach Podbielniak
 #+categories: libresearch documentation
 #+created: 2026-10-28T00:00:00-04:00
-#+updated: 2026-10-28T00:00:00-04:00
-#+version: 0.1.0
+#+updated: 2026-11-01T00:00:00-04:00
+#+version: 0.6.0
 
 * Overview
 =libresearchd= serves a versioned REST API under =/api/v1=, a SearXNG-compatible endpoint at =/search?format=json=, and the HTML interface. The machine-readable description is =GET /api/v1/openapi.yaml= (OpenAPI 3.1).
@@ -24,6 +24,7 @@
 | =/api/v1/config=         | always needs a valid token; =403= if no tokens are configured                |
 | =api.cors_origins=       | origins allowed to call the API from browsers (="*"= for any); preflights get =204= |
 | =rate_limit.*=           | per client address and minute; =429 rate_limited= with =Retry-After: 60=      |
+| =rate_limit.query_per_minute= | =/api/v1/query= and the =/query= page have their own, smaller bucket (default 10), because one query may run several searches and model calls |
 The SearXNG-compatible endpoint counts as API for all of these. Client addresses come from the socket, or from =X-Forwarded-For= only when the peer is in =server.trusted_proxies=.
 
 * Error codes
@@ -31,6 +32,9 @@ The SearXNG-compatible endpoint counts as API for all of these. Client addresses
 |------+-----------------------+---------------------------------------------------------|
 | 400  | =invalid_argument=    | missing/invalid parameter, bad format or field name      |
 | 400  | =no_engines=          | no enabled engine serves the category/engine list        |
+| 400  | =invalid_query=       | an LQL query that does not parse, check or evaluate (=/api/v1/query=) |
+| 422  | =invalid_query=       | an LQL query over a limit (=lql.*=)                      |
+| 502  | =search_failed=       | a search the LQL query ran failed                        |
 | 401  | =unauthorized=        | missing bearer token                                    |
 | 403  | =forbidden=           | wrong token, disallowed origin, SSRF guard, wrong media type |
 | 404  | =not_found=           | unknown endpoint or API disabled                         |
@@ -94,6 +98,63 @@ The document (=libresearch.search/1=, also =libresearch schema search=):
 
 =extra= carries engine-specific facts as strings (=stars=, =language=, =version=, =downloads=, =duration=, =views=, =license=, =points=, …).
 
+** GET /api/v1/query
+Runs an LQL query ([[file:lql.org][lql.org]]) and answers its rows. The query is normalised like everywhere LQL is expected: a query starting with a source runs as written, and the pipe shorthand (=gtk docs | filter ...=) and =lql:= work too.
+| Parameter      | Values                                                                 |
+|----------------+------------------------------------------------------------------------|
+| =q= (required) | the LQL text, at most =lql.max_query_chars= (4096)                     |
+| =explain=      | =1= (also =true=, =on=): plan the query without running it; the document's =explain= holds the plan and =rows= is empty |
+| =format=       | =json= (default), =jsonl=, =yaml=, =csv=, =plain=; =rss= is refused (=400=) |
+| =fields=       | comma-separated column names to keep, in order; an unknown name is a =400= that lists the query's columns |
+| =category=, =engines=, =lang=, =safesearch=, =time_range=, =nocache= | as for =/api/v1/search=: the *defaults* of every =search= in the query; a parameter written in the query wins. =page= and =limit= are accepted the same way |
+The visitor's settings cookie (language, safe search, disabled engines) also supplies defaults, and the instance's lens applies to every search.
+#+begin_src sh
+curl -G 'http://127.0.0.1:8087/api/v1/query' --data-urlencode 'q=search "glib", category: CODE | filter extra.stars > 100'
+curl -G "$S/api/v1/query" --data-urlencode 'q=gtk docs | filter site("docs.gtk.org")' -d explain=1 | jq -r .explain
+curl -G "$S/api/v1/query" --data-urlencode 'q=search "fedora" | fields published, title, url' -d category=news -d time_range=week -d format=csv
+#+end_src
+The document (=libresearch.query/1=):
+#+begin_src json
+{
+  "schema": "libresearch.query/1",
+  "query": "search \"gtk docs\" | filter site(\"docs.gtk.org\") | fields url, title",
+  "columns": [{"name": "url", "type": "String"}, {"name": "title", "type": "String"}],
+  "rows": [{"url": "https://docs.gtk.org/", "title": "GTK Documentation"}],
+  "engines": [{"id": "bing", "name": "Bing", "state": "ok", "http_status": 200, "results": 10,
+               "elapsed_ms": 492, "cached": false, "message": null}],
+  "confidential": false,
+  "explain": null,
+  "elapsed_ms": 512
+}
+#+end_src
+| Member         | Meaning                                                                                      |
+|----------------+----------------------------------------------------------------------------------------------|
+| =schema=       | always =libresearch.query/1=; additions are backwards compatible                             |
+| =query=        | the LQL text that ran, after normalisation (the shorthand expanded)                         |
+| =columns=      | the output columns in order: =name= and =type=, an LQL type name (=String=, =Int=, =Double=, =Boolean=, =Timestamp=, =Duration=, =Array=, =Record=, =Any=) |
+| =rows=         | one object per row, members in column order; NULL is =null=, Timestamps ISO 8601 strings, Durations LQL literals (="1h30m"=), Arrays and Records JSON |
+| =engines=      | the engine statuses (as in =libresearch.search/1=) of every search the query ran              |
+| =confidential= | =true= when any search touched a confidential engine; model functions refused to run then    |
+| =explain=      | the plan as text with =explain=1=, else =null=                                               |
+| =elapsed_ms=   | the query's wall time                                                                        |
+=jsonl= prints one row object per line, =csv= a header row and the rows (NULL empty, Arrays and Records as LQL text), =plain= an aligned table (or the plan, or =(no rows)=), =yaml= the document.
+
+Errors carry the position and a caret excerpt:
+#+begin_src json
+{"error": {"code": "invalid_query", "message": "expected an expression, found end of query",
+           "detail": "1:26: expected an expression, found end of query\n  search \"x\" | filter nope(\n                           ^",
+           "line": 1, "column": 26}}
+#+end_src
+| HTTP | =code=            | When                                                                         |
+|------+-------------------+------------------------------------------------------------------------------|
+| 400  | =invalid_query=   | syntax, types, an unknown command or function, an evaluation error (a model function refusing a confidential search, a wrong model answer) |
+| 422  | =invalid_query=   | a limit: =lql.max_query_chars=, =max_stages=, =max_rows=, =max_model_rows=, =timeout_ms= |
+| 502  | =search_failed=   | a search of the query failed (no engine for the category, a redirecting bang such as =!w=) |
+| 400  | =invalid_argument= | missing =q=, a bad =format=, an unknown field, a bad search parameter       |
+| 403  | =forbidden=       | =lql.enabled= is =false=                                                     |
+| 429  | =rate_limited=    | over =rate_limit.query_per_minute=                                           |
+=line= and =column= are =null= when the error has no position. Partial engine failure is still =200=: inspect =engines[].state=.
+
 ** GET /api/v1/infobox?q=
 Instant answers only; the same document with empty =results= and =engines=.
 
@@ -137,7 +198,8 @@ Another libresearch (or SearXNG) instance can also be used as an engine; see the
 | Path              | What                                                           |
 |-------------------+----------------------------------------------------------------|
 | =/=               | home                                                           |
-| =/search=         | results; =fragment=1= returns only the results body (htmx)     |
+| =/search=         | results; =fragment=1= returns only the results body (htmx). Text the search box recognises as LQL (=lql: ...=, the pipe shorthand) redirects to =/query= |
+| =/query=          | the LQL page: an editor, then the plan (=explain=1=) or the rows: result cards while the rows still have =url= and =title=, otherwise a table with the column types in its header; =403= when =lql.enabled= is false; rate limited by =rate_limit.query_per_minute= |
 | =/autocomplete=   | suggestion list fragment (htmx)                               |
 | =/help=           | how to use and configure the instance: bangs, engines per category, instant answers, themes, API/CLI examples, all rendered live from this instance; linked from the top bar and footer |
 | =/settings=       | preferences (GET form, POST save with CSRF token)              |

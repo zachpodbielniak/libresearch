@@ -3,8 +3,8 @@
 #+authors: Zach Podbielniak
 #+categories: libresearch documentation
 #+created: 2026-10-28T00:00:00-04:00
-#+updated: 2026-10-28T00:00:00-04:00
-#+version: 0.1.0
+#+updated: 2026-11-01T00:00:00-04:00
+#+version: 0.6.0
 
 * Overview
 =libresearch-1.0= is the whole engine: the CLI and the web server are thin clients of it. Include only =<libresearch.h>=, link with =pkg-config --cflags --libs libresearch-1.0=. Everything is GLib/GObject; asynchronous operations follow the GIO =_async= / =_finish= convention on the thread-default main context. Public symbols carry GObject-Introspection annotations; =make GIR=1 gir= builds =Libresearch-1.0.gir= / =.typelib=.
@@ -63,10 +63,10 @@ main(void)
 | =LrsConfig=           | GObject         | schema-validated layered configuration; typed getters/setters by key path |
 | =LrsContext=          | GObject         | composition root: config, cache, HTTP client, engines, health, bangs, lens, infobox providers, modules |
 | =LrsSearchService=    | GObject         | the search operation                                         |
-| =LrsQuery=            | boxed (refcount) | text, category, page, limit, language, safesearch, time range, engine lists, flags |
+| =LrsQuery=            | boxed (refcount) | text, category, page, limit, language, safesearch, time range, engine lists, flags, =constraints= |
 | =LrsSearchResponse=   | boxed (refcount) | results, hidden results (=hidden=, see =lrs_result_hide()=), infoboxes, per-engine statuses, suggestions, redirect, timing |
 | =LrsResult=, =LrsInfobox=, =LrsEngineStatus= | boxed | the parts of a response                       |
-| =LrsEngine=           | abstract GObject | the engine contract (=build_message=, =parse=, =classify=, =configure=; or =search_local= for local data, see =lrs_engine_is_local()=) |
+| =LrsEngine=           | abstract GObject | the engine contract (=build_message=, =parse=, =classify=, =configure=, =applies_constraint=; or =search_local= for local data, see =lrs_engine_is_local()=) |
 | =LrsDeclarativeEngine=| GObject         | YAML-defined engines                                         |
 | =LrsEngineHealth=     | GObject         | statistics and suspension                                    |
 | =LrsHttpClient=, =LrsProxyPool= | GObject | outbound HTTP with deadlines, limits, retries, proxies       |
@@ -74,6 +74,8 @@ main(void)
 | =LrsLens=, =LrsBangTable= | GObject     | domain rules, bang shortcuts                                 |
 | =LrsModule=, =LrsModuleManager= | GObject | modules and dispatch                                        |
 | =LrsExtractResult=    | boxed           | a fetched page's readable text                               |
+| =LrsConstraint=       | boxed (refcount) | a structured search condition (=LrsConstraintKind=: =SITE=, =HOST=, =FILETYPE=, =INTITLE=, =INURL=, =INTEXT=, =PHRASE=, =AFTER=, =BEFORE=, =QUALIFIER=), possibly negated or in an OR group |
+| =LrsLqlResult=        | boxed (refcount) | an LQL query's outcome: =table= (=LqlTable=), =responses= (every =LrsSearchResponse= it ran), =explain=, =confidential=, =elapsed_ms= |
 
 * Useful entry points
 | Function                                      | Does                                              |
@@ -98,6 +100,83 @@ main(void)
 | =lrs_env_file_lookup(path, name, &value, &e)= | one variable from a shell env file, parsed and never executed |
 | =lrs_calculator_evaluate(expr, &value, &steps, &e)= | the calculator                             |
 | =lrs_url_normalize=, =lrs_url_unwrap_known=   | URL helpers                                       |
+
+* Search constraints
+Constraints are how a query asks for =site:=, =filetype:=, dates and the rest ([[file:lql.org][lql.org]] explains how LQL filters become them). They can be used without LQL:
+#+begin_src c
+g_autoptr(LrsQuery) query = lrs_query_new("gtk list view");
+g_autoptr(LrsConstraint) site = lrs_constraint_new(LRS_CONSTRAINT_SITE, "docs.gtk.org");
+g_autoptr(LrsConstraint) pdf = lrs_constraint_new(LRS_CONSTRAINT_FILETYPE, "pdf");
+g_autoptr(LrsConstraint) recent = lrs_constraint_new_time(LRS_CONSTRAINT_AFTER, g_get_real_time() - 30 * G_TIME_SPAN_DAY);
+
+lrs_constraint_set_negated(pdf, TRUE);            /* not filetype("pdf") */
+lrs_query_add_constraint(query, site);            /* referenced; at most LRS_QUERY_MAX_CONSTRAINTS (32) */
+lrs_query_add_constraint(query, pdf);
+lrs_query_add_constraint(query, recent);
+/* engines with templates send "site:docs.gtk.org -filetype:pdf after:YYYY-MM-DD";
+ * the search service checks every result against all three */
+#+end_src
+| Function                                         | Does                                                          |
+|--------------------------------------------------+---------------------------------------------------------------|
+| =lrs_constraint_new(kind, value)=                | a text constraint (site, host, filetype, intitle, inurl, intext, phrase) |
+| =lrs_constraint_new_time(kind, usec)=            | =AFTER= (at or after) or =BEFORE= (strictly before) a time; its value is the UTC date =YYYY-MM-DD= |
+| =lrs_constraint_new_qualifier(field, op, value)= | a result extra compared with =op= (~"="~, ~">"~, ~">="~, ~"<"~ or ~"<="~; negate it for ~!=~) |
+| =lrs_constraint_get_kind=, =_get_value=, =_get_time=, =_get_field=, =_get_op= | its parts                    |
+| =lrs_constraint_set_negated= / =_get_negated=    | negation (=-site:x=)                                          |
+| =lrs_constraint_set_group= / =_get_group=        | OR groups: constraints sharing a non-zero group are alternatives |
+| =lrs_constraint_matches(c, result, &known)=      | the local check on a result; =known= is FALSE when the result cannot decide (a date constraint without a date, a qualifier without that extra); a word missing from a snippet is the caller's call |
+| =lrs_constraint_matches_fields(c, url, title, snippet, published, extra, &known)= | the same on loose fields                 |
+| =lrs_constraint_to_string=, =lrs_constraint_kind_to_string= | the operator form (=-site:x=), the kind's name             |
+| =LrsQuery.constraints=, =lrs_query_add_constraint(query, c)= | the query's constraints (=NULL= when none)                  |
+| =lrs_result_get_published_time(result, &usec)=   | the result's =published= parsed to a time, if it can be       |
+| =lrs_parse_published(text, now, &usec)=          | the date parser behind it: ISO 8601, RFC 2822, ="Oct 1, 2026"=, ="1 Oct 2026"=, ="3 days ago"= and ="yesterday"= (relative to =now=), UNIX seconds or milliseconds |
+| =lrs_engine_applies_constraint(engine, c)=       | whether the engine expresses =c= itself, so it may vouch for results that cannot decide; the =applies_constraint= vfunc of =LrsEngineClass= (default =FALSE=) |
+| =lrs_declarative_engine_render_query(engine, query)= | the text a YAML engine sends: the query text plus its rendered operators (={query_raw}=) |
+| =lrs_declarative_engine_approximates_time(engine, query)= | whether the engine narrows an AFTER constraint with its =time_range= parameter |
+| =lrs_declarative_engine_has_operators(engine)=   | whether its definition has an =operators:= block              |
+An engine written in C applies constraints by overriding =applies_constraint= and adding the operators to its request in =build_message=; the default (=FALSE=) is always correct, because the search service checks every result.
+
+* LQL
+=src/lql/lrs-lql.h= (included by =<libresearch.h>=, which includes =<lql.h>=) runs LQL queries over the search service. Types such as =LqlEnvironment=, =LqlTable=, =LqlRecord=, =LqlValue= and =LqlBatchCall= belong to the LQL library; its =docs/embedding/= documents them.
+#+begin_src c
+g_autoptr(LrsQuery) base = lrs_query_new("");     /* defaults for every search of the query */
+g_autoptr(LrsLqlResult) result = NULL;
+g_autoptr(GError) error = NULL;
+const gchar *text = "search \"glib\", category: CODE | filter extra.stars > 100 | fields title, url";
+
+lrs_query_set_language(base, "en-US");
+result = lrs_lql_run_sync(context, text, base, NULL, FALSE, NULL, &error);
+if (result == NULL) {
+	g_autofree gchar *where = lql_error_format(text, error);    /* "1:26: ..." and a caret excerpt */
+
+	g_printerr("%s\n", where);
+} else {
+	g_autofree gchar *json = lrs_serialize_table(result, text, LRS_OUTPUT_FORMAT_JSON, NULL, &error);
+
+	g_print("%s\n", json);
+}
+#+end_src
+| Function                                         | Does                                                          |
+|--------------------------------------------------+---------------------------------------------------------------|
+| =lrs_context_get_lql_environment(context)=       | the context's =LqlEnvironment=, built on first use after modules activate; register your own functions, sources and constants on it |
+| =lrs_lql_environment_new(context)=               | a fresh environment: built-ins, the constants =WEB= ... =CODE=, the =search= source, the predicates, module functions and sources, the =lql.*= limits |
+| =lrs_lql_run_async= / =_finish=                  | run a query (=text=, =base= defaults, an optional =LrsLens=, =explain=, =cancellable=) on the thread-default main context |
+| =lrs_lql_run_sync=                               | the same on a private main context, for programs without a loop |
+| =lrs_lql_explain(context, text, base, &e)=       | the plan as text, without running anything                    |
+| =lrs_lql_detect(env, text, &query)=              | recognise LQL typed as a search (=lql:=, the pipe shorthand); TRUE with the query to run |
+| =lrs_lql_normalize(env, text)=                   | the query to run where LQL is expected (a source as written, else =lql:= and the shorthand) |
+| =lrs_lql_quote(text)=                            | =text= as an LQL string literal                               |
+| =lrs_lql_result_new=, =_ref=, =_unref=, =_collect_statuses= | the result and every engine status of its searches |
+| =lrs_lql_result_to_json(result, text, fields, &e)= / =lrs_lql_result_from_json(node, &e)= | the =libresearch.query/1= document and back |
+| =lrs_serialize_table(result, text, format, fields, &e)= | JSON, JSONL, YAML, CSV or plain (RSS is refused)         |
+| =lrs_lql_value_to_json(value)=                   | one LQL value as JSON (Timestamps ISO 8601, Durations ="1h30m"=) |
+| =lrs_lql_search_columns()=, =lrs_lql_search_table_new()=, =lrs_lql_search_row(result)= | the =search= source's columns, an empty table with them, the row of one result: for sources of results |
+| =lrs_lql_check_model_call(call, service, &e)=    | the guard every model-backed batch function runs first: FALSE (with an error) when the query searched a confidential engine |
+| =lrs_lql_describe_row(row, max_chars)=           | the text a model is shown for a row: title, URL and snippet for a search row, otherwise every non-empty field |
+| =lrs_lql_executor_is_confidential(executor)=     | whether a search of the running query was confidential        |
+| =lrs_lql_executor_get_search_text(executor)=     | the text of the query's first search (=decide_relevance()='s default), or NULL |
+| =lrs_engine_status_to_json(status)=              | one engine status as in =engines[]= of the documents          |
+Constants: =LRS_LQL_SEARCH_COMMAND= (="search"=), =LRS_LQL_PREFIX= (="lql:"=), =LRS_QUERY_SCHEMA= (="libresearch.query/1"=). LQL errors use =LQL_ERROR= (=LQL_ERROR_SOURCE= for a failed search, =LQL_ERROR_LIMIT= for a limit); =lql.enabled: false= is =LRS_ERROR_INVALID_ARGUMENT=.
 
 * Errors
 Library errors use the =LRS_ERROR= domain with =LrsError= codes (=lrs_error_code_to_string()= gives the stable API names). Cancellation is =G_IO_ERROR_CANCELLED=. =g_return_*= guards catch programming errors only; untrusted input is validated with real errors (=lrs_query_validate=, configuration loading, engine definitions).

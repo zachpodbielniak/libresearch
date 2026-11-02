@@ -4,7 +4,7 @@
 #+categories: libresearch documentation
 #+created: 2026-10-28T00:00:00-04:00
 #+updated: 2026-11-01T00:00:00-04:00
-#+version: 0.3.3
+#+version: 0.6.0
 
 * Overview
 The =ai= module adds an *AI summary* panel to the results page. It sends the top results (and the readable text of the first few pages) to a language model through [[https://git.podbielniak.com/zachpodbielniak/ai-glib][ai-glib]], shows the answer with numbered citations that link to the results, and lets you ask follow-up questions about them.
@@ -114,6 +114,29 @@ A summary skims: a few snippets and the start of the top =read_pages= pages, in 
 4. *Follow-ups* work as in a summary and keep the research instructions and page text.
 
 It starts from the panel's "Deep research" button, or from the button under a finished summary; either opens a new conversation (a summary's numbering and research's differ). It counts once against =per_minute= and =max_busy=. It costs more than a summary: several whole pages of input and a longer answer.
+
+* LQL functions
+With the module active, LQL queries ([[file:lql.org][lql.org]]) get two functions. Both are *batch* functions: a stage sends all of its rows to the model in one request, and the model answers one string per row.
+
+| Function                   | Returns | Value                                                                                   |
+|----------------------------+---------+-----------------------------------------------------------------------------------------|
+| =ai_summarize([text])=     | String  | one plain sentence (at most about 30 words) per row, from the row's title, URL and snippet, or from =text= when given |
+| =ai_ask(question[, text])= | String  | a short answer (at most about 40 words) to =question= for each row, from the row alone (or =text=); ="unknown"= when the row does not say |
+
+#+begin_src sh
+libresearch query 'search "fedora 44 release", category: NEWS | limit 5 | fields title, summary = ai_summarize()'
+libresearch query 'search "glib yaml parser", category: CODE | limit 8 | fields title, url, license = ai_ask("Which license is mentioned?")'
+libresearch query 'gtk4 list view | filter site("docs.gtk.org") | limit 5 | fields url, gist = ai_summarize(snippet)'
+libresearch -s lql.timeout_ms=120000 query 'rust async runtime | limit 20 | fields title, ai_summarize()'
+#+end_src
+
+- *Per row only.* =ai_ask= answers each row separately; there is no function that answers one question over all rows together. LQL's aggregate functions (used by =summarize=) are synchronous, so a model cannot back one. For an answer across results, use the results page's summary or deep research.
+- *Row cap.* Each call receives at most =lql.max_model_rows= rows (default 20); a stage with more fails with a limit error before any request is sent. Put a =limit= (or a =filter=) before the function.
+- *Confidential searches.* When any search of the query touched a confidential engine (a token's repositories, =!venture=), the functions refuse with an error and nothing is sent to the provider; the result's =confidential= flag is =true=.
+- *Public instances.* On a =server.public= instance the module only activates with =allow_public: true=, so without it the functions do not exist there.
+- *Time.* A query's wall time is bounded by =lql.timeout_ms= (30 s). Agent-CLI providers (=grok-build=, =claude-code=, =opencode=) start a process per request and can be slower: raise it for many rows, as in the last example. The module's =timeout= is for the results-page panel; a function's request is bounded by =lql.timeout_ms=.
+- *What the model sees.* Only the rows, under a system prompt asking for a JSON array with one string per row. The file policy above applies unchanged: no tools, no files. An answer that is not such an array, or has the wrong number of items, is an error, never misaligned values.
+- The question of =ai_ask= is taken once per stage (from the first row), so pass a constant string. =max_tokens= caps the whole answer, so a stage of many rows may need a larger value.
 
 * Privacy and cost
 - The query, the top results and the fetched page text go to the model's provider. With a hosted provider that is a third party; with =ollama= it stays local.

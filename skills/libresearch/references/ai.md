@@ -43,6 +43,14 @@ Agent CLIs always run in a private empty directory, never auto-approve, never re
 
 `POST /x/ai/start c=ID`, `GET /x/ai/poll?c=ID`, `POST /x/ai/ask c=ID message=…`, `POST /x/ai/research c=ID` (deep research: a new conversation that reads the pages decide rated ≥ `research_min_relevance`, else the top `research_pages`, in full, then a structured answer citing every statement with a "Gaps" section; poll it by the id in its `ai-body-ID`). Errors: 404 expired, 400 empty, 409 busy, 429 limits, 503 `max_busy`.
 
+## LQL functions
+
+`ai_summarize([text])` → one sentence per row; `ai_ask(question[, text])` → short answer per row ("unknown" when the row does not say). Batch functions: one model request per stage. At most `lql.max_model_rows` (20) rows: put `limit` first. Refused when the query searched a confidential engine. Per row only: no aggregate answer over all rows (LQL aggregates are synchronous). Slow agent-CLI providers: `-s lql.timeout_ms=120000`. Not available on `server.public` without `allow_public`. See [lql.md](lql.md).
+
+```bash
+libresearch query 'search "fedora 44 release", category: NEWS | limit 5 | fields title, summary = ai_summarize()'
+```
+
 ## Troubleshooting
 
 - No panel: not built with `AI=1`, not enabled, or inactive (`libresearch modules`).
@@ -61,6 +69,12 @@ modules:
     model: tev1
     # backend: jev         # TypeSafe Jev (hosted); key from TYPESAFE_API_KEY or:
     # api_key_file: ~/.config/libresearch/typesafe.key
+```
+
+LQL functions: `decide_relevance([query])` (Double; default: the search's text), `decide_ask(question)` (Double, P(yes)), `decide_classify(labels)` (String; ≥2 labels); also `jev_*` with TypeSafe. One decision request per stage, same row cap and confidential refusal as the ai functions.
+
+```bash
+libresearch query 'gtk list view | limit 10 | fields title, url, rel = decide_relevance(), kind = decide_classify(["docs", "blog", "forum"])'
 ```
 
 Backends: `auto` (TypeSafe if `TYPESAFE_API_KEY`, else Laya if `LAYA_BASE_URL`, else Ollama), `ollama`, `jev`/`typesafe`, `laya`. Keys: `model`, `base_url`, `api_key_file`, `ai_config`, `timeout_ms` (5000), `relevance`, `drop_below`, `demote`, `annotate`, `categories` ([web, news, code]), `max_results` (30), `cache_ttl` (86400), `allow_public`, `display_name` (default: model's first word, "Jev"). Check: `libresearch modules`, log line `decide: using BACKEND / MODEL`, `/api/v1/search?q=…&fields=url,extra` with `annotate: true`.

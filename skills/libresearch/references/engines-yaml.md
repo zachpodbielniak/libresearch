@@ -26,6 +26,7 @@ Engines load from, later replacing earlier by `id`: built-ins (`data/engines/*.y
 | `max_results` | 1..100 (default 20) |
 | `enabled`, `weight`, `timeout_ms` | defaults (also overridable in config) |
 | `namespaces` | extra XPath namespaces (`media`, `dc`, `atom`, `content` pre-registered) |
+| `operators` | the engine's own search operators for LQL constraints (see below) |
 
 Unknown keys are errors.
 
@@ -33,7 +34,33 @@ Unknown keys are errors.
 
 `{query}` (percent-encoded), `{query_raw}`, `{page}`, `{page0}`, `{offset}` (= start + (page-1)*step), `{limit}`, `{lang}` (`en-US`), `{lang_short}` (`en`), `{region}` (`US`), `{lang_underscore}`, `{time_range}`, `{safesearch}`, `{instance}`, `{var.NAME}`/`{NAME}`, `{version}`, `{token}` (headers only; a header whose placeholder is empty is not sent).
 
-Filters: `{x|urlencode}`, `underscore`, `strip_html`, `lower`, `trim`, `seconds` (3725 → 1:02:05), `date` (UNIX → YYYY-MM-DD), `label` (research_note → Research note); chain with `|`; `{{`/`}}` are literal braces.
+Filters: `{x|urlencode}`, `underscore`, `strip_html`, `lower`, `trim`, `seconds` (3725 → 1:02:05), `date` (UNIX → YYYY-MM-DD), `label` (research_note → Research note), `quote` (wraps text containing a space in double quotes); chain with `|`; `{{`/`}}` are literal braces.
+
+## Search operators (`operators:`)
+
+LQL filters become constraints ([lql.md](lql.md)). Each constraint with a template here is rendered and appended to the query text that `{query}`/`{query_raw}` give; without a template it is not sent and libresearch checks it on the results.
+
+```yaml
+operators:
+  site: "site:{value}"
+  not_site: "-site:{value}"
+  filetype: "filetype:{value}"
+  intitle: "intitle:{value|quote}"
+  phrase: "\"{value}\""
+  exclude: "-{value|quote}"        # default for not_intext / not_phrase
+  after: "after:{value}"           # YYYY-MM-DD (UTC); before: strictly before
+  or: "({items})"                  # or_join defaults to " OR "
+  qualifiers:                      # extra.NAME comparisons
+    stars: "stars:{op}{value}"     # {op}: "" for ==, else > >= < <=
+```
+
+- Keys: `site`, `not_site`, `filetype`, `not_filetype`, `intitle`, `not_intitle`, `inurl`, `not_inurl`, `intext`, `not_intext`, `phrase`, `not_phrase`, `exclude`, `after`, `before`, `or`, `or_join`, `qualifiers`. Anything else is an error.
+- Placeholders: `{value}`, `{op}` (qualifiers), `{items}` (`or`: members rendered and joined by `or_join`).
+- Order: text, then single constraints in query order, then OR groups.
+- An exact host (`host == "h"`) is sent with the `site` template but never counts as applied. An OR group is applied only with `or` plus a template for every member. Negated dates and negated qualifiers are never sent.
+- No `after` but a `time_range` map: an AFTER date narrows `{time_range}` (smallest bucket covering it) when the query has none.
+- The local fallback checks every result anyway; an engine only vouches where a result cannot decide (snippet lacks the word, no date, no extra). Partial blocks are always safe.
+- Check with `libresearch query --explain 'x | filter site("a.org")'`. Built-ins are pinned in `tests/golden/lql-translation.txt`; after a deliberate change: `LRS_UPDATE_GOLDEN=1 build/release/tests/test-lql -p /lql/translation/golden`, review the diff.
 
 ## Tokens and more instances
 

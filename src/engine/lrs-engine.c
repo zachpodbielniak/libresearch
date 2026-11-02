@@ -695,6 +695,27 @@ lrs_engine_is_local(
 }
 
 /**
+ * lrs_engine_applies_constraint:
+ * @self: a #LrsEngine
+ * @constraint: a constraint of a query
+ *
+ * Returns: %TRUE if the engine translates @constraint into its own
+ *   request (its results are still checked where they can decide)
+ */
+gboolean
+lrs_engine_applies_constraint(
+	LrsEngine            *self,
+	const LrsConstraint  *constraint
+){
+	LrsEngineClass *klass;
+
+	g_return_val_if_fail(LRS_IS_ENGINE(self), FALSE);
+	g_return_val_if_fail(constraint != NULL, FALSE);
+	klass = LRS_ENGINE_GET_CLASS(self);
+	return klass->applies_constraint != NULL && klass->applies_constraint(self, constraint);
+}
+
+/**
  * lrs_engine_search_local:
  * @self: a local #LrsEngine (see lrs_engine_is_local())
  * @query: the query

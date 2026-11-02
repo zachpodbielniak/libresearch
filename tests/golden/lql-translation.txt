@@ -1,0 +1,136 @@
+# engine	case	{query}	checked locally	time_range approximates
+bing	site	gtk site:gnome.org	-	no
+bing	not_site	gtk -site:reddit.com	-	no
+bing	filetype	gtk filetype:pdf	-	no
+bing	not_filetype	gtk	-filetype:pdf	no
+bing	intitle	gtk intitle:"list view"	-	no
+bing	inurl	gtk	inurl:gtk4	no
+bing	intext	gtk inbody:widget	-	no
+bing	phrase	gtk "list model"	-	no
+bing	not_phrase	gtk -deprecated	-	no
+bing	host	gtk site:docs.gtk.org	host:docs.gtk.org	no
+bing	or	gtk (site:docs.gtk.org OR site:blogs.gnome.org)	-	no
+bing	after	gtk	after:2026-10-01	no
+bing	before	gtk	before:2026-01-01	no
+bing	qualifiers	gtk	stars>100 language:C	no
+bing	mixed	gtk site:gnome.org intitle:"list view"	-filetype:pdf after:2026-10-01	no
+brave	site	gtk site:gnome.org	-	no
+brave	not_site	gtk -site:reddit.com	-	no
+brave	filetype	gtk filetype:pdf	-	no
+brave	not_filetype	gtk	-filetype:pdf	no
+brave	intitle	gtk intitle:"list view"	-	no
+brave	inurl	gtk	inurl:gtk4	no
+brave	intext	gtk inbody:widget	-	no
+brave	phrase	gtk "list model"	-	no
+brave	not_phrase	gtk -deprecated	-	no
+brave	host	gtk site:docs.gtk.org	host:docs.gtk.org	no
+brave	or	gtk (site:docs.gtk.org OR site:blogs.gnome.org)	-	no
+brave	after	gtk	after:2026-10-01	yes
+brave	before	gtk	before:2026-01-01	no
+brave	qualifiers	gtk	stars>100 language:C	no
+brave	mixed	gtk site:gnome.org intitle:"list view"	-filetype:pdf after:2026-10-01	yes
+ddg	site	gtk site:gnome.org	-	no
+ddg	not_site	gtk -site:reddit.com	-	no
+ddg	filetype	gtk filetype:pdf	-	no
+ddg	not_filetype	gtk	-filetype:pdf	no
+ddg	intitle	gtk intitle:"list view"	-	no
+ddg	inurl	gtk inurl:gtk4	-	no
+ddg	intext	gtk	intext:widget	no
+ddg	phrase	gtk "list model"	-	no
+ddg	not_phrase	gtk -deprecated	-	no
+ddg	host	gtk site:docs.gtk.org	host:docs.gtk.org	no
+ddg	or	gtk	site:docs.gtk.org site:blogs.gnome.org	no
+ddg	after	gtk	after:2026-10-01	yes
+ddg	before	gtk	before:2026-01-01	no
+ddg	qualifiers	gtk	stars>100 language:C	no
+ddg	mixed	gtk site:gnome.org intitle:"list view"	-filetype:pdf after:2026-10-01	yes
+github	site	gtk	site:gnome.org	no
+github	not_site	gtk	-site:reddit.com	no
+github	filetype	gtk	filetype:pdf	no
+github	not_filetype	gtk	-filetype:pdf	no
+github	intitle	gtk	intitle:list view	no
+github	inurl	gtk	inurl:gtk4	no
+github	intext	gtk	intext:widget	no
+github	phrase	gtk "list model"	-	no
+github	not_phrase	gtk NOT deprecated	-	no
+github	host	gtk	host:docs.gtk.org	no
+github	or	gtk	site:docs.gtk.org site:blogs.gnome.org	no
+github	after	gtk pushed:>=2026-10-01	-	no
+github	before	gtk pushed:<2026-01-01	-	no
+github	qualifiers	gtk stars:>100 language:C	-	no
+github	mixed	gtk pushed:>=2026-10-01	site:gnome.org -filetype:pdf intitle:list view	no
+google-news	site	gtk site:gnome.org	-	no
+google-news	not_site	gtk -site:reddit.com	-	no
+google-news	filetype	gtk	filetype:pdf	no
+google-news	not_filetype	gtk	-filetype:pdf	no
+google-news	intitle	gtk intitle:"list view"	-	no
+google-news	inurl	gtk	inurl:gtk4	no
+google-news	intext	gtk	intext:widget	no
+google-news	phrase	gtk "list model"	-	no
+google-news	not_phrase	gtk -deprecated	-	no
+google-news	host	gtk site:docs.gtk.org	host:docs.gtk.org	no
+google-news	or	gtk (site:docs.gtk.org OR site:blogs.gnome.org)	-	no
+google-news	after	gtk after:2026-10-01	-	no
+google-news	before	gtk before:2026-01-01	-	no
+google-news	qualifiers	gtk	stars>100 language:C	no
+google-news	mixed	gtk site:gnome.org intitle:"list view" after:2026-10-01	-filetype:pdf	no
+mojeek	site	gtk site:gnome.org	-	no
+mojeek	not_site	gtk	-site:reddit.com	no
+mojeek	filetype	gtk	filetype:pdf	no
+mojeek	not_filetype	gtk	-filetype:pdf	no
+mojeek	intitle	gtk	intitle:list view	no
+mojeek	inurl	gtk	inurl:gtk4	no
+mojeek	intext	gtk	intext:widget	no
+mojeek	phrase	gtk "list model"	-	no
+mojeek	not_phrase	gtk -deprecated	-	no
+mojeek	host	gtk site:docs.gtk.org	host:docs.gtk.org	no
+mojeek	or	gtk	site:docs.gtk.org site:blogs.gnome.org	no
+mojeek	after	gtk	after:2026-10-01	no
+mojeek	before	gtk	before:2026-01-01	no
+mojeek	qualifiers	gtk	stars>100 language:C	no
+mojeek	mixed	gtk site:gnome.org	-filetype:pdf intitle:list view after:2026-10-01	no
+startpage	site	gtk site:gnome.org	-	no
+startpage	not_site	gtk -site:reddit.com	-	no
+startpage	filetype	gtk filetype:pdf	-	no
+startpage	not_filetype	gtk -filetype:pdf	-	no
+startpage	intitle	gtk intitle:"list view"	-	no
+startpage	inurl	gtk inurl:gtk4	-	no
+startpage	intext	gtk intext:widget	-	no
+startpage	phrase	gtk "list model"	-	no
+startpage	not_phrase	gtk -deprecated	-	no
+startpage	host	gtk site:docs.gtk.org	host:docs.gtk.org	no
+startpage	or	gtk (site:docs.gtk.org OR site:blogs.gnome.org)	-	no
+startpage	after	gtk after:2026-10-01	-	no
+startpage	before	gtk before:2026-01-01	-	no
+startpage	qualifiers	gtk	stars>100 language:C	no
+startpage	mixed	gtk site:gnome.org -filetype:pdf intitle:"list view" after:2026-10-01	-	no
+wikipedia	site	gtk	site:gnome.org	no
+wikipedia	not_site	gtk	-site:reddit.com	no
+wikipedia	filetype	gtk	filetype:pdf	no
+wikipedia	not_filetype	gtk	-filetype:pdf	no
+wikipedia	intitle	gtk intitle:"list view"	-	no
+wikipedia	inurl	gtk	inurl:gtk4	no
+wikipedia	intext	gtk	intext:widget	no
+wikipedia	phrase	gtk "list model"	-	no
+wikipedia	not_phrase	gtk -deprecated	-	no
+wikipedia	host	gtk	host:docs.gtk.org	no
+wikipedia	or	gtk	site:docs.gtk.org site:blogs.gnome.org	no
+wikipedia	after	gtk	after:2026-10-01	no
+wikipedia	before	gtk	before:2026-01-01	no
+wikipedia	qualifiers	gtk	stars>100 language:C	no
+wikipedia	mixed	gtk intitle:"list view"	site:gnome.org -filetype:pdf after:2026-10-01	no
+yahoo	site	gtk site:gnome.org	-	no
+yahoo	not_site	gtk -site:reddit.com	-	no
+yahoo	filetype	gtk	filetype:pdf	no
+yahoo	not_filetype	gtk	-filetype:pdf	no
+yahoo	intitle	gtk intitle:"list view"	-	no
+yahoo	inurl	gtk	inurl:gtk4	no
+yahoo	intext	gtk	intext:widget	no
+yahoo	phrase	gtk "list model"	-	no
+yahoo	not_phrase	gtk -deprecated	-	no
+yahoo	host	gtk site:docs.gtk.org	host:docs.gtk.org	no
+yahoo	or	gtk (site:docs.gtk.org OR site:blogs.gnome.org)	-	no
+yahoo	after	gtk	after:2026-10-01	no
+yahoo	before	gtk	before:2026-01-01	no
+yahoo	qualifiers	gtk	stars>100 language:C	no
+yahoo	mixed	gtk site:gnome.org intitle:"list view"	-filetype:pdf after:2026-10-01	no

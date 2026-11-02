@@ -9,6 +9,16 @@ url: "https://search.brave.com/search?q={query}&offset={page0}&source=web&tf={ti
 paging: { start: 0, step: 1 }
 time_range: { day: pd, week: pw, month: pm, year: py }
 safesearch: { off: "off", moderate: "moderate", strict: "strict" }
+# Brave Search's operators (no date operators: AFTER narrows by tf)
+operators:
+  site: "site:{value}"
+  not_site: "-site:{value}"
+  filetype: "filetype:{value}"
+  intitle: "intitle:{value|quote}"
+  intext: "inbody:{value|quote}"
+  phrase: "\"{value}\""
+  exclude: "-{value|quote}"
+  or: "({items})"
 results: "//div[contains(concat(' ', normalize-space(@class), ' '), ' snippet ') and @data-type='web']"
 fields:
   url: ".//div[contains(@class,'result-content')]/a/@href"

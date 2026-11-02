@@ -106,3 +106,7 @@ Compiled with crispy; trusted code; skipped when `plugins.enabled` is false. Set
 ## Environment
 
 `LIBRESEARCH_CONFIG`, `LIBRESEARCH_SERVER`, `LIBRESEARCH_TOKEN`, `LIBRESEARCH_PLUGIN_CFLAGS`, `XDG_CONFIG_HOME`, `XDG_CACHE_HOME`.
+
+## LQL
+
+`lql.enabled`, `lql.max_query_chars`, `lql.max_stages`, `lql.max_rows`, `lql.max_model_rows`, `lql.timeout_ms`, and `rate_limit.query_per_minute`; see [lql.md](lql.md).

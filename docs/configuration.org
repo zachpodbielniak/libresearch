@@ -3,8 +3,8 @@
 #+authors: Zach Podbielniak
 #+categories: libresearch documentation
 #+created: 2026-10-28T00:00:00-04:00
-#+updated: 2026-10-28T00:00:00-04:00
-#+version: 0.1.0
+#+updated: 2026-11-01T00:00:00-04:00
+#+version: 0.6.0
 
 * Overview
 Configuration is YAML, validated against one schema (=src/config/lrs-config.c=). The schema also generates the commented example (=data/default-config.yaml=) and the full key table ([[file:config-reference.org][config-reference.org]]); a test fails if either drifts from the schema. Run =make generate= after changing the schema.
@@ -49,18 +49,33 @@ The authoritative list with types, ranges and defaults is [[file:config-referenc
 | =proxy=       | one outbound proxy or a rotated list, Tor-style credential randomization         |
 | =cache=       | on/off, directory, TTLs per kind, memory entries, disk budget                    |
 | =health=      | suspension backoff and threshold                                                 |
-| =rate_limit=  | per-client limits for pages, API, image proxy                                    |
+| =rate_limit=  | per-client limits for pages, API, image proxy, and LQL queries (=query_per_minute=, default 10, for =/query= and =/api/v1/query=) |
 | =api=         | enable, bearer tokens, require token, CORS origins, SearXNG compatibility        |
 | =ui=          | instance title, default theme and accent, new tab, infinite scroll, image proxy   |
 | =safe_fetch=  | limits and private-address policy for =/proxy= and =fetch=                       |
 | =extract=     | longest text returned by =fetch=                                                 |
 | =archive=     | archive links on results (Wayback Machine, archive.today), and where =fetch --archive= reads snapshots |
 | =privacy=     | whether query text is logged (off)                                               |
+| =lql=         | LQL on or off (=enabled=) and its limits: =max_query_chars=, =max_stages=, =max_rows=, =max_model_rows=, =timeout_ms= ([[file:lql.org][lql.org]]) |
 | =plugins=     | modules on/off, extra module and engine directories, the =config.c= script       |
 | =engines=     | per-engine overrides and inline engine definitions ([[file:engines.org][engines.org]]) |
 | =lenses=      | block, boost and rewrite domains ([[file:bangs-and-lenses.org][bangs-and-lenses.org]]) |
 | =bangs=       | additional bangs ([[file:bangs-and-lenses.org][bangs-and-lenses.org]])              |
 | =modules=     | per-module =enabled= and settings ([[file:plugins.org][plugins.org]])            |
+
+The =lql= section in full, with its defaults:
+#+begin_src yaml
+lql:
+  enabled: true            # libresearch query, /api/v1/query, /query and the search box shorthand
+  max_query_chars: 4096    # longest query text (64..65536)
+  max_stages: 32           # most stages, sub-pipelines included (2..256)
+  max_rows: 10000          # most rows any stage may produce (100..1000000)
+  max_model_rows: 20       # most rows one model function (ai_*, decide_*) receives per stage (1..1000)
+  timeout_ms: 30000        # wall-clock limit for one query (1000..600000)
+rate_limit:
+  query_per_minute: 10     # /query and /api/v1/query per client, when rate limiting is on
+#+end_src
+For one run, =-s lql.timeout_ms=120000= (slow model providers) or =-s lql.max_model_rows=50= is simpler than editing a file.
 
 * Example
 #+begin_src yaml

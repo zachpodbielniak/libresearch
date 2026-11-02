@@ -10,6 +10,14 @@ enabled: false
 format: html
 url: "https://search.yahoo.com/search?p={query}&b={offset}"
 paging: { start: 1, step: 10 }
+# Yahoo (Bing's index) operators
+operators:
+  site: "site:{value}"
+  not_site: "-site:{value}"
+  intitle: "intitle:{value|quote}"
+  phrase: "\"{value}\""
+  exclude: "-{value|quote}"
+  or: "({items})"
 results: "//div[contains(@class,'algo-sr')]"
 fields:
   url: ".//div[contains(@class,'compTitle')]//a/@href"

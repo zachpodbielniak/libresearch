@@ -51,8 +51,22 @@ components:
               type: string
               enum: [invalid_argument, config, parse, network, http, blocked, forbidden, not_found,
                      module, timeout, too_large, all_engines_failed, no_engines, unauthorized,
-                     rate_limited, cancelled, internal]
+                     rate_limited, cancelled, internal, invalid_query, search_failed]
             message: { type: string }
+    QueryError:
+      description: An LQL error (/api/v1/query) with its position and a caret excerpt
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message, detail, line, column]
+          properties:
+            code: { type: string, enum: [invalid_query, search_failed] }
+            message: { type: string }
+            detail: { type: string, description: "line:column: message, the query, and a caret under the offending text" }
+            line: { type: [integer, "null"] }
+            column: { type: [integer, "null"] }
     SearchResponse:
       description: The libresearch.search/1 document (see `libresearch schema search`)
       type: object
@@ -87,6 +101,36 @@ components:
         redirect: { type: [string, "null"] }
         elapsed_ms: { type: integer }
         created: { type: integer }
+    QueryResponse:
+      description: The libresearch.query/1 document (an LQL result)
+      type: object
+      required: [schema, query, columns, rows, engines, confidential, explain, elapsed_ms]
+      properties:
+        schema: { const: libresearch.query/1 }
+        query: { type: [string, "null"], description: The LQL text that ran, after normalisation }
+        columns:
+          type: array
+          items:
+            type: object
+            required: [name, type]
+            properties:
+              name: { type: string }
+              type:
+                type: string
+                enum: [Null, Boolean, Int, Double, String, Timestamp, Duration, Array, Record, Any]
+        rows:
+          description: >
+            One object per row, members in column order. NULL is null, Timestamps are
+            ISO 8601 strings, Durations LQL literals ("1h30m"), Arrays and Records JSON.
+          type: array
+          items: { type: object }
+        engines:
+          description: Engine statuses of every search the query ran
+          type: array
+          items: { type: object }
+        confidential: { type: boolean, description: A search touched a confidential engine }
+        explain: { type: [string, "null"], description: The plan when explain=1 }
+        elapsed_ms: { type: integer }
     FetchResponse:
       description: The libresearch.fetch/1 document
       type: object
@@ -131,6 +175,59 @@ paths:
         "400": { $ref: "#/components/responses/Error" }
         "401": { $ref: "#/components/responses/Error" }
         "429": { $ref: "#/components/responses/Error" }
+  /api/v1/query:
+    get:
+      summary: Run an LQL query over search results (docs/lql.org)
+      description: >
+        A query starting with a source runs as written; the pipe shorthand
+        ("gtk docs | filter site(...)") and "lql:" are accepted too. The search
+        parameters are the defaults of every search in the query; a parameter
+        written in the query wins. Rate limited by rate_limit.query_per_minute.
+      parameters:
+        - name: q
+          in: query
+          required: true
+          description: The LQL query (at most lql.max_query_chars)
+          schema: { type: string }
+        - { name: explain, in: query, description: Plan the query without running it, schema: { type: string, enum: ["1", "true", "on"] } }
+        - { name: format, in: query, schema: { type: string, enum: [json, jsonl, yaml, csv, plain], default: json } }
+        - { name: fields, in: query, description: Comma-separated column names to keep, in order, schema: { type: string, example: "url,title" } }
+        - { name: category, in: query, schema: { type: string, enum: [web, images, videos, news, code] } }
+        - { name: engines, in: query, description: Comma-separated engine ids, schema: { type: string } }
+        - { name: lang, in: query, schema: { type: string, example: en-US } }
+        - { name: safesearch, in: query, schema: { type: string, enum: [off, moderate, strict, "0", "1", "2"] } }
+        - { name: time_range, in: query, schema: { type: string, enum: [any, day, week, month, year] } }
+        - { name: nocache, in: query, schema: { type: string, enum: ["1"] } }
+        - { name: page, in: query, schema: { type: integer, minimum: 1, maximum: 50 } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100 } }
+      responses:
+        "200":
+          description: The rows (partial engine failure is still 200; see engines[].state)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/QueryResponse" }
+        "400":
+          description: invalid_query (with position), or invalid_argument (missing q, bad format or field)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/QueryError" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403":
+          description: LQL is disabled (lql.enabled is false), or a wrong token
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "422":
+          description: invalid_query over a limit (lql.max_*, lql.timeout_ms)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/QueryError" }
+        "429": { $ref: "#/components/responses/Error" }
+        "502":
+          description: search_failed, a search of the query failed
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/QueryError" }
   /api/v1/infobox:
     get:
       summary: Instant answers only (calculator, conversions, Wikipedia, ...)

@@ -25,6 +25,7 @@ static const Section sections[] = {
 	{ "bangs", "Bangs" },
 	{ "answers", "Instant answers" },
 	{ "tips", "Search tips" },
+	{ "lql", "Queries (LQL)" },
 	{ "settings", "Your settings" },
 	{ "privacy", "Privacy" },
 	{ "tools", "Browser, API & CLI" },
@@ -395,6 +396,55 @@ section_privacy(
 	close_section(out);
 }
 
+/* LQL: what the search box and /query accept, with runnable examples
+ * (examples go through /search, which sends LQL on to /query). */
+static void
+section_lql(
+	GString  *out,
+	WebApp   *app
+){
+	static const gchar * const examples[] = {
+		"gtk4 list view | filter site(\"docs.gtk.org\")",
+		"rust async | filter not site(\"reddit.com\") and filetype(\"pdf\")",
+		"lql: search \"yaml parser\", category: CODE | filter extra.stars > 100 | sort extra.stars DESC",
+		"wayland compositor | summarize n = count(), by: {host} | sort n DESC",
+		"lql: search \"fedora\", category: NEWS | filter published >= now() - 7d",
+		NULL
+	};
+	guint i;
+
+	open_section(out, "lql", "Queries (LQL)",
+		"Type <code>TEXT | COMMAND ...</code> or start with <code>lql:</code> to filter, reshape and "
+		"summarize results with LQL, the libre query language. Filters right after a search are sent to "
+		"each engine in its own operators (<code>site:</code>, <code>filetype:</code>, quotes, "
+		"<code>OR</code>, ...) and checked again here, so every engine supports every filter.");
+	if (!lrs_config_get_bool(web_app_config(app), "lql.enabled")) {
+		g_string_append(out, "<p>This instance does not accept LQL queries.</p>");
+		close_section(out);
+		return;
+	}
+	g_string_append(out, "<div class=\"examples\">");
+	for (i = 0; examples[i] != NULL; i++)
+		example_link(out, examples[i], NULL);
+	g_string_append(out, "</div>");
+	g_string_append(out,
+		"<div class=\"cards two\">"
+		"<div class=\"card\"><h3>Search predicates</h3><p><code>site(\"x.org\")</code>, "
+		"<code>filetype(\"pdf\")</code>, <code>intitle(\"t\")</code>, <code>inurl(\"t\")</code>, "
+		"<code>intext(\"t\")</code>, <code>phrase(\"a b\")</code>, <code>host == \"h\"</code>, "
+		"<code>published &gt;= now() - 7d</code>, <code>extra.stars &gt; 100</code>; combine with "
+		"<code>and</code>, <code>or</code>, <code>not</code>.</p></div>"
+		"<div class=\"card\"><h3>Commands</h3><p><code>filter</code>, <code>fields</code>, "
+		"<code>sort</code>, <code>limit</code>, <code>dedup</code>, <code>summarize</code>, "
+		"<code>expand</code>, <code>parse</code>, <code>append</code>. Columns: url, title, snippet, "
+		"host, published, engines, score, extra.</p></div>"
+		"</div>"
+		"<p>The <a href=\"/query\">query page</a> has an editor and can explain a query: which "
+		"operators each engine receives and what is checked here. Machines use "
+		"<code>/api/v1/query?q=...</code>.</p>");
+	close_section(out);
+}
+
 static void
 section_tools(
 	GString      *out,
@@ -529,6 +579,7 @@ handle_help(
 	section_bangs(out, app);
 	section_answers(out, app);
 	section_tips(out);
+	section_lql(out, app);
 	section_settings(out, app, prefs);
 	section_privacy(out, app);
 	section_tools(out, base);

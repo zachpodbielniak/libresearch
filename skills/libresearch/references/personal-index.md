@@ -40,6 +40,15 @@ libresearch search -e index gobject signals          # only the index
 
 Every query word must match (Porter stemming, diacritics folded); queries are never FTS5 syntax. Results carry `extra.indexed` (date) and `extra.saved: yes` for deliberate saves. `index` works locally only (not with `--server`).
 
+## LQL
+
+`fetch personal_index, match: "words"[, limit: N]` (limit 1-1000, default 50) gives index matches as `search` rows (`extra.indexed`, `extra.saved`, `extra.source`); `in_personal_index([url])` → Boolean. Local: no row cap, nothing sent anywhere (unless you pass the rows to an `ai_*`/`decide_*` function). See [lql.md](lql.md).
+
+```sh
+libresearch query 'fetch personal_index, match: "gobject" | sort published DESC | fields title, url'
+libresearch query 'gtk list view | filter not in_personal_index() | fields title, url'
+```
+
 ## Constraints
 
 - It is browsing history on disk: never enable `allow_public` or turn off `exclude` entries without the user asking.

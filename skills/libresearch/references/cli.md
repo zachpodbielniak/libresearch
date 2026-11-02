@@ -27,6 +27,8 @@
 libresearch search [opts] QUERY...        # -C category, -e engines, -p page, -n limit,
                                           # -t any|day|week|month|year, -l lang,
                                           # --safesearch off|moderate|strict, --no-cache, --no-infobox
+libresearch query [opts] 'LQL'            # -x/--explain, -f json|jsonl|yaml|csv|plain, --fields COLS;
+                                          # search options become defaults of every search (see lql.md)
 libresearch fetch [-m MAXCHARS] [--archive|--archive-only] URL   # readable text (SSRF-guarded); --archive: Wayback copy if dead
 libresearch infobox QUERY...              # instant answers only
 libresearch engines [-C category]         # ids, state, categories, why disabled
@@ -38,6 +40,8 @@ libresearch schema search|fetch|engines|bangs   # JSON Schema of each document
 ```
 
 Categories: `web` (default), `images`, `videos`, `news`, `code`.
+
+LQL in `search`: `'TEXT | filter ...'` (pipe shorthand, when the word after `|` is a known command) or `'lql: ...'` runs as `query`. With `--server`, `search` recognises only `lql:`; `query` uses `/api/v1/query`. Details: [lql.md](lql.md).
 
 ## Exit codes
 
@@ -51,6 +55,8 @@ Categories: `web` (default), `images`, `videos`, `news`, `code`.
 | 5 | network, remote server or fetch failure |
 
 In machine formats an error also prints `{"error":{"code","message"}}` on stdout.
+
+For `query`: 0 rows (or an `--explain` plan), 1 no rows, 2 query error (message plus caret excerpt on stderr), 3 every engine of its searches failed, 5 a search failed (redirecting bang, no engine).
 
 ## The search document (`libresearch.search/1`)
 
@@ -103,4 +109,7 @@ libresearch fetch --plain https://docs.gtk.org/gobject/concepts.html
 libresearch search --fzf emacs | less   # people: pick in fzf, read picked pages (LIBRESEARCH_FZF overrides the picker)
 libresearch --server http://127.0.0.1:8087 search -C code 'yaml parser'
 libresearch -s search.timeout_ms=1500 -s engines.brave.enabled=false search q
+libresearch query --explain 'search "rust async" | filter not site("reddit.com") and filetype("pdf")'
+libresearch query -f jsonl 'search "yaml parser", category: CODE | filter extra.stars > 100 | fields title, url'
+libresearch search 'gobject signals | filter site("docs.gtk.org")'
 ```

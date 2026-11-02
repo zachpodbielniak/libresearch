@@ -3,8 +3,8 @@
 #+authors: Zach Podbielniak
 #+categories: libresearch documentation
 #+created: 2026-10-28T00:00:00-04:00
-#+updated: 2026-10-28T00:00:00-04:00
-#+version: 0.1.0
+#+updated: 2026-11-01T00:00:00-04:00
+#+version: 0.6.0
 
 * Overview
 =libresearch COMMAND [OPTIONS] [ARGS]=. Every command runs in-process by default, building the same engine stack =libresearchd= uses from the same configuration. With =--server URL= (or =LIBRESEARCH_SERVER=) it calls a running =libresearchd= instead and prints exactly what the local run would.
@@ -59,6 +59,18 @@ libresearch search 'gobject signals !'         # lucky: redirect is the first re
 | =--no-infobox=        | skip instant answers                                 |
 | =-i, --fzf=           | pick results in fzf and print the picked pages (see below) |
 
+*** LQL typed as a search
+=search= also accepts LQL ([[file:lql.org][lql.org]]), so the query can be refined in place:
+- *The pipe shorthand:* =TEXT | COMMAND ...= runs as =search "TEXT" | COMMAND ...= when =COMMAND= is a known, non-source LQL command (=filter=, =fields=, =sort=, =limit=, =summarize=, ...). =rock | roll= and =a|b= stay plain searches. Bangs work in TEXT.
+- *=lql:=* marks the rest as LQL: a query starting with a source runs as written, otherwise the shorthand applies, and plain text is searched.
+- Either way the run is exactly =libresearch query= (below), with the same options, formats and exit codes.
+- With =--server=, =search= recognises only =lql:= and sends it to =/api/v1/query=; the shorthand needs the server's command list, so there it is searched as plain text. Write =lql: ...= or use =query= remotely.
+#+begin_src sh
+libresearch search 'gobject signals | filter site("docs.gtk.org")'
+libresearch search '!gh yaml parser | filter extra.stars > 10 | fields title, url'
+libresearch --server http://127.0.0.1:8087 search 'lql: gtk docs | filter intitle("list")'
+#+end_src
+
 *** Picking results with fzf
 =--fzf= (=-i=) is the way to use the CLI by hand: instead of the result list, the results open in [[https://github.com/junegunn/fzf][fzf]], and every result you pick is fetched and its readable text printed on stdout, exactly as =libresearch fetch= would print it.
 #+begin_src sh
@@ -72,6 +84,35 @@ libresearch search -i --jsonl rust async > picked.jsonl   # one fetch document p
 - *Exit code:* 0 when every picked page was read, 1 when nothing was picked (Esc, or no match), otherwise the first failing fetch's code (usually 5). With no results, or a bang redirect, the normal listing is printed instead.
 - *Picker:* =fzf= from =PATH= (Fedora package =fzf=). =LIBRESEARCH_FZF= names another command, with arguments if needed (for example =LIBRESEARCH_FZF='fzf --height 40%'=); it must accept fzf's options, read lines on stdin and print the picked lines. Your =FZF_DEFAULT_OPTS= still applies. fzf draws on the terminal, so stdout can be piped or redirected.
 - Not for agents: it waits for a person. Agents use =search --jsonl= and =fetch=.
+
+** query LQL
+Runs an LQL query: a source (usually =search=) and stages that filter, reshape, sort and summarize the rows. The language belongs to the LQL library; what libresearch adds (the =search= source and its columns, search predicates, per-engine translation, the local fallback, module functions) is in [[file:lql.org][lql.org]].
+#+begin_src sh
+libresearch query 'search "gtk4 list view" | filter site("docs.gtk.org") | fields url, title'
+libresearch query --explain 'search "rust async" | filter not site("reddit.com") and filetype("pdf")'
+libresearch query 'search "yaml parser", category: CODE | filter extra.stars > 100 | sort extra.stars DESC'
+libresearch query -f csv 'search "fedora 44", category: NEWS | filter published >= now() - 7d'
+libresearch query 'search "glib" | summarize n = count(), by: {host} | sort n DESC | limit 10'
+libresearch query -C news -t week 'search "wayland" | fields published, title, url'   # options as defaults
+libresearch query 'gtk docs | filter intitle("list")'      # the pipe shorthand and lql: work here too
+#+end_src
+| Option                | Meaning                                                                  |
+|-----------------------+--------------------------------------------------------------------------|
+| =-x, --explain=       | print the plan instead of running it: what was pushed down, each engine's translated query and what it leaves to the local check |
+| =-f, --format F=      | =plain= (default: an aligned table, the plan, or =(no rows)=), =json= / =yaml= (the =libresearch.query/1= document), =jsonl= (one row object per line), =csv= (RFC 4180 with a header row). =rss= is refused |
+| =--fields LIST=       | the query's columns to print, by name and in order; an unknown name is an error that lists the query's columns |
+| =-C=, =-e=, =-p=, =-n=, =-t=, =-l=, =--safesearch=, =--no-cache= | the defaults of every =search= in the query; a parameter written in the query wins |
+- The text is all remaining arguments joined by spaces; quote it once for the shell. A query starting with a source runs as written; the pipe shorthand and =lql:= are recognised as in =search=.
+- *Errors* carry a position. On stderr the message is followed by the query and a caret under the offending text (exit 2):
+  #+begin_example
+  libresearch: 1:26: expected an expression, found end of query
+    search "x" | filter nope(
+                             ^
+  #+end_example
+- *Engines that failed* are reported on stderr, one line each, while the rows still print. =json= and =yaml= carry them in =engines[]=.
+- *With =--server=* the query goes to =/api/v1/query= with =explain= and the search options =-C=, =-e=, =-t=, =-l=, =--safesearch=, =--no-cache=, =-p= and =-n=; =--fields= and the format are applied locally to the returned document, so the output is the same as a local run.
+- =--fzf= is refused: it picks search results; use =search --fzf=.
+- With =lql.enabled: false= the command fails (exit 2).
 
 ** fetch URL
 Fetches a page through the SSRF guard and prints its readable text: title, URL, then paragraphs (navigation, scripts, forms and hidden elements removed).
@@ -135,10 +176,11 @@ Prints the JSON Schema of an output document, so tools can validate or discover 
 |------+----------------------------------------------------------------------|
 | 0    | success: results (or an infobox, or a bang redirect)                 |
 | 1    | no results                                                           |
-| 2    | usage: bad option, unknown command, invalid query, no engine for the category |
-| 3    | every selected engine failed (blocked, timed out, errored)           |
+| 2    | usage: bad option, unknown command, invalid query, no engine for the category; an LQL error (syntax, types, a limit, an evaluation error such as a refused model function), shown with a caret on stderr |
+| 3    | every selected engine failed (blocked, timed out, errored); for =query=, every engine of every search the query ran |
 | 4    | configuration or module error                                        |
-| 5    | network, remote server or fetch failure                              |
+| 5    | network, remote server or fetch failure; for =query=, a search the query ran failed (including a redirecting bang such as =!w=, or no engine for the category) |
+For =query=, 1 means the query produced no rows; an =--explain= run exits 0.
 
 * Colour
 Plain output can be painted for a terminal: the =search= header in bold with the counts dim, result ranks dim, titles bold blue, URLs green, engine lists dim, infobox providers magenta, blocked or suspended engines yellow and failed engines red; the =fetch= header shows the title in bold, the URL in green and an archived-copy note in yellow.
@@ -155,6 +197,7 @@ NO_COLOR=1 libresearch search emacs              # plain
 
 * Machine output contract
 - JSON, JSONL, YAML and CSV put only the document on stdout, never coloured. Errors in those formats also print ={"error":{"code","message"}}= on stdout (and the message on stderr), so a caller reading stdout always gets JSON.
+- =query= prints the =libresearch.query/1= document (=schema=, =query=, =columns=, =rows=, =engines=, =confidential=, =explain=, =elapsed_ms=; see [[file:api.org][api.org]]).
 - The search document's =schema= member is =libresearch.search/1=; additions are backwards compatible, breaking changes bump the number.
 - =engines[]= reports every selected engine's outcome (=ok=, =empty=, =blocked=, =timeout=, =fetch-error=, =parse-mismatch=, =suspended=, =cancelled=), so callers can tell "no results" from "nothing answered".
 - =redirect= is set for bangs and lucky searches; no results are returned then.
@@ -166,6 +209,12 @@ A dependable research loop:
 2. Pick the most relevant URLs (results several engines agree on rank first).
 3. Read them: =libresearch fetch --plain -m 6000 URL= (or =--json= to keep the metadata). Add =--archive= so dead links are read from the Wayback Machine, and cite the =archive_url= when it is set.
 4. Answer, citing the URLs you read.
+
+For narrowing and reshaping (only these sites, only recent, only well-starred repositories, counts per host), use LQL, and plan before running:
+1. =libresearch query --explain 'search "QUERY" | filter site("docs.gtk.org") and published >= now() - 30d'= shows which engines receive which operators and what is checked locally.
+2. =libresearch query -f jsonl 'search "QUERY" | filter ... | fields url, title, snippet'= runs it.
+3. Exit 2 means the query is wrong: read the caret excerpt on stderr and fix the text.
+See [[file:lql.org][lql.org]] for recipes.
 
 Tips:
 - Use =-C code= for programming questions (GitHub, GitLab, Codeberg, crates.io, npm, PyPI, Arch/Fedora packages, Stack Overflow, Hacker News), =-C news -t week= for current events.

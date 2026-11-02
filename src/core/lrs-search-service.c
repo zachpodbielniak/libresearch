@@ -4,6 +4,8 @@
 #include "lrs-error.h"
 #include "core/lrs-search-service.h"
 #include "core/lrs-ranker.h"
+#include "engine/lrs-declarative-engine.h"
+#include "model/lrs-constraint.h"
 #include "interfaces/lrs-interfaces.h"
 
 #include <string.h>
@@ -336,6 +338,152 @@ run_next_filter(
 }
 
 /* Runs once every engine and infobox job has completed. */
+/* ------------------------------------------------------------------------ */
+/* Constraints the engines could not apply                                  */
+/* ------------------------------------------------------------------------ */
+
+/*
+ * A query's constraints (site, filetype, dates, ...) go to every engine
+ * in that engine's own syntax where it has one, and every result is
+ * checked again on its own fields: engines treat operators loosely (a
+ * site: search may still return other hosts), so whatever the result can
+ * decide (its URL, title, a known date or extra) is final. An engine that
+ * applied a constraint natively vouches for its results only where the
+ * result cannot decide: a word or phrase missing from a short snippet, a
+ * missing date or extra. A date constraint on a result without a date
+ * also passes if an engine narrowed the search by its time-range
+ * parameter. Alternatives (constraints sharing a group) pass when any of
+ * them does; an engine vouches for a group only if it applied every
+ * member.
+ */
+
+static gboolean
+engine_vouches(
+	SearchOp             *op,
+	LrsResult            *result,
+	LrsQuery             *query,
+	const LrsConstraint  *constraint
+){
+	guint group = lrs_constraint_get_group(constraint);
+	guint e;
+
+	for (e = 0; result->engines != NULL && e < result->engines->len; e++) {
+		LrsEngine *engine = lrs_context_get_engine(op->context, g_ptr_array_index(result->engines, e));
+		gboolean all = TRUE;
+		guint i;
+
+		if (engine == NULL)
+			continue;
+		if (group == 0) {
+			if (lrs_engine_applies_constraint(engine, constraint))
+				return TRUE;
+			continue;
+		}
+		for (i = 0; i < query->constraints->len && all; i++) {
+			const LrsConstraint *member = g_ptr_array_index(query->constraints, i);
+
+			if (lrs_constraint_get_group(member) == group)
+				all = lrs_engine_applies_constraint(engine, member);
+		}
+		if (all)
+			return TRUE;
+	}
+	return FALSE;
+}
+
+static gboolean
+time_approximated(
+	SearchOp   *op,
+	LrsResult  *result,
+	LrsQuery   *query
+){
+	guint e;
+
+	for (e = 0; result->engines != NULL && e < result->engines->len; e++) {
+		LrsEngine *engine = lrs_context_get_engine(op->context, g_ptr_array_index(result->engines, e));
+
+		if (engine != NULL && LRS_IS_DECLARATIVE_ENGINE(engine) &&
+		    lrs_declarative_engine_approximates_time(LRS_DECLARATIVE_ENGINE(engine), query))
+			return TRUE;
+	}
+	return FALSE;
+}
+
+static gboolean
+constraint_passes(
+	SearchOp             *op,
+	LrsResult            *result,
+	LrsQuery             *query,
+	const LrsConstraint  *constraint
+){
+	LrsConstraintKind kind = lrs_constraint_get_kind(constraint);
+	gboolean known = TRUE;
+	gboolean match;
+	gboolean inconclusive;
+
+	match = lrs_constraint_matches(constraint, result, &known);
+	/* a snippet is part of the page: not finding a word in it proves nothing */
+	inconclusive = !match && !lrs_constraint_get_negated(constraint) &&
+	               (kind == LRS_CONSTRAINT_INTEXT || kind == LRS_CONSTRAINT_PHRASE);
+	if (known && !inconclusive)
+		return match;
+	if (engine_vouches(op, result, query, constraint))
+		return TRUE;
+	if (!known && (kind == LRS_CONSTRAINT_AFTER || kind == LRS_CONSTRAINT_BEFORE) && !lrs_constraint_get_negated(constraint))
+		return time_approximated(op, result, query);
+	return FALSE;
+}
+
+static gboolean
+result_satisfies(
+	SearchOp   *op,
+	LrsResult  *result,
+	LrsQuery   *query
+){
+	g_autoptr(GHashTable) groups = g_hash_table_new(g_direct_hash, g_direct_equal);
+	GHashTableIter iter;
+	gpointer passed;
+	guint i;
+
+	for (i = 0; i < query->constraints->len; i++) {
+		const LrsConstraint *c = g_ptr_array_index(query->constraints, i);
+		guint group = lrs_constraint_get_group(c);
+		gboolean ok;
+
+		if (group == 0) {
+			if (!constraint_passes(op, result, query, c))
+				return FALSE;
+			continue;
+		}
+		/* a group passes when any member does */
+		if (GPOINTER_TO_INT(g_hash_table_lookup(groups, GUINT_TO_POINTER(group))) == 2)
+			continue;
+		ok = constraint_passes(op, result, query, c);
+		g_hash_table_replace(groups, GUINT_TO_POINTER(group), GINT_TO_POINTER(ok ? 2 : 1));
+	}
+	g_hash_table_iter_init(&iter, groups);
+	while (g_hash_table_iter_next(&iter, NULL, &passed)) {
+		if (GPOINTER_TO_INT(passed) != 2)
+			return FALSE;
+	}
+	return TRUE;
+}
+
+static void
+apply_constraints(
+	SearchOp  *op
+){
+	LrsQuery *query = op->response->query;
+	guint i;
+
+	if (query->constraints == NULL || query->constraints->len == 0)
+		return;
+	for (i = op->merged->len; i > 0; i--) {
+		if (!result_satisfies(op, g_ptr_array_index(op->merged, i - 1), query))
+			g_ptr_array_remove_index(op->merged, i - 1);
+	}
+}
+
 static void
 complete(
 	SearchOp  *op
@@ -380,6 +528,7 @@ complete(
 
 	if (op->lens != NULL)
 		lrs_lens_apply(op->lens, op->merged);
+	apply_constraints(op);
 
 	/* module filters, possibly asynchronous (a filter that asks a
 	 * service); the implementor list holds references for the run */

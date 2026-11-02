@@ -574,3 +574,58 @@ footer a { color: var(--overlay1); }
 	.help-hero { padding: 1.5rem 1.2rem; }
 	.help-hero h1 { font-size: 1.6rem; }
 }
+
+/* LQL: the /query page */
+.lql-editor { display: grid; gap: 0.5rem; margin: 0 0 1.25rem; }
+.lql-editor label[for="lql-q"] { color: var(--subtext0); font-weight: 600; font-size: 0.9rem; }
+.lql-editor textarea {
+	width: 100%;
+	min-height: 6rem;
+	resize: vertical;
+	padding: 0.7rem 0.9rem;
+	border: 1px solid var(--surface1);
+	border-radius: 0.75rem;
+	background: var(--mantle);
+	color: var(--text);
+	font-family: "JetBrains Mono", "Fira Code", ui-monospace, monospace;
+	font-size: 0.9rem;
+	line-height: 1.5;
+}
+.lql-editor textarea:focus { border-color: var(--accent-line); box-shadow: 0 0 0 3px var(--glow); outline: none; }
+.lql-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem 1.2rem; color: var(--subtext0); font-size: 0.88rem; }
+.lql-actions button {
+	padding: 0.45rem 1.2rem;
+	border: 0;
+	border-radius: 999px;
+	background: var(--accent);
+	color: var(--base);
+	font-weight: 600;
+	cursor: pointer;
+}
+.lql-actions label { display: flex; align-items: center; gap: 0.4rem; }
+.lql-heading { font-size: 1rem; color: var(--subtext0); margin: 0 0 0.5rem; }
+.lql-explain, .lql-error {
+	margin: 0;
+	padding: 0.8rem 1rem;
+	overflow-x: auto;
+	border-radius: 0.6rem;
+	background: var(--mantle);
+	color: var(--text);
+	font-family: "JetBrains Mono", "Fira Code", ui-monospace, monospace;
+	font-size: 0.82rem;
+	line-height: 1.5;
+	white-space: pre;
+}
+.lql-error { margin-top: 0.5rem; background: transparent; padding: 0.4rem 0 0; }
+.lql-chips span { padding: 0.08rem 0.5rem; border-radius: 999px; background: var(--surface0); color: var(--subtext1); }
+.lql-chips b { color: var(--overlay2); font-weight: 600; margin-right: 0.25rem; }
+.lql-scroll { overflow-x: auto; border: 1px solid var(--surface0); border-radius: 0.6rem; }
+.lql-table { width: 100%; border-collapse: collapse; font-size: 0.86rem; }
+.lql-table th, .lql-table td { padding: 0.45rem 0.7rem; text-align: left; border-bottom: 1px solid var(--surface0); vertical-align: top; }
+.lql-table th { position: sticky; top: 0; background: var(--mantle); color: var(--subtext0); font-weight: 600; white-space: nowrap; }
+.lql-table td.num { text-align: right; font-variant-numeric: tabular-nums; }
+.lql-table tbody tr:hover { background: var(--accent-soft); }
+.lql-engines ul, .lql-cheats ul { margin: 0; padding-left: 1.1rem; font-size: 0.84rem; line-height: 1.7; }
+.lql-engines .state-ok, .lql-engines .state-empty { color: var(--subtext0); }
+.lql-engines li:not(.state-ok):not(.state-empty) { color: var(--peach); }
+.lql-cheats code { font-size: 0.8rem; }

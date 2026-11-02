@@ -33,6 +33,11 @@ G_DECLARE_DERIVABLE_TYPE(LrsEngine, lrs_engine, LRS, ENGINE, GObject)
  *   service calls it instead of @build_message and @parse; it must be
  *   quick, as it runs on the search's main context. Returns the results
  *   (empty for none) or %NULL with an error
+ * @applies_constraint: whether the engine applies a constraint itself (an
+ *   engine's own "site:" operator). Results are still checked on their
+ *   own fields; the engine only vouches for what a result cannot decide
+ *   (a word missing from a snippet, a missing date). The default is
+ *   %FALSE
  *
  * Virtual methods of #LrsEngine. Engines are stateless with respect to
  * individual searches: every per-search value travels in the arguments,
@@ -60,9 +65,11 @@ struct _LrsEngineClass
 	GPtrArray *      (*search_local)  (LrsEngine     *self,
 	                                   LrsQuery      *query,
 	                                   GError       **error);
+	gboolean         (*applies_constraint) (LrsEngine            *self,
+	                                        const LrsConstraint  *constraint);
 
 	/*< private >*/
-	gpointer padding[7];
+	gpointer padding[6];
 };
 
 const gchar *
@@ -180,6 +187,12 @@ lrs_engine_parse(
 	const gchar  *base_uri,
 	GBytes       *body,
 	GError      **error
+);
+
+gboolean
+lrs_engine_applies_constraint(
+	LrsEngine            *self,
+	const LrsConstraint  *constraint
 );
 
 gboolean

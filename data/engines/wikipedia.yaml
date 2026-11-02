@@ -10,6 +10,11 @@ paging: { start: 0, step: 10 }
 user_agent: "libresearch/{version} (metasearch; https://git.podbielniak.com/zachpodbielniak/libresearch)"
 weight: 0.8
 max_results: 10
+# CirrusSearch operators of the MediaWiki search API
+operators:
+  intitle: "intitle:{value|quote}"
+  phrase: "\"{value}\""
+  exclude: "-{value|quote}"
 results: "query.search"
 fields:
   url: "https://{$lang_short}.wikipedia.org/wiki/{title|underscore|urlencode}"

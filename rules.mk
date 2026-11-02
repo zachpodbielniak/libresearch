@@ -72,7 +72,7 @@ $(WEB_RES_OBJ): $(WEB_RES_C)
 # after a submodule bump; otherwise an archive is only built when missing.
 # ---------------------------------------------------------------------------
 
-.PHONY: dep-yaml-glib dep-htmx-glib dep-crispy
+.PHONY: dep-yaml-glib dep-htmx-glib dep-crispy dep-lql
 
 dep-yaml-glib:
 	$(Q)$(MAKE) --no-print-directory -C $(YAML_GLIB_DIR) DEBUG=$(DEBUG) lib
@@ -82,6 +82,9 @@ dep-crispy:
 	$(Q)$(MAKE) --no-print-directory -C $(CRISPY_DIR) DEBUG=$(DEBUG) lib
 dep-ai-glib:
 	$(Q)$(MAKE) --no-print-directory -C $(AI_GLIB_DIR) DEBUG=$(DEBUG) static
+# only the library: it needs GLib alone, never LQL's own vendored deps
+dep-lql:
+	$(Q)$(MAKE) --no-print-directory -C $(LQL_DIR) DEBUG=$(DEBUG) lib
 
 $(YAML_GLIB_LIB):
 	@test -f $(YAML_GLIB_DIR)/Makefile || { echo "deps/yaml-glib missing: run 'git submodule update --init'"; exit 1; }
@@ -92,6 +95,9 @@ $(HTMX_GLIB_LIB):
 $(CRISPY_LIB):
 	@test -f $(CRISPY_DIR)/Makefile || { echo "deps/crispy missing: run 'git submodule update --init'"; exit 1; }
 	$(Q)$(MAKE) --no-print-directory -C $(CRISPY_DIR) DEBUG=$(DEBUG) lib
+$(LQL_LIB):
+	@test -f $(LQL_DIR)/Makefile || { echo "deps/libre-query-language missing: run 'git submodule update --init'"; exit 1; }
+	$(Q)$(MAKE) --no-print-directory -C $(LQL_DIR) DEBUG=$(DEBUG) lib
 $(AI_GLIB_LIB):
 	@test -f $(AI_GLIB_DIR)/Makefile || { echo "deps/ai-glib missing: run 'git submodule update --init --recursive'"; exit 1; }
 	$(Q)$(MAKE) --no-print-directory -C $(AI_GLIB_DIR) DEBUG=$(DEBUG) static
@@ -102,22 +108,22 @@ $(AI_GLIB_LIB):
 # Objects
 # ---------------------------------------------------------------------------
 
-$(OBJDIR)/src/%.o: src/%.c $(VERSION_H) | $(YAML_GLIB_LIB) $(CRISPY_LIB)
+$(OBJDIR)/src/%.o: src/%.c $(VERSION_H) | $(YAML_GLIB_LIB) $(CRISPY_LIB) $(LQL_LIB)
 	@$(MKDIR_P) $(dir $@)
 	@echo "  CC      $<"
 	$(Q)$(CC) $(CFLAGS) -DLRS_COMPILATION -c $< -o $@
 
-$(OBJDIR)/clients/cli/%.o: clients/cli/%.c $(VERSION_H) | $(YAML_GLIB_LIB)
+$(OBJDIR)/clients/cli/%.o: clients/cli/%.c $(VERSION_H) | $(YAML_GLIB_LIB) $(LQL_LIB)
 	@$(MKDIR_P) $(dir $@)
 	@echo "  CC      $<"
 	$(Q)$(CC) $(CFLAGS) -Iclients/cli -c $< -o $@
 
-$(OBJDIR)/clients/web/%.o: clients/web/%.c $(VERSION_H) | $(HTMX_GLIB_LIB) $(YAML_GLIB_LIB)
+$(OBJDIR)/clients/web/%.o: clients/web/%.c $(VERSION_H) | $(HTMX_GLIB_LIB) $(YAML_GLIB_LIB) $(LQL_LIB)
 	@$(MKDIR_P) $(dir $@)
 	@echo "  CC      $<"
 	$(Q)$(CC) $(CFLAGS) $(CFLAGS_HTMX_GLIB) -Iclients/web -c $< -o $@
 
-$(OBJDIR)/tests/support/%.o: tests/support/%.c $(VERSION_H) | $(HTMX_GLIB_LIB) $(YAML_GLIB_LIB)
+$(OBJDIR)/tests/support/%.o: tests/support/%.c $(VERSION_H) | $(HTMX_GLIB_LIB) $(YAML_GLIB_LIB) $(LQL_LIB)
 	@$(MKDIR_P) $(dir $@)
 	@echo "  CC      $<"
 	$(Q)$(CC) $(CFLAGS) $(CFLAGS_HTMX_GLIB) -Itests -DLRS_TEST_SRCDIR=\"$(CURDIR)/tests\" -c $< -o $@
@@ -135,7 +141,7 @@ $(SHARED_LIB): $(LIB_OBJS) $(LIB_RES_OBJ) $(DEP_LIBS)
 	@echo "  LD      $@"
 	$(Q)$(CC) -shared -Wl,-soname,$(LIB_NAME).so.$(VERSION_MAJOR) -o $@ \
 	    $(LIB_OBJS) $(LIB_RES_OBJ) \
-	    -Wl,--whole-archive $(YAML_GLIB_LIB) -Wl,--no-whole-archive $(CRISPY_LIB) \
+	    -Wl,--whole-archive $(YAML_GLIB_LIB) $(LQL_LIB) -Wl,--no-whole-archive $(CRISPY_LIB) \
 	    $(LDFLAGS_SAN) $(LDFLAGS_DEPS)
 	$(Q)ln -sf $(LIB_NAME).so $(OUTDIR)/$(LIB_NAME).so.$(VERSION_MAJOR)
 
@@ -165,7 +171,7 @@ $(WEB_BIN): $(WEB_OBJS) $(WEB_RES_OBJ) $(LIB_OBJS) $(LIB_RES_OBJ) $(DEP_LIBS) $(
 # ---------------------------------------------------------------------------
 
 .SECONDEXPANSION:
-$(OUTDIR)/modules/%.so: $$(wildcard modules/$$*/*.c) $(VERSION_H) | $(YAML_GLIB_LIB)
+$(OUTDIR)/modules/%.so: $$(wildcard modules/$$*/*.c) $(VERSION_H) | $(YAML_GLIB_LIB) $(LQL_LIB)
 	@$(MKDIR_P) $(dir $@)
 	@echo "  MODULE  $@"
 	$(Q)$(CC) $(CFLAGS) -shared -o $@ $(filter %.c,$^) $(LDFLAGS_SAN)
@@ -174,12 +180,12 @@ $(OUTDIR)/modules/%.so: $$(wildcard modules/$$*/*.c) $(VERSION_H) | $(YAML_GLIB_
 # Tests
 # ---------------------------------------------------------------------------
 
-$(OUTDIR)/tests/modules/%.so: tests/modules/%.c $(VERSION_H) | $(YAML_GLIB_LIB)
+$(OUTDIR)/tests/modules/%.so: tests/modules/%.c $(VERSION_H) | $(YAML_GLIB_LIB) $(LQL_LIB)
 	@$(MKDIR_P) $(dir $@)
 	@echo "  MODULE  $@"
 	$(Q)$(CC) $(CFLAGS) -shared -o $@ $< $(LDFLAGS_SAN)
 
-$(OBJDIR)/tests/%.o: tests/%.c $(VERSION_H) | $(HTMX_GLIB_LIB) $(YAML_GLIB_LIB) $(AI_LIBS)
+$(OBJDIR)/tests/%.o: tests/%.c $(VERSION_H) | $(HTMX_GLIB_LIB) $(YAML_GLIB_LIB) $(LQL_LIB) $(AI_LIBS)
 	@$(MKDIR_P) $(dir $@)
 	@echo "  CC      $<"
 	$(Q)$(CC) $(CFLAGS) $(CFLAGS_HTMX_GLIB) $(CFLAGS_AI) $(CFLAGS_INDEX) -Itests -Iclients/web -Iclients/cli \
@@ -201,7 +207,7 @@ $(OUTDIR)/tests/test-%: $(OBJDIR)/tests/test-%.o $(TEST_SUPPORT_OBJS) $(WEB_LIB_
 # Modules linking ai-glib (AI=1): their objects use ai-glib's headers and
 # are linked with ai-glib and mcp-glib into <name>.so. yaml-glib, the
 # library and GLib resolve against the host, as for every module.
-$(AI_MODULE_OBJS): $(OBJDIR)/%.o: %.c $(VERSION_H) | $(YAML_GLIB_LIB) $(AI_GLIB_LIB)
+$(AI_MODULE_OBJS): $(OBJDIR)/%.o: %.c $(VERSION_H) | $(YAML_GLIB_LIB) $(LQL_LIB) $(AI_GLIB_LIB)
 	@$(MKDIR_P) $(dir $@)
 	@echo "  CC      $<"
 	$(Q)$(CC) $(CFLAGS) $(CFLAGS_AI) -I$(dir $<) -c $< -o $@
@@ -241,7 +247,7 @@ $(OUTDIR)/tests/test-ai: $(OBJDIR)/tests/test-ai.o $(AI_MODULE_TEST_OBJS) $(TEST
 
 # The personal index module (INDEX=1): SQLite comes from the system;
 # yaml-glib, the library and GLib resolve against the host.
-$(INDEX_MODULE_OBJS): $(OBJDIR)/%.o: %.c $(VERSION_H) | $(YAML_GLIB_LIB)
+$(INDEX_MODULE_OBJS): $(OBJDIR)/%.o: %.c $(VERSION_H) | $(YAML_GLIB_LIB) $(LQL_LIB)
 	@$(MKDIR_P) $(dir $@)
 	@echo "  CC      $<"
 	$(Q)$(CC) $(CFLAGS) $(CFLAGS_INDEX) -I$(dir $<) -c $< -o $@
@@ -287,8 +293,9 @@ test-valgrind: $(TEST_BINS) $(TEST_MODULE_SOS) $(MODULE_SOS) $(CLI_BIN)
 	done
 
 # Live tests hit the real search engines. They are never part of `tests`.
-test-live: $(OUTDIR)/tests/test-engines $(CLI_BIN)
+test-live: $(OUTDIR)/tests/test-engines $(OUTDIR)/tests/test-lql $(CLI_BIN)
 	$(Q)LRS_TEST_LIVE=1 $(OUTDIR)/tests/test-engines -p /engines/live
+	$(Q)LRS_TEST_LIVE=1 $(OUTDIR)/tests/test-lql -p /lql/live/operators
 
 # ---------------------------------------------------------------------------
 # Generated configuration reference and default config
@@ -306,10 +313,16 @@ generate: $(CLI_BIN)
 GIR_FILE     := $(OUTDIR)/Libresearch-$(API_VERSION).gir
 TYPELIB_FILE := $(OUTDIR)/Libresearch-$(API_VERSION).typelib
 GIR_HDRS := $(filter-out src/lrs-private.h,$(LIB_HDRS))
+# the LQL types in libresearch's API (LqlEnvironment, LqlTable, ...) come
+# from LQL's own GIR, built in its tree
+LQL_GIR  := $(LQL_OUT)/Lql-1.0.gir
 
 gir: $(TYPELIB_FILE)
 
-$(GIR_FILE): $(SHARED_LIB) $(LIB_HDRS)
+$(LQL_GIR): $(LQL_LIB)
+	$(Q)$(MAKE) --no-print-directory -C $(LQL_DIR) DEBUG=$(DEBUG) GIR=1 gir
+
+$(GIR_FILE): $(SHARED_LIB) $(LIB_HDRS) $(LQL_GIR)
 	@echo "  GIR     $@"
 	$(Q)ln -sf $(LIB_NAME).so $(OUTDIR)/$(LIB_NAME).so.$(VERSION_MAJOR)
 	$(Q)LD_LIBRARY_PATH=$(CURDIR)/$(OUTDIR) $(GIR_SCANNER) --quiet --warn-all --warn-error \
@@ -317,14 +330,15 @@ $(GIR_FILE): $(SHARED_LIB) $(LIB_HDRS)
 	    --identifier-prefix=Lrs --symbol-prefix=lrs \
 	    --library=research-$(API_VERSION) --library-path=$(OUTDIR) \
 	    --include=GObject-2.0 --include=Gio-2.0 --include=Soup-3.0 --include=Json-1.0 \
+	    --include-uninstalled=$(LQL_GIR) \
 	    --pkg=glib-2.0 --pkg=gobject-2.0 --pkg=gio-2.0 --pkg=libsoup-3.0 --pkg=json-glib-1.0 \
 	    --c-include=libresearch.h -DLRS_COMPILATION \
-	    -Isrc -I$(OUTDIR)/include $(CFLAGS_YAML_GLIB) $(CFLAGS_CRISPY) \
+	    -Isrc -I$(OUTDIR)/include $(CFLAGS_YAML_GLIB) $(CFLAGS_CRISPY) $(CFLAGS_LQL) \
 	    --output=$@ $(GIR_HDRS) $(LIB_SRCS)
 
 $(TYPELIB_FILE): $(GIR_FILE)
 	@echo "  TYPELIB $@"
-	$(Q)$(GIR_COMPILER) --output=$@ $<
+	$(Q)$(GIR_COMPILER) --includedir=$(LQL_OUT) --output=$@ $<
 
 # ---------------------------------------------------------------------------
 # Install
@@ -426,6 +440,7 @@ distclean: clean
 	-$(MAKE) -C $(HTMX_GLIB_DIR) clean
 	-$(MAKE) -C $(CRISPY_DIR) clean
 	-test ! -f $(AI_GLIB_DIR)/Makefile || $(MAKE) -C $(AI_GLIB_DIR) clean
+	-$(MAKE) -C $(LQL_DIR) clean
 
 list-packages:
 	@echo "Fedora build packages:"

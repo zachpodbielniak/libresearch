@@ -3,8 +3,8 @@
 #+authors: Zach Podbielniak
 #+categories: libresearch documentation
 #+created: 2026-10-28T00:00:00-04:00
-#+updated: 2026-10-28T00:00:00-04:00
-#+version: 0.1.0
+#+updated: 2026-11-01T00:00:00-04:00
+#+version: 0.6.0
 
 * Overview
 A module is an =LrsModule= subclass that also implements one or more hook interfaces. It is delivered either as
@@ -77,6 +77,8 @@ Code is never unloaded: modules register static GTypes, so they stay resident. O
 | =LrsResultFilter=    | transform  | =void filter(self, LrsQuery *q, GPtrArray *r)=, or =filter_async= / =filter_finish= | hide (=lrs_result_hide(r, "Name")=, disclosed as "N hidden by Name"), drop, edit, re-score or annotate merged results; the async pair lets a filter ask a service (the search waits; a failure is logged and the search goes on) |
 | =LrsThemeProvider=   | collector  | =GHashTable *get_themes(self)=                 | add web themes (name → CSS)                  |
 | =LrsWebExtension=    | collector  | =get_mount=, =render_panel=, =get_css=, =handle_async/finish=, =render_result_actions= | add web actions, a results panel, per-result actions and CSS (see below) |
+| =LqlFunctionProvider= | collector | =GPtrArray *get_functions(self)=              | add LQL functions (scalar, aggregate or batch) to every query (see below) |
+| =LqlSource=          | collector  | =get_name=, =get_columns=, =fetch_async/finish= (optional =classify=, =accepts_limit=) | add a source for =fetch NAME, ...= in LQL (see below) |
 Collectors gather every active module's contribution; transforms run in priority order, each seeing the previous result.
 
 ** Infobox providers
@@ -86,6 +88,88 @@ Collectors gather every active module's contribution; transforms run in priority
 Subclass =LrsEngine= and implement =build_message=, =parse= and optionally =classify= and =configure=, or build an =LrsDeclarativeEngine= from YAML text as =tests/modules/test-module.c= does. Engines from modules are configured by =engines.<id>= like any other.
 
 An engine over local data implements =search_local(self, query, error)= instead: the search service calls it (from an idle callback on the search's context) rather than sending HTTP, tags the results with the engine id and position, and never caches them. It must be quick. =lrs_engine_is_local()= tells the two kinds apart. The =index= module's engine is the real example ([[file:personal-index.org][personal-index.org]]); the test module has a minimal one.
+
+** LQL functions and sources
+The two LQL interfaces come from the LQL library (=<lql.h>=, included by =<libresearch.h>=) and are module hooks like the others: implement them on the module type with =G_IMPLEMENT_INTERFACE(LQL_TYPE_FUNCTION_PROVIDER, ...)= or =G_IMPLEMENT_INTERFACE(LQL_TYPE_SOURCE, ...)=. The context's LQL environment (=lrs_context_get_lql_environment()=) is built on first use, after modules activate; it asks every active module for its functions and sources once, so =get_functions= may rely on what =activate= set up (the context, a client, a store). A function or source whose name is already taken is refused with a warning naming the module. =libresearch modules= lists active modules; the functions of the =ai=, =decide= and =index= modules are documented in [[file:lql.org][lql.org]].
+
+- *Names* follow LQL: functions =lower_snake_case= with the module's prefix (=ai_summarize=, =decide_ask=), sources =lower_snake_case= (=personal_index=).
+- *Scalar* functions (=lql_function_new_scalar()=) compute one value per row, synchronously; add =LQL_FUNCTION_FLAG_NEEDS_ROW= to read the current row (=lql_function_call_get_row()=) and =LQL_FUNCTION_FLAG_VOLATILE= when the answer can change between calls. Keep them local and quick: they run on the main loop.
+- *Batch* functions (=lql_function_new_batch()=) receive all of a stage's rows at once and answer later, from the main context, with exactly one of =lql_batch_call_return_values()= (one value per row, in order) or =lql_batch_call_return_error()=. Anything remote (a model, an API) must be a batch function: one request per stage, never one per row. Hold a reference (=lql_batch_call_ref()=) across the asynchronous call and honour =lql_batch_call_get_cancellable()=.
+- *Model guard rails.* A batch function that sends rows to another service must call =lrs_lql_check_model_call(call, "the service", &error)= first and return the error when it refuses (the query searched a confidential engine), and must set =lql_function_set_max_rows(f, lrs_config_get_int(config, "lql.max_model_rows"))= so the executor rejects a stage with too many rows before any request. Build each row's text with =lrs_lql_describe_row(row, max_chars)= (title, URL and snippet for a search row, otherwise every non-empty field) and send nothing else: no tools, no files. Validate the answer's count; never return misaligned values. Like the =ai= and =decide= modules, such a module should refuse a =server.public= instance unless the operator allows it.
+- *Sources* (=LqlSource=) produce a table for =fetch NAME, param: value, ...=. A source of results should use =lrs_lql_search_columns()=, =lrs_lql_search_table_new()= and =lrs_lql_search_row(result)= so its rows are identical to the =search= source's (the =index= module's =personal_index= does). Validate every parameter and fail with =LQL_ERROR_ARGUMENT=; report a failing backend with =LQL_ERROR_SOURCE=.
+
+#+begin_src c
+/* a module that adds snippet_words() -> Int: the number of words in the
+ * row's snippet (NULL when the row has none) */
+static void example_lql_init(LqlFunctionProviderInterface *iface);
+
+G_DEFINE_FINAL_TYPE_WITH_CODE(ExampleModule, example_module, LRS_TYPE_MODULE,
+	G_IMPLEMENT_INTERFACE(LQL_TYPE_FUNCTION_PROVIDER, example_lql_init))
+
+/*
+ * snippet_words:
+ * @call: the call: no arguments, the current row
+ * @user_data: unused
+ * @error: return location for a #GError
+ *
+ * Counts the words of the row's snippet.
+ *
+ * Returns: (transfer full) (nullable): an Int, or NULL without a snippet
+ */
+static LqlValue *
+snippet_words(
+	LqlFunctionCall  *call,
+	gpointer          user_data,
+	GError          **error
+){
+	LqlRecord *row;
+	LqlValue *snippet;
+	g_auto(GStrv) words = NULL;
+	guint n;
+	guint i;
+
+	(void)user_data;
+	(void)error;
+	row = lql_function_call_get_row(call);
+	snippet = row != NULL ? lql_record_get(row, "snippet") : NULL;
+	if (snippet == NULL || lql_value_get_value_type(snippet) != LQL_VALUE_TYPE_STRING)
+		return lql_value_new_null();
+	/* split on blanks; empty pieces between repeated blanks do not count */
+	words = g_strsplit_set(lql_value_get_string(snippet), " \t\n", -1);
+	n = 0;
+	for (i = 0; words[i] != NULL; i++) {
+		if (words[i][0] != '\0')
+			n++;
+	}
+	return lql_value_new_int((gint64)n);
+}
+
+/* LqlFunctionProvider: called once, when the environment is built */
+static GPtrArray *
+example_get_functions(
+	LqlFunctionProvider  *provider
+){
+	GPtrArray *functions = g_ptr_array_new_with_free_func((GDestroyNotify)lql_function_unref);
+	LqlFunction *f;
+
+	(void)provider;
+	f = lql_function_new_scalar("snippet_words", LQL_VALUE_TYPE_INT, snippet_words, NULL, NULL);
+	lql_function_set_arguments(f, 0, 0, NULL, 0);
+	lql_function_set_flags(f, LQL_FUNCTION_FLAG_NEEDS_ROW);
+	lql_function_set_doc(f, "snippet_words() -> Int", "the number of words in the row's snippet");
+	lql_function_set_category(f, "example");
+	g_ptr_array_add(functions, f);
+	return functions;
+}
+
+static void
+example_lql_init(
+	LqlFunctionProviderInterface  *iface
+){
+	iface->get_functions = example_get_functions;
+}
+#+end_src
+=skills/libresearch/templates/plugin.c.template= has this function and a commented batch skeleton; =modules/ai/ai-module.c= (=ai_summarize=, =ai_ask=) and =modules/decide/decide-module.c= are complete batch functions, =modules/index/index-module.c= a source and a scalar function. The LQL repository's =docs/embedding/= documents functions, sources and the executor in full.
 
 ** Pages read
 =LrsContext::page-read= (an =LrsExtractResult=) is emitted whenever =lrs_context_fetch_async()= reads a page, whoever asked (=libresearch fetch=, =/api/v1/fetch=, the =ai= module). Connect to it in =activate= and disconnect in =deactivate=.
@@ -105,7 +189,9 @@ Out of tree, against an installed libresearch:
 gcc -std=gnu89 -shared -fPIC -o my-module.so my-module.c $(pkg-config --cflags libresearch-1.0)
 cp my-module.so ~/.config/libresearch/plugins/
 #+end_src
-Do not link the library itself: modules resolve =lrs_*= symbols from the host (=libresearch= and =libresearchd= are linked with =-rdynamic=). In tree, drop the source into =modules/<name>/= and =make modules=.
+Do not link the library itself: modules resolve =lrs_*= symbols (and the =lql_*= symbols linked into =libresearch-1.0.so=) from the host (=libresearch= and =libresearchd= are linked with =-rdynamic=). In tree, drop the source into =modules/<name>/= and =make modules=.
+
+=<libresearch.h>= includes =<lql.h>=, and =libresearch-1.0.pc= does not pull in LQL's include directory: against an installed libresearch, install LQL's headers too and add =$(pkg-config --cflags lql-1.0)= ([[file:building.org][building.org]], "Install layout"). For script plugins on an installed system, set =LIBRESEARCH_PLUGIN_CFLAGS= to the output of =pkg-config --cflags libresearch-1.0 lql-1.0= unless LQL's headers are on the compiler's default path (the loader otherwise asks pkg-config for =libresearch-1.0= alone).
 
 * Script plugins (crispy)
 Put =my-module.c= in =~/.config/libresearch/plugins/=. On start libresearch compiles it with gcc through crispy, caching the object under =$XDG_CACHE_HOME/libresearch/plugins/= keyed by the source, the flags and the compiler version, so later starts reuse it. Compiler errors are reported with the file name. The include flags are, in order: =LIBRESEARCH_PLUGIN_CFLAGS=, the development tree's flags when running from a build, then =pkg-config --cflags libresearch-1.0=. gcc must be installed where libresearch runs.

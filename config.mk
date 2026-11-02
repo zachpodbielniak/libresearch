@@ -8,8 +8,8 @@
 
 PROJECT_NAME  := libresearch
 VERSION_MAJOR := 0
-VERSION_MINOR := 5
-VERSION_MICRO := 1
+VERSION_MINOR := 6
+VERSION_MICRO := 0
 VERSION       := $(VERSION_MAJOR).$(VERSION_MINOR).$(VERSION_MICRO)
 API_VERSION   := 1.0
 LIB_NAME      := libresearch-$(API_VERSION)
@@ -106,14 +106,20 @@ DEPS_DIR      := $(CURDIR)/deps
 YAML_GLIB_DIR := $(DEPS_DIR)/yaml-glib
 HTMX_GLIB_DIR := $(DEPS_DIR)/htmx-glib
 CRISPY_DIR    := $(DEPS_DIR)/crispy
+LQL_DIR       := $(DEPS_DIR)/libre-query-language
 
 YAML_GLIB_LIB := $(YAML_GLIB_DIR)/build/$(BUILD_TYPE)/libyaml-glib-1.0.a
 HTMX_GLIB_LIB := $(HTMX_GLIB_DIR)/build/$(BUILD_TYPE)/libhtmx-glib-1.0.a
 CRISPY_LIB    := $(CRISPY_DIR)/build/$(BUILD_TYPE)/libcrispy.a
+# libre-query-language builds into build/<type>[-sanitize]/ like we do, and
+# SANITIZE reaches its sub-make through MAKEFLAGS
+LQL_OUT       := $(LQL_DIR)/build/$(BUILD_TYPE)$(if $(filter 1,$(SANITIZE)),-sanitize)
+LQL_LIB       := $(LQL_OUT)/liblql-1.0.a
 
 CFLAGS_YAML_GLIB := -I$(YAML_GLIB_DIR)/src
 CFLAGS_HTMX_GLIB := -I$(HTMX_GLIB_DIR)/src -I$(HTMX_GLIB_DIR)/build/$(BUILD_TYPE)
 CFLAGS_CRISPY    := -I$(CRISPY_DIR)/src -I$(CRISPY_DIR)/build/$(BUILD_TYPE)
+CFLAGS_LQL       := -I$(LQL_DIR)/src -I$(LQL_OUT)/include
 
 # ---------------------------------------------------------------------------
 # Optional AI modules (AI=1): ai (summaries, chat) and decide (relevance)
@@ -194,14 +200,14 @@ ifeq ($(SANITIZE),1)
     LDFLAGS_SAN  := -fsanitize=address,undefined
 endif
 
-CFLAGS_INC := -Isrc -I$(OUTDIR)/include $(CFLAGS_YAML_GLIB) $(CFLAGS_CRISPY)
+CFLAGS_INC := -Isrc -I$(OUTDIR)/include $(CFLAGS_YAML_GLIB) $(CFLAGS_CRISPY) $(CFLAGS_LQL)
 
 CFLAGS := $(CFLAGS_BASE) $(CFLAGS_BUILD) $(CFLAGS_INC) $(CFLAGS_DEPS)
 
 # Include flags handed to the crispy compiler for script plugins, so a
 # script sees exactly the headers a native module does. Baked into the
 # binary: one source of truth for both plugin kinds.
-CFLAGS_PLUGIN := -I$(CURDIR)/src -I$(CURDIR)/$(OUTDIR)/include $(CFLAGS_YAML_GLIB) \
+CFLAGS_PLUGIN := -I$(CURDIR)/src -I$(CURDIR)/$(OUTDIR)/include $(CFLAGS_YAML_GLIB) $(CFLAGS_LQL) \
                  $(shell $(PKG_CONFIG) --cflags libsoup-3.0 json-glib-1.0 libxml-2.0 2>/dev/null)
 CFLAGS += -DLRS_PLUGIN_CFLAGS="\"$(CFLAGS_PLUGIN)\""
 

@@ -3,8 +3,8 @@
 #+authors: Zach Podbielniak
 #+categories: libresearch documentation
 #+created: 2026-10-28T00:00:00-04:00
-#+updated: 2026-10-28T00:00:00-04:00
-#+version: 0.1.0
+#+updated: 2026-11-01T00:00:00-04:00
+#+version: 0.6.0
 
 * Dependencies
 ** Fedora packages
@@ -32,12 +32,15 @@ With =INDEX=1= (the personal index, [[file:personal-index.org][personal-index.or
 | =deps/yaml-glib= | yaml-glib  | =make lib=      | library, CLI, daemon (whole-archive) |
 | =deps/htmx-glib= | htmx-glib  | =make static=   | libresearchd and tests               |
 | =deps/crispy=    | crispy     | =make lib=      | library (script plugins, config.c)   |
+| =deps/libre-query-language= | liblql (LQL) | =make lib= only | library, CLI, daemon (whole-archive into =libresearch-1.0.so=) |
 | =deps/ai-glib=   | ai-glib (+ its mcp-glib) | =make static=, then one private =libresearch-ai-glib.so= | =modules/ai/ai.so=, =modules/decide/decide.so= and =test-ai=, only with =AI=1= |
 
 #+begin_src sh
 git submodule update --init --recursive   # --recursive fetches ai-glib's own submodules
 make deps            # force-rebuild the vendored archives after a submodule bump
 #+end_src
+=deps/libre-query-language= is LQL, the query language behind =libresearch query= ([[file:lql.org][lql.org]]). The submodule is pinned to a release tag (currently =v0.1.1=); bump it by checking out a newer tag in the submodule and committing the new pointer, then =make deps=. Only its =lib= target is built (=liblql-1.0.a=, into =build/<type>/= of its tree, =-sanitize= with =SANITIZE=1=): the library needs GLib alone, so none of LQL's own vendored dependencies or its =lql= program are built. Its archive is linked whole-archive into =libresearch-1.0.so= (like yaml-glib), so every =lql_*= symbol the public API exposes is in the shared library and modules resolve them from the host.
+
 Archives are otherwise built once, when missing. Exactly one copy of each library is linked. ai-glib in particular registers GObject types, so all AI modules share one copy: =build/<type>/libresearch-ai-glib.so= (installed as =$(LIBDIR)/libresearch/libresearch-ai-glib.so=, found by the modules through =$ORIGIN/..=). Two modules each linking the static archive would register its types twice, and the second would hang at start-up.
 
 * Targets
@@ -49,7 +52,7 @@ Archives are otherwise built once, when missing. Exactly one copy of each librar
 | =test-live=         | opt-in: run every engine against the live web                        |
 | =test-valgrind=     | the suite under valgrind                                             |
 | =generate=          | regenerate =data/default-config.yaml= and =docs/config-reference.org= |
-| =gir=               | =Libresearch-1.0.gir= / =.typelib= (needs =GIR=1=)                   |
+| =gir=               | =Libresearch-1.0.gir= / =.typelib= (needs =GIR=1=); first builds LQL's =Lql-1.0.gir= in its tree (=make GIR=1 gir= there), which libresearch's GIR includes for the =Lql*= types in its API |
 | =install=, =uninstall= | honour =PREFIX= (default =/usr/local=) and =DESTDIR=             |
 | =install-skills=, =uninstall-skills= | the =/libresearch= agent skill                     |
 | =container=         | =podman build= the image from the =Containerfile=                    |
@@ -82,6 +85,8 @@ The build uses =-std=gnu89 -Wall -Wextra -Wshadow -Wformat=2 -Wmissing-prototype
 | =$DATADIR/libresearch/default-config.yaml= | the commented example config   |
 | =$DATADIR/doc/libresearch/=             | these documents                   |
 Engines, bangs, schemas, themes and web assets are compiled into the binaries as GResources.
+
+=<libresearch.h>= includes =<lql.h>= (=src/lql/lrs-lql.h= uses its types), and the GIR includes =Lql-1.0=. =make install= installs libresearch's own headers and GIR only, as with yaml-glib: to build modules or programs against an installed libresearch, install LQL's headers too (and its GIR for introspection), from the same tag: =make -C deps/libre-query-language install= (=PREFIX= and =DESTDIR= as here) installs =lql-1.0.pc= and =$INCLUDEDIR/lql-1.0/=, and =pkg-config --cflags libresearch-1.0 lql-1.0= then finds =<lql.h>=. =libresearch-1.0.pc= does not require =lql-1.0= by itself. The LQL code itself needs no separate library at run time: it is inside =libresearch-1.0.so=.
 
 * Adding source files
 Sources are discovered by wildcard: =src/*/*.c= join the library, =clients/web/*.c= the daemon, =tests/test-*.c= become test binaries, =modules/<name>/*.c= build =<name>.so=, =data/engines/*.yaml= become built-in engines. Add the header to =src/libresearch.h= if it is public.
