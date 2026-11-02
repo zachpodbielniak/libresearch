@@ -213,6 +213,7 @@ test_help_page(
 	g_assert_nonnull(strstr(body, "href=\"#bangs\""));
 	g_assert_nonnull(strstr(body, "id=\"configure\""));
 	g_assert_nonnull(strstr(body, "id=\"lql\""));
+	g_assert_nonnull(strstr(body, "<kbd>Shift</kbd>+<kbd>Enter</kbd>"));
 	g_assert_nonnull(strstr(body, "<a href=\"/query\">query page</a>"));
 	/* built-in bangs from both groups, and the operator's own, escaped */
 	g_assert_nonnull(strstr(body, "<code class=\"bang\">!w</code>"));
@@ -261,6 +262,15 @@ test_search_page_escaping(
 	g_assert_nonnull(strstr(page, "href=\"https://safe.example/1\""));
 	g_assert_nonnull(strstr(page, "hx-get=\"/search?q=hello&amp;category=web&amp;p=2&amp;fragment=1\""));
 	g_assert_nonnull(strstr(page, "engines-status"));
+	/* the search box is a one-row textarea holding the query, escaped */
+	g_assert_nonnull(strstr(page, "<textarea name=\"q\" rows=\"1\""));
+	g_assert_nonnull(strstr(page, ">hello</textarea>"));
+	{
+		g_autofree gchar *multi = NULL;
+
+		g_assert_cmpuint(get(f, "/search?q=a%3C%2Ftextarea%3E%3Cb%3E%0Ab&engines=fake", NULL, &multi, NULL), ==, 200);
+		g_assert_nonnull(strstr(multi, ">a&lt;/textarea&gt;&lt;b&gt;\nb</textarea>"));
+	}
 	/* archive links: the Wayback Machine (here the fixture server) and archive.today */
 	{
 		g_autofree gchar *wayback = g_strdup_printf("<a href=\"%s/web/https://safe.example/1\" rel=\"noreferrer\"",
