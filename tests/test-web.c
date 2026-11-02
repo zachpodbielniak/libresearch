@@ -212,6 +212,8 @@ test_help_page(
 	/* every section is in the table of contents */
 	g_assert_nonnull(strstr(body, "href=\"#bangs\""));
 	g_assert_nonnull(strstr(body, "id=\"configure\""));
+	g_assert_nonnull(strstr(body, "id=\"lql\""));
+	g_assert_nonnull(strstr(body, "<a href=\"/query\">query page</a>"));
 	/* built-in bangs from both groups, and the operator's own, escaped */
 	g_assert_nonnull(strstr(body, "<code class=\"bang\">!w</code>"));
 	g_assert_nonnull(strstr(body, "<code class=\"bang\">!img</code>"));
