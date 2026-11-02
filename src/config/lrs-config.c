@@ -99,6 +99,20 @@ static const LrsConfigKey schema[] = {
 	{ "health.failures_before_suspend", LRS_CONFIG_TYPE_INT, "3", 1, 100, NULL,
 	  "Consecutive timeouts/errors before an engine is suspended", LRS_CONFIG_KEY_NONE },
 
+	/* lql */
+	{ "lql.enabled", LRS_CONFIG_TYPE_BOOL, "true", 0, 0, NULL,
+	  "Accept LQL queries (libresearch query, /api/v1/query, /query and the search box shorthand)", LRS_CONFIG_KEY_NONE },
+	{ "lql.max_query_chars", LRS_CONFIG_TYPE_INT, "4096", 64, 65536, NULL,
+	  "Longest LQL query text", LRS_CONFIG_KEY_NONE },
+	{ "lql.max_stages", LRS_CONFIG_TYPE_INT, "32", 2, 256, NULL,
+	  "Most pipeline stages in one LQL query, sub-pipelines included", LRS_CONFIG_KEY_NONE },
+	{ "lql.max_rows", LRS_CONFIG_TYPE_INT, "10000", 100, 1000000, NULL,
+	  "Most rows any LQL stage may produce", LRS_CONFIG_KEY_NONE },
+	{ "lql.max_model_rows", LRS_CONFIG_TYPE_INT, "20", 1, 1000, NULL,
+	  "Most rows one model-backed LQL function (ai_*, decide_*) may send in a query", LRS_CONFIG_KEY_NONE },
+	{ "lql.timeout_ms", LRS_CONFIG_TYPE_INT, "30000", 1000, 600000, NULL,
+	  "Wall-clock limit for one LQL query", LRS_CONFIG_KEY_NONE },
+
 	/* rate_limit */
 	{ "rate_limit.enabled", LRS_CONFIG_TYPE_BOOL, "false", 0, 0, NULL,
 	  "Per-client rate limiting (always on when server.public is true)", LRS_CONFIG_KEY_NONE },
@@ -106,6 +120,8 @@ static const LrsConfigKey schema[] = {
 	  "Searches per client per minute (HTML)", LRS_CONFIG_KEY_RESTART },
 	{ "rate_limit.api_per_minute", LRS_CONFIG_TYPE_INT, "60", 1, 100000, NULL,
 	  "API requests per client per minute", LRS_CONFIG_KEY_RESTART },
+	{ "rate_limit.query_per_minute", LRS_CONFIG_TYPE_INT, "10", 1, 100000, NULL,
+	  "LQL queries per client per minute (/query and /api/v1/query)", LRS_CONFIG_KEY_RESTART },
 	{ "rate_limit.proxy_per_minute", LRS_CONFIG_TYPE_INT, "600", 1, 100000, NULL,
 	  "Image proxy requests per client per minute", LRS_CONFIG_KEY_RESTART },
 

@@ -197,8 +197,15 @@ lrs_infobox_to_json(
 	return json_builder_get_root(b);
 }
 
-static JsonNode *
-status_to_json(
+/**
+ * lrs_engine_status_to_json:
+ * @status: an engine's status for one search
+ *
+ * Returns: (transfer full): the status object of the search document's
+ *   "engines" list
+ */
+JsonNode *
+lrs_engine_status_to_json(
 	const LrsEngineStatus  *status
 ){
 	g_autoptr(JsonBuilder) b = json_builder_new();
@@ -287,7 +294,7 @@ lrs_search_response_to_json(
 	json_builder_set_member_name(b, "engines");
 	json_builder_begin_array(b);
 	for (i = 0; i < response->statuses->len; i++)
-		json_builder_add_value(b, status_to_json(g_ptr_array_index(response->statuses, i)));
+		json_builder_add_value(b, lrs_engine_status_to_json(g_ptr_array_index(response->statuses, i)));
 	json_builder_end_array(b);
 
 	json_builder_set_member_name(b, "suggestions");

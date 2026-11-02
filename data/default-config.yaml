@@ -81,6 +81,20 @@ health:
   # Consecutive timeouts/errors before an engine is suspended
   failures_before_suspend: 3
 
+lql:
+  # Accept LQL queries (libresearch query, /api/v1/query, /query and the search box shorthand)
+  enabled: true
+  # Longest LQL query text
+  max_query_chars: 4096
+  # Most pipeline stages in one LQL query, sub-pipelines included
+  max_stages: 32
+  # Most rows any LQL stage may produce
+  max_rows: 10000
+  # Most rows one model-backed LQL function (ai_*, decide_*) may send in a query
+  max_model_rows: 20
+  # Wall-clock limit for one LQL query
+  timeout_ms: 30000
+
 rate_limit:
   # Per-client rate limiting (always on when server.public is true)
   enabled: false
@@ -88,6 +102,8 @@ rate_limit:
   search_per_minute: 30
   # API requests per client per minute [restart]
   api_per_minute: 60
+  # LQL queries per client per minute (/query and /api/v1/query) [restart]
+  query_per_minute: 10
   # Image proxy requests per client per minute [restart]
   proxy_per_minute: 600
 

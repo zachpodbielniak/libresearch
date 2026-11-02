@@ -6,6 +6,7 @@
 #include "module/lrs-script-loader.h"
 #include "interfaces/lrs-interfaces.h"
 #include "interfaces/lrs-web-extension.h"
+#include <lql.h>
 
 #include <gmodule.h>
 #include <string.h>
@@ -34,7 +35,7 @@ static const GType *
 hook_interfaces(
 	guint  *n
 ){
-	static GType types[6];
+	static GType types[8];
 	static gsize initialized = 0;
 
 	if (g_once_init_enter(&initialized)) {
@@ -44,6 +45,8 @@ hook_interfaces(
 		types[3] = LRS_TYPE_RESULT_FILTER;
 		types[4] = LRS_TYPE_THEME_PROVIDER;
 		types[5] = LRS_TYPE_WEB_EXTENSION;
+		types[6] = LQL_TYPE_FUNCTION_PROVIDER;
+		types[7] = LQL_TYPE_SOURCE;
 		g_once_init_leave(&initialized, 1);
 	}
 	*n = G_N_ELEMENTS(types);

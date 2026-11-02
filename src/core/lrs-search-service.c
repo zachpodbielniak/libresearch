@@ -344,13 +344,17 @@ run_next_filter(
 
 /*
  * A query's constraints (site, filetype, dates, ...) go to every engine
- * in that engine's own syntax where it has one. A result passes a
- * constraint when an engine that applied it natively returned it;
- * otherwise the constraint is checked on the result's own fields. A date
- * constraint on a result without a date keeps the result only if an
- * engine narrowed the search by its time-range parameter. Alternatives
- * (constraints sharing a group) pass when any of them does; an engine
- * vouches for a group only if it applied every member.
+ * in that engine's own syntax where it has one, and every result is
+ * checked again on its own fields: engines treat operators loosely (a
+ * site: search may still return other hosts), so whatever the result can
+ * decide (its URL, title, a known date or extra) is final. An engine that
+ * applied a constraint natively vouches for its results only where the
+ * result cannot decide: a word or phrase missing from a short snippet, a
+ * missing date or extra. A date constraint on a result without a date
+ * also passes if an engine narrowed the search by its time-range
+ * parameter. Alternatives (constraints sharing a group) pass when any of
+ * them does; an engine vouches for a group only if it applied every
+ * member.
  */
 
 static gboolean
@@ -415,13 +419,17 @@ constraint_passes(
 	LrsConstraintKind kind = lrs_constraint_get_kind(constraint);
 	gboolean known = TRUE;
 	gboolean match;
+	gboolean inconclusive;
 
+	match = lrs_constraint_matches(constraint, result, &known);
+	/* a snippet is part of the page: not finding a word in it proves nothing */
+	inconclusive = !match && !lrs_constraint_get_negated(constraint) &&
+	               (kind == LRS_CONSTRAINT_INTEXT || kind == LRS_CONSTRAINT_PHRASE);
+	if (known && !inconclusive)
+		return match;
 	if (engine_vouches(op, result, query, constraint))
 		return TRUE;
-	match = lrs_constraint_matches(constraint, result, &known);
-	if (known)
-		return match;
-	if ((kind == LRS_CONSTRAINT_AFTER || kind == LRS_CONSTRAINT_BEFORE) && !lrs_constraint_get_negated(constraint))
+	if (!known && (kind == LRS_CONSTRAINT_AFTER || kind == LRS_CONSTRAINT_BEFORE) && !lrs_constraint_get_negated(constraint))
 		return time_approximated(op, result, query);
 	return FALSE;
 }

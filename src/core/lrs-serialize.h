@@ -70,6 +70,11 @@ lrs_bangs_to_json(
 );
 
 JsonNode *
+lrs_engine_status_to_json(
+	const LrsEngineStatus  *status
+);
+
+JsonNode *
 lrs_error_to_json(
 	const GError  *error
 );

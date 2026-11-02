@@ -79,6 +79,7 @@ typedef struct
 	gboolean    no_cache;
 	gboolean    no_infobox;
 	gboolean    fzf;
+	gboolean    explain;
 	/* fetch */
 	gint        max_chars;
 	gboolean    archive;
@@ -132,6 +133,8 @@ static GOptionEntry search_entries[] = {
 	{ "no-infobox", 0, 0, G_OPTION_ARG_NONE, &opt.no_infobox, "Skip instant answers", NULL },
 	{ "fzf", 'i', 0, G_OPTION_ARG_NONE, &opt.fzf,
 	  "Pick results in fzf (Tab marks several) and print the picked pages' text", NULL },
+	{ "explain", 'x', 0, G_OPTION_ARG_NONE, &opt.explain,
+	  "LQL: print the plan (each engine's translated query) instead of running it", NULL },
 	{ NULL }
 };
 
@@ -164,6 +167,13 @@ static const Command commands[] = {
 	  "  libresearch search -C code -e github,crates 'yaml parser'\n"
 	  "  libresearch search -C news -t week --jsonl --fields url,title,published fedora\n"
 	  "  libresearch search '!w Tor network'            # bang: prints the redirect\n" },
+	{ "query", "LQL", "Run an LQL query: search, filter, reshape and summarize results", TRUE, FALSE,
+	  "  libresearch query 'search \"gtk4 list view\" | filter site(\"docs.gtk.org\") | fields url, title'\n"
+	  "  libresearch query --explain 'search \"rust async\" | filter not site(\"reddit.com\") and filetype(\"pdf\")'\n"
+	  "  libresearch query 'search \"yaml parser\", category: CODE | filter extra.stars > 100 | sort extra.stars DESC'\n"
+	  "  libresearch query --csv 'search \"fedora 44\", category: NEWS | filter published >= now() - 7d'\n"
+	  "  libresearch query 'search \"glib\" | summarize count(), by: {host} | sort `count()` DESC | limit 10'\n"
+	  "  libresearch search 'gobject signals | filter site(\"docs.gtk.org\")'   # pipe shorthand\n" },
 	{ "fetch", "URL", "Fetch a page and print its readable text (SSRF-guarded)", FALSE, TRUE,
 	  "  libresearch fetch https://docs.gtk.org/gobject/concepts.html\n"
 	  "  libresearch fetch --json -m 4000 https://example.org/article\n"
@@ -794,6 +804,183 @@ cmd_pick(
 	return code;
 }
 
+/* Applies the search options (category, engines, page, limit, time range,
+ * safesearch, language, cache, infoboxes) to @query. */
+static gint
+fill_query(
+	LrsQuery    *query,
+	LrsContext  *context
+){
+	LrsConfig *config = lrs_context_get_config(context);
+
+	if (!lrs_category_from_string(opt.category != NULL ? opt.category :
+	                              lrs_config_get_string(config, "search.default_category"),
+	                              &query->category)) {
+		g_printerr("libresearch: unknown category '%s'\n", opt.category);
+		return EXIT_USAGE;
+	}
+	if (opt.engines != NULL) {
+		g_auto(GStrv) ids = g_strsplit(opt.engines, ",", -1);
+
+		lrs_query_set_engines(query, (const gchar * const *)ids);
+	}
+	query->page = opt.page > 0 ? (guint)opt.page : 1;
+	query->limit = opt.limit > 0 ? (guint)opt.limit : 0;
+	if (opt.page < 0 || opt.limit < 0) {
+		g_printerr("libresearch: --page and --limit must be positive\n");
+		return EXIT_USAGE;
+	}
+	if (opt.time_range != NULL && !lrs_time_range_from_string(opt.time_range, &query->time_range)) {
+		g_printerr("libresearch: unknown time range '%s'\n", opt.time_range);
+		return EXIT_USAGE;
+	}
+	if (!lrs_safesearch_from_string(opt.safesearch != NULL ? opt.safesearch :
+	                                lrs_config_get_string(config, "search.safesearch"),
+	                                &query->safesearch)) {
+		g_printerr("libresearch: unknown safesearch level '%s'\n", opt.safesearch);
+		return EXIT_USAGE;
+	}
+	lrs_query_set_language(query, opt.language);
+	query->no_cache = opt.no_cache;
+	query->infoboxes = !opt.no_infobox;
+	return EXIT_OK;
+}
+
+/* The exit code of an LQL failure: the query's fault is a usage error, a
+ * failed search a network one. */
+static gint
+query_exit_code(
+	const GError  *error
+){
+	if (error->domain == LQL_ERROR)
+		return error->code == LQL_ERROR_SOURCE ? EXIT_NETWORK : EXIT_USAGE;
+	return exit_code_for(error);
+}
+
+/* Prints an LQL error with a caret under the offending text. */
+static gint
+report_query_error(
+	const gchar   *text,
+	const GError  *error
+){
+	if (error->domain == LQL_ERROR) {
+		g_autofree gchar *formatted = lql_error_format(text, error);
+		g_autoptr(GError) wrapped = g_error_new_literal(LRS_ERROR, LRS_ERROR_INVALID_ARGUMENT, formatted);
+
+		report_error(wrapped, EXIT_USAGE);
+		return query_exit_code(error);
+	}
+	return report_error(error, query_exit_code(error));
+}
+
+/* Prints a query result in the selected format; the exit code says whether
+ * it has rows. Engines that failed are reported on stderr. */
+static gint
+print_query_result(
+	LrsLqlResult  *result,
+	const gchar   *text
+){
+	g_autoptr(GError) error = NULL;
+	g_autoptr(GPtrArray) statuses = lrs_lql_result_collect_statuses(result);
+	g_autofree gchar *rendered = NULL;
+	guint failed = 0;
+	guint i;
+
+	rendered = lrs_serialize_table(result, text, output_format, (const gchar * const *)field_list, &error);
+	if (rendered == NULL)
+		return report_error(error, EXIT_USAGE);
+	print_text(rendered);
+	for (i = 0; i < statuses->len; i++) {
+		LrsEngineStatus *status = g_ptr_array_index(statuses, i);
+
+		if (status->state != LRS_ENGINE_STATE_OK && status->state != LRS_ENGINE_STATE_EMPTY) {
+			failed++;
+			if (!opt.quiet)
+				g_printerr("libresearch: %s: %s%s%s\n", status->engine_id,
+				           lrs_engine_state_to_string(status->state),
+				           status->message != NULL ? ": " : "", status->message != NULL ? status->message : "");
+		}
+	}
+	if (result->explain != NULL)
+		return EXIT_OK;
+	if (statuses->len > 0 && failed == statuses->len)
+		return EXIT_ALL_FAILED;
+	return result->table != NULL && lql_table_get_n_rows(result->table) > 0 ? EXIT_OK : EXIT_NO_RESULTS;
+}
+
+/* libresearch query 'LQL': in-process in @context (or a new one), or on
+ * the --server through /api/v1/query. The search options are the defaults
+ * of every search the query runs. */
+static gint
+cmd_query(
+	const gchar  *text,
+	LrsContext   *context
+){
+	g_autoptr(GError) error = NULL;
+	g_autoptr(LrsLqlResult) result = NULL;
+
+	if (text == NULL || text[0] == '\0') {
+		g_printerr("libresearch: query needs an LQL query (try `libresearch help query`)\n");
+		return EXIT_USAGE;
+	}
+	if (opt.fzf) {
+		g_printerr("libresearch: --fzf picks search results; use `libresearch search --fzf`\n");
+		return EXIT_USAGE;
+	}
+
+	if (context == NULL && remote_server() != NULL) {
+		g_autoptr(GString) params = g_string_new(NULL);
+		g_autoptr(JsonNode) doc = NULL;
+		g_autofree gchar *path = NULL;
+
+		append_param(params, "q", text);
+		append_param(params, "explain", opt.explain ? "1" : NULL);
+		append_param(params, "category", opt.category);
+		append_param(params, "engines", opt.engines);
+		append_param(params, "time_range", opt.time_range);
+		append_param(params, "safesearch", opt.safesearch);
+		append_param(params, "lang", opt.language);
+		append_param(params, "nocache", opt.no_cache ? "1" : NULL);
+		path = g_strdup_printf("/api/v1/query?%s", params->str);
+		doc = remote_get(path, &error);
+		if (doc == NULL)
+			return report_error(error, exit_code_for(error));
+		result = lrs_lql_result_from_json(doc, &error);
+		if (result == NULL)
+			return report_error(error, EXIT_NETWORK);
+		/* the document as the server sent it keeps the engine statuses */
+		if ((output_format == LRS_OUTPUT_FORMAT_JSON || output_format == LRS_OUTPUT_FORMAT_YAML) &&
+		    (field_list == NULL || field_list[0] == NULL)) {
+			print_document(doc);
+			return result->explain != NULL || lql_table_get_n_rows(result->table) > 0 ? EXIT_OK : EXIT_NO_RESULTS;
+		}
+		return print_query_result(result, text);
+	} else {
+		g_autoptr(LrsContext) owned = NULL;
+		g_autoptr(LrsQuery) base = NULL;
+		g_autofree gchar *rewritten = NULL;
+		gint code = 0;
+
+		if (context == NULL) {
+			owned = build_context(&code);
+			if (owned == NULL)
+				return code;
+			context = owned;
+		}
+		/* "lql:" and the shorthand work here too */
+		rewritten = lrs_lql_normalize(lrs_context_get_lql_environment(context), text);
+		text = rewritten;
+		base = lrs_query_new("");
+		code = fill_query(base, context);
+		if (code != EXIT_OK)
+			return code;
+		result = lrs_lql_run_sync(context, text, base, NULL, opt.explain, NULL, &error);
+		if (result == NULL)
+			return report_query_error(text, error);
+		return print_query_result(result, text);
+	}
+}
+
 static gint
 cmd_search(
 	const gchar  *text,
@@ -812,6 +999,12 @@ cmd_search(
 		g_printerr("libresearch: --fzf picks search results; infobox has none\n");
 		return EXIT_USAGE;
 	}
+	/* a server recognises the "lql:" prefix; the shorthand needs its commands */
+	if (!infobox_only && remote_server() != NULL &&
+	    g_ascii_strncasecmp(text, LRS_LQL_PREFIX, strlen(LRS_LQL_PREFIX)) == 0)
+		return cmd_query(text, NULL);
+	if (remote_server() != NULL && !lrs_serialize_validate_fields((const gchar * const *)field_list, &error))
+		return report_error(error, EXIT_USAGE);
 
 	if (remote_server() != NULL) {
 		g_autoptr(GString) params = g_string_new(NULL);
@@ -850,37 +1043,21 @@ cmd_search(
 		if (context == NULL)
 			return code;
 		config = lrs_context_get_config(context);
-		query = lrs_query_new(text);
-		if (!lrs_category_from_string(opt.category != NULL ? opt.category :
-		                              lrs_config_get_string(config, "search.default_category"),
-		                              &query->category)) {
-			g_printerr("libresearch: unknown category '%s'\n", opt.category);
-			return EXIT_USAGE;
-		}
-		if (opt.engines != NULL) {
-			g_auto(GStrv) ids = g_strsplit(opt.engines, ",", -1);
+		(void)config;
 
-			lrs_query_set_engines(query, (const gchar * const *)ids);
+		/* LQL typed as a search: "TEXT | COMMAND ..." or "lql: ..." */
+		if (!infobox_only) {
+			g_autofree gchar *lql = NULL;
+
+			if (lrs_lql_detect(lrs_context_get_lql_environment(context), text, &lql))
+				return cmd_query(lql, context);
 		}
-		query->page = opt.page > 0 ? (guint)opt.page : 1;
-		query->limit = opt.limit > 0 ? (guint)opt.limit : 0;
-		if (opt.page < 0 || opt.limit < 0) {
-			g_printerr("libresearch: --page and --limit must be positive\n");
-			return EXIT_USAGE;
-		}
-		if (opt.time_range != NULL && !lrs_time_range_from_string(opt.time_range, &query->time_range)) {
-			g_printerr("libresearch: unknown time range '%s'\n", opt.time_range);
-			return EXIT_USAGE;
-		}
-		if (!lrs_safesearch_from_string(opt.safesearch != NULL ? opt.safesearch :
-		                                lrs_config_get_string(config, "search.safesearch"),
-		                                &query->safesearch)) {
-			g_printerr("libresearch: unknown safesearch level '%s'\n", opt.safesearch);
-			return EXIT_USAGE;
-		}
-		lrs_query_set_language(query, opt.language);
-		query->no_cache = opt.no_cache;
-		query->infoboxes = !opt.no_infobox;
+		if (!lrs_serialize_validate_fields((const gchar * const *)field_list, &error))
+			return report_error(error, EXIT_USAGE);
+		query = lrs_query_new(text);
+		code = fill_query(query, context);
+		if (code != EXIT_OK)
+			return code;
 
 		if (infobox_only) {
 			/* infoboxes need no engine: answer from the providers directly */
@@ -1566,7 +1743,8 @@ main(
 		field_list = g_strsplit(opt.fields, ",", -1);
 		for (i = 0; field_list[i] != NULL; i++)
 			g_strstrip(field_list[i]);
-		if (!lrs_serialize_validate_fields((const gchar * const *)field_list, &error)) {
+		if ((command == NULL || (g_strcmp0(command->name, "query") != 0 && g_strcmp0(command->name, "search") != 0)) &&
+		    !lrs_serialize_validate_fields((const gchar * const *)field_list, &error)) {
 			g_printerr("libresearch: %s\n", error->message);
 			return EXIT_USAGE;
 		}
@@ -1589,6 +1767,11 @@ main(
 		g_autofree gchar *text = join_args(argc, argv, 2);
 
 		return cmd_search(text, g_strcmp0(command->name, "infobox") == 0);
+	}
+	if (g_strcmp0(command->name, "query") == 0) {
+		g_autofree gchar *text = join_args(argc, argv, 2);
+
+		return cmd_query(text, NULL);
 	}
 	if (g_strcmp0(command->name, "fetch") == 0)
 		return cmd_fetch(argc > 2 ? argv[2] : NULL);
