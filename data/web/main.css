@@ -97,7 +97,8 @@ a:hover, a:focus-visible { text-decoration: underline; }
 	max-width: 46rem;
 	position: relative;
 }
-/* a one-row textarea: Shift+Enter adds lines (app.js), the corner resizes */
+/* a one-row textarea: Shift+Enter adds lines (app.js), the corner resizes
+ * it up and down; the width follows the layout */
 .searchbox textarea {
 	flex: 1;
 	min-width: 12rem;
@@ -111,7 +112,7 @@ a:hover, a:focus-visible { text-decoration: underline; }
 	border: 1px solid var(--surface1);
 	border-right: 0;
 	border-radius: 1.4rem 0 0 1.4rem;
-	resize: both;
+	resize: vertical;
 	overflow-y: auto;
 	white-space: pre-wrap;
 	transition: border-color 0.15s, box-shadow 0.15s, background 0.15s;
@@ -594,8 +595,7 @@ footer a { color: var(--overlay1); }
 .lql-editor textarea {
 	width: 100%;
 	min-height: 6rem;
-	resize: both;
-	max-width: 100%;
+	resize: vertical;
 	padding: 0.7rem 0.9rem;
 	border: 1px solid var(--surface1);
 	border-radius: 0.75rem;
