@@ -293,8 +293,9 @@ test-valgrind: $(TEST_BINS) $(TEST_MODULE_SOS) $(MODULE_SOS) $(CLI_BIN)
 	done
 
 # Live tests hit the real search engines. They are never part of `tests`.
-test-live: $(OUTDIR)/tests/test-engines $(CLI_BIN)
+test-live: $(OUTDIR)/tests/test-engines $(OUTDIR)/tests/test-lql $(CLI_BIN)
 	$(Q)LRS_TEST_LIVE=1 $(OUTDIR)/tests/test-engines -p /engines/live
+	$(Q)LRS_TEST_LIVE=1 $(OUTDIR)/tests/test-lql -p /lql/live/operators
 
 # ---------------------------------------------------------------------------
 # Generated configuration reference and default config

@@ -16,6 +16,7 @@
  *                        the local fallback, columns, errors, the model
  *                        guard
  *   /lql/serialize       the query document and the other formats
+ *   /lql/live            opt-in (make test-live): operators on the real engines
  */
 
 /* ------------------------------------------------------------------------ */
@@ -964,6 +965,77 @@ test_serialize(
 	}
 }
 
+/* ------------------------------------------------------------------------ */
+/* Live (make test-live)                                                    */
+/* ------------------------------------------------------------------------ */
+
+/*
+ * Every enabled operator engine gets "site:docs.gtk.org" in its own
+ * syntax. The report shows how many results the engine returned and how
+ * many the local check kept: an engine honouring its operator keeps all.
+ * Broken parsers fail; blocks and timeouts depend on the network.
+ */
+static void
+test_live_operators(void)
+{
+	g_autoptr(LrsContext) context = NULL;
+	g_autoptr(LrsSearchService) service = NULL;
+	g_autoptr(GString) report = g_string_new(NULL);
+	guint failures = 0;
+	guint e;
+
+	if (!lrs_test_live()) {
+		g_test_skip("live tests need LRS_TEST_LIVE=1 (make test-live)");
+		return;
+	}
+	context = lrs_test_context("cache:\n  enabled: false\nsearch:\n  infoboxes: false\n  timeout_ms: 8000\n");
+	service = lrs_search_service_new(context);
+	for (e = 0; operator_engines[e] != NULL; e++) {
+		LrsEngine *engine = lrs_context_get_engine(context, operator_engines[e]);
+		const gchar *ids[] = { operator_engines[e], NULL };
+		g_autoptr(LrsQuery) query = lrs_query_new("gtk list view");
+		g_autoptr(LrsConstraint) site = lrs_constraint_new(LRS_CONSTRAINT_SITE, "docs.gtk.org");
+		g_autoptr(LrsSearchResponse) response = NULL;
+		g_autoptr(GError) error = NULL;
+		LrsEngineStatus *status;
+		guint i;
+
+		if (engine == NULL || !lrs_engine_get_enabled(engine))
+			continue;
+		if (lrs_engine_supports_category(engine, LRS_CATEGORY_CODE) &&
+		    !lrs_engine_supports_category(engine, LRS_CATEGORY_WEB)) {
+			g_autoptr(LrsConstraint) stars = lrs_constraint_new_qualifier("stars", ">", "1000");
+
+			query->category = LRS_CATEGORY_CODE;
+			lrs_query_set_text(query, "gtk");
+			lrs_query_add_constraint(query, stars);
+		} else {
+			if (lrs_engine_supports_category(engine, LRS_CATEGORY_NEWS) &&
+			    !lrs_engine_supports_category(engine, LRS_CATEGORY_WEB))
+				query->category = LRS_CATEGORY_NEWS;
+			lrs_query_add_constraint(query, site);
+		}
+		lrs_query_set_engines(query, ids);
+		response = lrs_search_service_search_sync(service, query, NULL, NULL, &error);
+		g_assert_no_error(error);
+		status = g_ptr_array_index(response->statuses, 0);
+		g_string_append_printf(report, "%-12s %-15s returned %3u kept %3u  %s\n", operator_engines[e],
+		                       lrs_engine_state_to_string(status->state), status->n_results, response->results->len,
+		                       status->message != NULL ? status->message : "");
+		for (i = 0; i < response->results->len; i++) {
+			gboolean known = FALSE;
+
+			g_assert_true(lrs_constraint_matches(g_ptr_array_index(query->constraints, 0),
+			                                     g_ptr_array_index(response->results, i), &known) || !known);
+		}
+		if (status->state == LRS_ENGINE_STATE_PARSE_MISMATCH || status->state == LRS_ENGINE_STATE_FETCH_ERROR)
+			failures++;
+	}
+	g_test_message("live operator report:\n%s", report->str);
+	g_printerr("%s", report->str);
+	g_assert_cmpuint(failures, ==, 0);
+}
+
 int
 main(
 	int     argc,
@@ -987,5 +1059,6 @@ main(
 	           "    confidential: true\n    results: results\n    fields: { url: url, title: title }\n",
 	           fixture_setup, test_model_guard, fixture_teardown);
 	g_test_add("/lql/serialize", Fixture, NULL, fixture_setup, test_serialize, fixture_teardown);
+	g_test_add_func("/lql/live/operators", test_live_operators);
 	return g_test_run();
 }
