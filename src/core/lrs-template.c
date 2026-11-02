@@ -24,10 +24,12 @@
  *   date        a UNIX timestamp as YYYY-MM-DD
  *   label       a machine name as a label: "research_note" -> "Research note"
  *   quote       wraps text containing a space in double quotes (for operators)
+ *   wildcard    "any", "all" and "*" (any case) become empty: an optional
+ *               path part, such as GitHub trending's language
  */
 
 static const gchar * const known_filters[] = {
-	"urlencode", "underscore", "strip_html", "lower", "trim", "seconds", "date", "label", "quote", NULL
+	"urlencode", "underscore", "strip_html", "lower", "trim", "seconds", "date", "label", "quote", "wildcard", NULL
 };
 
 /**
@@ -45,6 +47,14 @@ lrs_template_apply_filter(
 ){
 	if (g_strcmp0(filter, "urlencode") == 0)
 		return g_uri_escape_string(value, NULL, FALSE);
+	if (g_strcmp0(filter, "wildcard") == 0) {
+		g_autofree gchar *trimmed = g_strstrip(g_strdup(value));
+
+		if (g_ascii_strcasecmp(trimmed, "any") == 0 || g_ascii_strcasecmp(trimmed, "all") == 0 ||
+		    strcmp(trimmed, "*") == 0)
+			return g_strdup("");
+		return g_steal_pointer(&trimmed);
+	}
 	if (g_strcmp0(filter, "underscore") == 0) {
 		gchar *out = g_strdup(value);
 

@@ -34,7 +34,7 @@ Unknown keys are errors.
 
 `{query}` (percent-encoded), `{query_raw}`, `{page}`, `{page0}`, `{offset}` (= start + (page-1)*step), `{limit}`, `{lang}` (`en-US`), `{lang_short}` (`en`), `{region}` (`US`), `{lang_underscore}`, `{time_range}`, `{safesearch}`, `{instance}`, `{var.NAME}`/`{NAME}`, `{version}`, `{token}` (headers only; a header whose placeholder is empty is not sent).
 
-Filters: `{x|urlencode}`, `underscore`, `strip_html`, `lower`, `trim`, `seconds` (3725 → 1:02:05), `date` (UNIX → YYYY-MM-DD), `label` (research_note → Research note), `quote` (wraps text containing a space in double quotes); chain with `|`; `{{`/`}}` are literal braces.
+Filters: `{x|urlencode}`, `underscore`, `strip_html`, `lower`, `trim`, `seconds` (3725 → 1:02:05), `date` (UNIX → YYYY-MM-DD), `label` (research_note → Research note), `quote` (wraps text containing a space in double quotes), `wildcard` (`any`/`all`/`*` → empty, for an optional path part); chain with `|`; `{{`/`}}` are literal braces.
 
 ## Search operators (`operators:`)
 

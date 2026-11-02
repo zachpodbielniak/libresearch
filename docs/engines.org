@@ -3,8 +3,8 @@
 #+authors: Zach Podbielniak
 #+categories: libresearch documentation
 #+created: 2026-10-28T00:00:00-04:00
-#+updated: 2026-11-01T00:00:00-04:00
-#+version: 0.6.0
+#+updated: 2026-11-02T00:00:00-05:00
+#+version: 0.6.5
 
 * Overview
 An engine turns a query into one HTTP request and a response into results. Almost every engine is *declarative*: a YAML file naming a URL template and the XPath (HTML/XML) or JSON paths that find each result's fields. New engines need no C. Engines that need code are =LrsEngine= subclasses contributed by a module ([[file:plugins.org][plugins.org]]).
@@ -38,6 +38,7 @@ Engines are loaded, later replacing earlier ones with the same id, from:
 | =google-news=       | news          | Google News RSS                           | links are news.google.com redirects    |
 | =hackernews=        | news, code    | Algolia HN API                            |                                        |
 | =github=            | code          | GitHub repository search API              | 10 unauthenticated requests/minute     |
+| =github-trending=   | code          | github.com/trending (HTML)                | off in ordinary searches: =!trending LANG= or =engines: ["github-trending"]=; the text is a language or =any=; =time_range= day/week/month; extras =stars_period=, =stars=, =forks=, =language= |
 | =gitlab=            | code          | GitLab.com projects API                   |                                        |
 | =codeberg=          | code          | Forgejo API (any Forgejo/Gitea via =instance=) | 15 s timeout: its search API is slow; =!codeberg= searches only it |
 | =forgejo=           | code          | your own Forgejo/Gitea servers            | needs =instance=; optional token; more servers with =base: forgejo=; =!fj= searches them all |
@@ -219,7 +220,7 @@ expect_markers: ["results-standard"]
 | ={instance}=, ={var.NAME}= / ={NAME}= | variables                                 |
 | ={token}=          | the configured token; headers only (a header without a value is not sent). Field templates cannot read it (={$token}= is empty) |
 | ={version}=        | the libresearch version                                      |
-Filters chain with =|=: =urlencode=, =underscore=, =strip_html=, =lower=, =trim=, =seconds= (=3725= → =1:02:05=), =date= (UNIX time → =YYYY-MM-DD=), =label= (=research_note= → =Research note=), =quote= (wraps text containing a space in double quotes, for operators). ={{= and =}}= are literal braces.
+Filters chain with =|=: =urlencode=, =underscore=, =strip_html=, =lower=, =trim=, =seconds= (=3725= → =1:02:05=), =date= (UNIX time → =YYYY-MM-DD=), =label= (=research_note= → =Research note=), =quote= (wraps text containing a space in double quotes, for operators), =wildcard= (=any=, =all= and =*= become empty: an optional path part). ={{= and =}}= are literal braces.
 
 ={query}= and ={query_raw}= are the query text followed by the search constraints this engine can express (see the next section); without constraints they are the text alone.
 

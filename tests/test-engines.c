@@ -55,6 +55,8 @@ static const ParseCase parse_cases[] = {
 	  NULL, FALSE, FALSE },
 	{ "hackernews", "engines/hackernews.json", "https://hn.algolia.com/api/v1/search", LRS_CATEGORY_NEWS, 10,
 	  "https://www.thirtythreeforty.net/posts/2019/12/my-business-card-runs-linux/", FALSE, FALSE },
+	{ "github-trending", "engines/github-trending.html", "https://github.com/trending/?since=weekly",
+	  LRS_CATEGORY_CODE, 3, "https://github.com/Nutlope/hallmark", TRUE, FALSE },
 	{ "github", "engines/github.json", "https://api.github.com/search/repositories", LRS_CATEGORY_CODE, 5,
 	  NULL, TRUE, FALSE },
 	{ "gitlab", "engines/gitlab.json", "https://gitlab.com/api/v4/projects", LRS_CATEGORY_CODE, 3,
@@ -415,6 +417,58 @@ test_live(void)
 	g_assert_cmpuint(failures, ==, 0);
 }
 
+/* GitHub trending: the page's rows with numeric extras, and the URL a
+ * language (or "any") and a time range make. */
+static void
+test_github_trending(void)
+{
+	g_autoptr(LrsEngine) engine = lrs_test_builtin_engine("github-trending");
+	g_autoptr(GBytes) body = lrs_test_fixture_bytes("engines/github-trending.html");
+	g_autoptr(LrsQuery) query = lrs_query_new("any");
+	g_autoptr(LrsQuery) rust = lrs_query_new("C++");
+	g_autoptr(GPtrArray) results = NULL;
+	g_autoptr(GError) error = NULL;
+	g_autoptr(SoupMessage) all = NULL;
+	g_autoptr(SoupMessage) lang = NULL;
+	g_autofree gchar *all_url = NULL;
+	g_autofree gchar *lang_url = NULL;
+	LrsResult *first;
+
+	g_assert_false(lrs_engine_get_enabled(engine));
+	query->category = LRS_CATEGORY_CODE;
+	query->time_range = LRS_TIME_RANGE_WEEK;
+	results = lrs_engine_parse(engine, query, "https://github.com/trending/?since=weekly", body, &error);
+	g_assert_no_error(error);
+	g_assert_cmpuint(results->len, ==, 3);
+	first = g_ptr_array_index(results, 0);
+	g_assert_cmpstr(first->url, ==, "https://github.com/Nutlope/hallmark");
+	g_assert_cmpstr(first->title, ==, "Nutlope/hallmark");
+	g_assert_cmpstr(first->snippet, ==, "Anti-AI-slop design skill for Claude Code, Cursor, and Codex.");
+	g_assert_cmpstr(lrs_result_get_extra(first, "language"), ==, "CSS");
+	g_assert_cmpstr(lrs_result_get_extra(first, "stars"), ==, "45118");
+	g_assert_cmpstr(lrs_result_get_extra(first, "forks"), ==, "2396");
+	g_assert_cmpstr(lrs_result_get_extra(first, "stars_period"), ==, "11566");
+
+	all = lrs_engine_build_message(engine, query, NULL);
+	all_url = g_uri_to_string(soup_message_get_uri(all));
+	g_assert_cmpstr(all_url, ==, "https://github.com/trending/?since=weekly");
+	rust->time_range = LRS_TIME_RANGE_DAY;
+	lang = lrs_engine_build_message(engine, rust, NULL);
+	lang_url = g_uri_to_string(soup_message_get_uri(lang));
+	g_assert_cmpstr(lang_url, ==, "https://github.com/trending/c%2B%2B?since=daily");
+
+	/* the filter on its own */
+	{
+		g_autofree gchar *a = lrs_template_apply_filter("wildcard", " All ");
+		g_autofree gchar *b = lrs_template_apply_filter("wildcard", "*");
+		g_autofree gchar *c = lrs_template_apply_filter("wildcard", " rust ");
+
+		g_assert_cmpstr(a, ==, "");
+		g_assert_cmpstr(b, ==, "");
+		g_assert_cmpstr(c, ==, "rust");
+	}
+}
+
 int
 main(
 	int     argc,
@@ -434,6 +488,7 @@ main(
 	g_test_add_func("/engines/hostile-results", test_hostile_results);
 	g_test_add_func("/engines/definition-errors", test_definition_errors);
 	g_test_add_func("/engines/request-building", test_request_building);
+	g_test_add_func("/engines/github-trending", test_github_trending);
 	g_test_add_func("/engines/overrides-instances", test_overrides_and_instances);
 	g_test_add_func("/engines/live", test_live);
 	return g_test_run();

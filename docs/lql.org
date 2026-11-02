@@ -3,8 +3,8 @@
 #+authors: Zach Podbielniak
 #+categories: libresearch documentation
 #+created: 2026-11-01T00:00:00-04:00
-#+updated: 2026-11-01T00:00:00-04:00
-#+version: 0.6.4
+#+updated: 2026-11-02T00:00:00-05:00
+#+version: 0.6.5
 
 * Overview
 LQL (libre query language) is a pipeline query language: a source produces rows, and each =|= stage filters, reshapes, sorts or summarizes them. The language, its built-in commands and functions, and the =lql= program live in their own library, =deps/libre-query-language= (=liblql-1.0=), which knows nothing about search. Its documentation is in that repository's =docs/= tree; this file covers what libresearch adds:
@@ -345,6 +345,9 @@ libresearch query -f csv 'search "fedora", category: NEWS | filter (site("lwn.ne
 libresearch query 'search "yaml parser", category: CODE | filter extra.stars >= 200 and extra.language == "C" | sort extra.stars DESC | fields title, stars = extra.stars, url'
 # PDFs from a site, excluding a host
 libresearch query 'search "glib main loop" | filter filetype("pdf") and not host == "example.org"'
+# GitHub's trending repositories this week, as github.com/trending ranks them
+libresearch query 'search "any", category: CODE, engines: ["github-trending"], time_range: "week"
+  | limit 10 | fields repo = link(title, url), this_week = extra.stars_period, stars = extra.stars, lang = extra.language'
 # results several engines agree on
 libresearch query 'search "gobject introspection" | filter engine_count >= 2 | fields title, engines'
 # your own forge and business records (confidential: no model functions)

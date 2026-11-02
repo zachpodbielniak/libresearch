@@ -3,8 +3,8 @@
 #+authors: Zach Podbielniak
 #+categories: libresearch documentation
 #+created: 2026-10-28T00:00:00-04:00
-#+updated: 2026-10-28T00:00:00-04:00
-#+version: 0.1.0
+#+updated: 2026-11-02T00:00:00-05:00
+#+version: 0.6.5
 
 * Bangs
 A bang is a =!trigger= anywhere in the query (=!w Tor= or =Tor !w=). The first known bang is removed from the query; unknown =!words= are left alone as ordinary text.
@@ -24,6 +24,7 @@ A lone =!= in the query means "lucky": the search runs and the redirect is the f
 | =!so=, =!mdn=, =!arxiv= | Stack Overflow, MDN, arXiv                |
 | =!img=/=!i=, =!vid=/=!v=, =!news=/=!n=, =!code=/=!c= | search a category |
 | =!github=, =!gitlab=, =!codeberg= | GitHub, GitLab, Codeberg, searched inside libresearch (=!gh=, =!gl=, =!cb= redirect instead) |
+| =!trending LANG= | GitHub's trending repositories (=LANG= a language such as =rust=, or =any=); with =-t day/week/month= |
 | =!fj=, =!forgejo= | every configured Forgejo server (=engines.forgejo= and each =base: forgejo= instance); see engines.org |
 | =!venture= | records in your configured VENTURE instances (needs =engines.venture.instance= and a token); see engines.org |
 | =!ghr=, =!rs=, =!py=, =!js=, =!pkg= | GitHub repos, crates, PyPI, npm, Arch+Fedora packages, inside libresearch |
