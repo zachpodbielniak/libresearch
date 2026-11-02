@@ -231,23 +231,31 @@ handle_api_query(
 static void
 render_editor(
 	GString      *out,
+	WebApp       *app,
 	const gchar  *typed,
 	gboolean      explain
 ){
 	g_autofree gchar *escaped = web_escape(typed != NULL ? typed : "");
 	g_autofree gchar *example = web_escape(EXAMPLE_QUERY);
+	g_autofree gchar *highlighted = web_lql_highlight_html(app, typed != NULL ? typed : "");
 
+	/* the textarea works alone; app.js shows the highlighted overlay and
+	 * the completion popup (Ctrl+Space), and fills the status line */
 	g_string_append_printf(out,
 		"<form class=\"lql-editor\" action=\"/query\" method=\"get\">"
 		"<label for=\"lql-q\">LQL query</label>"
+		"<div class=\"lql-input\">"
 		"<textarea id=\"lql-q\" name=\"q\" rows=\"4\" spellcheck=\"false\" autocomplete=\"off\" "
 		"placeholder=\"%s\">%s</textarea>"
+		"<pre class=\"lql-code lql-overlay\" aria-hidden=\"true\">%s</pre></div>"
+		"<div id=\"lql-status\" class=\"lql-status\" aria-live=\"polite\"></div>"
 		"<div class=\"lql-actions\">"
 		"<button type=\"submit\">Run</button>"
 		"<label><input type=\"checkbox\" name=\"explain\" value=\"1\"%s> Explain the plan instead</label>"
+		"<span class=\"lql-keys\"><kbd>Ctrl</kbd>+<kbd>Enter</kbd> runs, <kbd>Ctrl</kbd>+<kbd>Space</kbd> completes</span>"
 		"<a href=\"/help#lql\">LQL help</a>"
 		"</div></form>\n",
-		example, escaped, explain ? " checked" : "");
+		example, escaped, highlighted, explain ? " checked" : "");
 }
 
 /* One cell's text: Timestamps as ISO 8601, Arrays joined, NULL empty. */
@@ -411,7 +419,7 @@ render_query_page(
 	web_page_open(out, job->app, job->prefs, job->typed != NULL && job->typed[0] != '\0' ? job->typed : "Query");
 	web_page_topbar(out, job->prefs, NULL, job->prefs->category);
 	g_string_append(out, "<main class=\"page lql-page\"><section class=\"results\">");
-	render_editor(out, job->typed, job->explain);
+	render_editor(out, job->app, job->typed, job->explain);
 
 	if (error != NULL) {
 		g_autofree gchar *formatted = error->domain == LQL_ERROR ? lql_error_format(job->text, error)
@@ -442,15 +450,31 @@ render_query_page(
 	g_string_append(out, "</section><aside>");
 	if (result != NULL)
 		render_statuses(out, result);
-	g_string_append(out, "<section class=\"infobox lql-cheats\"><h2>LQL</h2><ul>"
-	                     "<li><code>search \"text\", category: CODE</code></li>"
-	                     "<li><code>filter site(\"x.org\") and not filetype(\"pdf\")</code></li>"
-	                     "<li><code>filter published &gt;= now() - 7d</code></li>"
-	                     "<li><code>filter extra.stars &gt; 100</code></li>"
-	                     "<li><code>summarize count(), by: {host}</code></li>"
-	                     "<li><code>sort score DESC | limit 10</code></li>"
-	                     "<li><code>gtk docs | filter intitle(\"list\")</code> in the search box</li>"
-	                     "</ul></section>");
+	{
+		static const gchar * const cheats[] = {
+			"search \"text\", category: CODE",
+			"search \"x\" | filter site(\"x.org\") and not filetype(\"pdf\")",
+			"search \"x\" | filter published >= now() - 7d",
+			"search \"x\" | filter extra.stars > 100",
+			"search \"x\" | summarize count(), by: {host}",
+			"search \"x\" | sort score DESC | limit 10",
+			NULL
+		};
+		guint c;
+
+		g_string_append(out, "<section class=\"infobox lql-cheats\"><h2>LQL</h2><ul>");
+		for (c = 0; cheats[c] != NULL; c++) {
+			g_autofree gchar *html = web_lql_highlight_html(job->app, cheats[c]);
+
+			g_string_append_printf(out, "<li><code class=\"lql-code\">%s</code></li>", html);
+		}
+		{
+			g_autofree gchar *html = web_lql_highlight_html(job->app, "gtk docs | filter intitle(\"list\")");
+
+			g_string_append_printf(out, "<li><code class=\"lql-code\">%s</code> in the search box</li>", html);
+		}
+		g_string_append(out, "</ul></section>");
+	}
 	g_string_append(out, "</aside></main>\n");
 	web_page_close(out);
 	return g_string_free(out, FALSE);
@@ -529,6 +553,436 @@ handle_query_page(
 	return htmx_response_new_streaming();
 }
 
+/* ------------------------------------------------------------------------ */
+/* Highlighting and editor assistance                                       */
+/* ------------------------------------------------------------------------ */
+
+/*
+ * The search box and the /query editor show LQL highlighted while it is
+ * typed, with a completion popup (app.js). The browser asks
+ * GET /query/assist?q=TEXT&pos=CURSOR&mode=search|query and gets:
+ *
+ *   lql          whether TEXT is LQL (in the search box: "lql:" or the
+ *                pipe shorthand; on /query: always)
+ *   html         TEXT highlighted (liblql's lql-KIND classes)
+ *   completions  [{label, kind, detail, documentation, insert}] for the
+ *                word at CURSOR, replacing [from, to)
+ *   signature    {label, parameters, active, documentation} inside a call
+ *   diagnostic   {message, from, to, at_end} what preparing reports
+ *
+ * Positions are UTF-16 units, as browsers count. The analysis runs on the
+ * query lrs_lql_split() derives from TEXT (`search "gtk" | ...` for
+ * "gtk | ...") and is mapped back. Nothing runs and nothing leaves the
+ * server, so the route needs no rate limit beyond the query length cap.
+ */
+
+typedef struct
+{
+	guint  offset;      /* in the text */
+	guint  length;
+	const gchar *klass;
+} TextSpan;
+
+/* Highlighted HTML of @text, where @query (from lrs_lql_split) lines up
+ * with it from @text_start / @query_start; the diagnostic range, if any,
+ * gets the class lql-diag too. */
+static gchar *
+mapped_html(
+	LqlEnvironment  *env,
+	const gchar     *text,
+	const gchar     *query,
+	guint            text_start,
+	guint            query_start,
+	guint            diag_offset,
+	guint            diag_length
+){
+	g_autoptr(GPtrArray) spans = lql_highlight(env, query);
+	g_autoptr(GArray) mapped = g_array_new(FALSE, FALSE, sizeof(TextSpan));
+	GString *out = g_string_new(NULL);
+	gsize len = strlen(text);
+	const gchar *lead = text;
+	guint at = 0;
+	guint i;
+
+	/* the part before the mapped region: "lql:" and the shorthand's text */
+	while (g_ascii_isspace(*lead))
+		lead++;
+	if (text_start > 0) {
+		TextSpan span;
+
+		if (g_ascii_strncasecmp(lead, LRS_LQL_PREFIX, strlen(LRS_LQL_PREFIX)) == 0) {
+			span.offset = (guint)(lead - text);
+			span.length = (guint)strlen(LRS_LQL_PREFIX);
+			span.klass = "lql-keyword";
+			g_array_append_val(mapped, span);
+			lead += strlen(LRS_LQL_PREFIX);
+		}
+		while (g_ascii_isspace(*lead))
+			lead++;
+		if ((guint)(lead - text) < text_start) {
+			span.offset = (guint)(lead - text);
+			span.length = text_start - span.offset;
+			span.klass = "lql-text";
+			g_array_append_val(mapped, span);
+		}
+	}
+	for (i = 0; i < spans->len; i++) {
+		LqlHighlightSpan *s = g_ptr_array_index(spans, i);
+		TextSpan span;
+
+		if (s->offset < query_start)
+			continue;
+		span.offset = s->offset - query_start + text_start;
+		span.length = s->length;
+		if (span.offset + span.length > len)
+			continue;
+		span.klass = lql_highlight_kind_to_string(s->kind);
+		g_array_append_val(mapped, span);
+	}
+
+	for (i = 0; i < mapped->len; i++) {
+		TextSpan *span = &g_array_index(mapped, TextSpan, i);
+		g_autofree gchar *gap = NULL;
+		g_autofree gchar *body = NULL;
+		g_autofree gchar *chunk = NULL;
+		gboolean diag = diag_length > 0 && span->offset < diag_offset + diag_length &&
+		                diag_offset < span->offset + span->length;
+
+		if (span->offset < at)
+			continue;
+		gap = g_strndup(text + at, span->offset - at);
+		chunk = web_escape(gap);
+		g_string_append(out, chunk);
+		body = g_strndup(text + span->offset, span->length);
+		g_clear_pointer(&chunk, g_free);
+		chunk = web_escape(body);
+		g_string_append_printf(out, "<span class=\"%s%s%s\">%s</span>",
+		                       g_str_has_prefix(span->klass, "lql-") ? "" : "lql-", span->klass,
+		                       diag ? " lql-diag" : "", chunk);
+		at = span->offset + span->length;
+	}
+	{
+		g_autofree gchar *rest = g_strdup(text + at);
+		g_autofree gchar *chunk = web_escape(rest);
+
+		g_string_append(out, chunk);
+	}
+	return g_string_free(out, FALSE);
+}
+
+/**
+ * web_lql_highlight_html:
+ * @app: the application
+ * @text: LQL text (or search box text using "lql:" or the shorthand)
+ *
+ * Returns: (transfer full): @text as highlighted HTML, for <pre class="lql-code">
+ */
+gchar *
+web_lql_highlight_html(
+	WebApp       *app,
+	const gchar  *text
+){
+	LqlEnvironment *env = lrs_context_get_lql_environment(app->context);
+	g_autofree gchar *query = NULL;
+	guint text_start = 0;
+	guint query_start = 0;
+
+	(void)lrs_lql_split(env, text != NULL ? text : "", TRUE, &query, &text_start, &query_start);
+	return mapped_html(env, text != NULL ? text : "", query, text_start, query_start, 0, 0);
+}
+
+/* The argument labels of "name(a: T, b: U) -> R". */
+static void
+add_signature_parameters(
+	JsonBuilder  *b,
+	const gchar  *signature
+){
+	const gchar *open = signature != NULL ? strchr(signature, '(') : NULL;
+	const gchar *p;
+	const gchar *start;
+	gint depth = 0;
+
+	json_builder_begin_array(b);
+	if (open != NULL) {
+		start = open + 1;
+		for (p = start; *p != '\0'; p++) {
+			if (*p == '(' || *p == '[' || *p == '{')
+				depth++;
+			else if ((*p == ')' || *p == ']' || *p == '}') && depth > 0)
+				depth--;
+			else if (depth == 0 && (*p == ',' || *p == ')')) {
+				g_autofree gchar *label = g_strstrip(g_strndup(start, (gsize)(p - start)));
+
+				if (label[0] != '\0')
+					json_builder_add_string_value(b, label);
+				if (*p == ')')
+					break;
+				start = p + 1;
+			}
+		}
+	}
+	json_builder_end_array(b);
+}
+
+/* While a command is being typed after the last "|" ("gtk docs | fi"),
+ * the shorthand cannot be recognised yet; the editor treats it as LQL so
+ * the command completes. Same alignment as lrs_lql_split(). */
+static gboolean
+split_partial(
+	LqlEnvironment  *env,
+	const gchar     *text,
+	gchar          **out_query,
+	guint           *out_text_start,
+	guint           *out_query_start
+){
+	const gchar *pipe = strrchr(text, '|');
+	const gchar *p;
+	const gchar *word;
+	gsize word_len;
+	g_autofree gchar *left = NULL;
+	g_autofree gchar *quoted = NULL;
+	gboolean known = FALSE;
+
+	if (pipe == NULL)
+		return FALSE;
+	for (p = pipe + 1; *p == ' ' || *p == '\t'; p++)
+		;
+	word = p;
+	while (g_ascii_islower(*p) || g_ascii_isdigit(*p) || *p == '_')
+		p++;
+	word_len = (gsize)(p - word);
+	while (g_ascii_isspace(*p))
+		p++;
+	if (*p != '\0')
+		return FALSE;
+	left = g_strstrip(g_strndup(text, (gsize)(pipe - text)));
+	if (left[0] == '\0')
+		return FALSE;
+	/* a prefix of some command (or nothing yet after the "|") */
+	if (word_len == 0) {
+		known = TRUE;
+	} else {
+		g_autoptr(GPtrArray) commands = lql_environment_list_commands(env);
+		guint i;
+
+		for (i = 0; i < commands->len && !known; i++)
+			known = strncmp(lql_command_get_name(g_ptr_array_index(commands, i)), word, word_len) == 0;
+	}
+	if (!known)
+		return FALSE;
+	quoted = lrs_lql_quote(left);
+	*out_query = g_strdup_printf("%s %s %s", LRS_LQL_SEARCH_COMMAND, quoted, pipe);
+	*out_text_start = (guint)(pipe - text);
+	*out_query_start = (guint)(strlen(LRS_LQL_SEARCH_COMMAND) + 1 + strlen(quoted) + 1);
+	return TRUE;
+}
+
+static HtmxResponse *
+handle_assist(
+	HtmxRequest  *request,
+	GHashTable   *params,
+	gpointer      user_data
+){
+	WebApp *app = user_data;
+	LqlEnvironment *env;
+	const gchar *q = htmx_request_get_query_param(request, "q");
+	const gchar *pos_text = htmx_request_get_query_param(request, "pos");
+	gboolean query_mode = g_strcmp0(htmx_request_get_query_param(request, "mode"), "query") == 0;
+	g_autoptr(JsonBuilder) b = json_builder_new();
+	g_autoptr(GPtrArray) diagnostics = NULL;
+	g_autoptr(GPtrArray) items = NULL;
+	g_autoptr(LqlFunction) function = NULL;
+	g_autofree gchar *query = NULL;
+	g_autofree gchar *html = NULL;
+	LqlDiagnostic *diagnostic = NULL;
+	guint text_start = 0;
+	guint query_start = 0;
+	guint cursor;
+	guint query_cursor = 0;
+	guint argument = 0;
+	gboolean mapped_cursor;
+	guint diag_offset = 0;
+	guint diag_length = 0;
+	gboolean diag_at_end = FALSE;
+	guint i;
+
+	(void)params;
+	if (!lrs_config_get_bool(web_app_config(app), "lql.enabled"))
+		return web_json_error(403, "forbidden", "LQL is disabled on this server (lql.enabled)");
+	if (q == NULL)
+		q = "";
+	if ((gint64)strlen(q) > lrs_config_get_int(web_app_config(app), "lql.max_query_chars"))
+		return web_json_error(413, "too_large", "the query is longer than lql.max_query_chars");
+	env = lrs_context_get_lql_environment(app->context);
+
+	/* not LQL (a plain search): say so and nothing else */
+	if (!lrs_lql_split(env, q, query_mode, &query, &text_start, &query_start) &&
+	    !split_partial(env, q, &query, &text_start, &query_start)) {
+		json_builder_begin_object(b);
+		json_builder_set_member_name(b, "lql");
+		json_builder_add_boolean_value(b, FALSE);
+		json_builder_end_object(b);
+		{
+			g_autoptr(JsonNode) root = json_builder_get_root(b);
+
+			return web_json_response(root, 200);
+		}
+	}
+	cursor = lql_text_utf16_to_offset(q, pos_text != NULL ? (guint)g_ascii_strtoull(pos_text, NULL, 10)
+	                                                      : (guint)G_MAXINT);
+	/* "lql: plain words" lines nothing up: no completions there */
+	mapped_cursor = cursor >= text_start &&
+	                !(query_start > 0 && query_start >= strlen(query) && text_start >= strlen(q));
+	if (mapped_cursor)
+		query_cursor = MIN(cursor - text_start + query_start, (guint)strlen(query));
+
+	/* what preparing the query reports, placed in the text */
+	diagnostics = lql_assist_diagnose(env, query, NULL);
+	if (diagnostics->len > 0) {
+		diagnostic = g_ptr_array_index(diagnostics, 0);
+		{
+			gsize trimmed = strlen(query);
+
+			while (trimmed > 0 && g_ascii_isspace(query[trimmed - 1]))
+				trimmed--;
+			/* "expected ..., found end of query" while typing */
+			diag_at_end = diagnostic->offset >= trimmed && diagnostic->length == 0;
+		}
+		if (diagnostic->offset >= query_start) {
+			diag_offset = diagnostic->offset - query_start + text_start;
+			diag_length = diagnostic->length;
+		} else {
+			diag_offset = text_start;
+			diag_length = 0;
+		}
+		diag_offset = MIN(diag_offset, (guint)strlen(q));
+	}
+	html = mapped_html(env, q, query, text_start, query_start, diag_offset, diag_at_end ? 0 : diag_length);
+	if (mapped_cursor) {
+		items = lql_assist_complete(env, query, query_cursor);
+		function = lql_assist_signature(env, query, query_cursor, &argument);
+	}
+
+	json_builder_begin_object(b);
+	json_builder_set_member_name(b, "lql");
+	json_builder_add_boolean_value(b, TRUE);
+	json_builder_set_member_name(b, "html");
+	json_builder_add_string_value(b, html);
+
+	/* completions: one replaced range for all */
+	json_builder_set_member_name(b, "completions");
+	json_builder_begin_array(b);
+	for (i = 0; items != NULL && i < items->len && i < 60; i++) {
+		LqlCompletion *item = g_ptr_array_index(items, i);
+
+		json_builder_begin_object(b);
+		json_builder_set_member_name(b, "label");
+		json_builder_add_string_value(b, item->label);
+		json_builder_set_member_name(b, "kind");
+		json_builder_add_string_value(b, lql_completion_kind_to_string(item->kind));
+		json_builder_set_member_name(b, "detail");
+		if (item->detail != NULL)
+			json_builder_add_string_value(b, item->detail);
+		else
+			json_builder_add_null_value(b);
+		json_builder_set_member_name(b, "documentation");
+		if (item->documentation != NULL)
+			json_builder_add_string_value(b, item->documentation);
+		else
+			json_builder_add_null_value(b);
+		json_builder_set_member_name(b, "insert");
+		json_builder_add_string_value(b, item->insert_text);
+		json_builder_end_object(b);
+	}
+	json_builder_end_array(b);
+	{
+		guint from = cursor;
+		guint to = cursor;
+
+		if (items != NULL && items->len > 0) {
+			LqlCompletion *first = g_ptr_array_index(items, 0);
+
+			if (first->offset >= query_start) {
+				from = first->offset - query_start + text_start;
+				to = from + first->length;
+			}
+		}
+		json_builder_set_member_name(b, "from");
+		json_builder_add_int_value(b, lql_text_offset_to_utf16(q, from));
+		json_builder_set_member_name(b, "to");
+		json_builder_add_int_value(b, lql_text_offset_to_utf16(q, to));
+	}
+
+	/* signature help */
+	json_builder_set_member_name(b, "signature");
+	if (function != NULL) {
+		const gchar *signature = lql_function_get_signature(function) != NULL
+			? lql_function_get_signature(function) : lql_function_get_name(function);
+
+		json_builder_begin_object(b);
+		json_builder_set_member_name(b, "label");
+		json_builder_add_string_value(b, signature);
+		json_builder_set_member_name(b, "parameters");
+		add_signature_parameters(b, signature);
+		json_builder_set_member_name(b, "active");
+		json_builder_add_int_value(b, argument);
+		json_builder_set_member_name(b, "documentation");
+		if (lql_function_get_description(function) != NULL)
+			json_builder_add_string_value(b, lql_function_get_description(function));
+		else
+			json_builder_add_null_value(b);
+		json_builder_end_object(b);
+	} else {
+		json_builder_add_null_value(b);
+	}
+
+	/* the diagnostic */
+	json_builder_set_member_name(b, "diagnostic");
+	if (diagnostic != NULL) {
+		json_builder_begin_object(b);
+		json_builder_set_member_name(b, "message");
+		json_builder_add_string_value(b, diagnostic->message);
+		json_builder_set_member_name(b, "from");
+		json_builder_add_int_value(b, lql_text_offset_to_utf16(q, diag_offset));
+		json_builder_set_member_name(b, "to");
+		json_builder_add_int_value(b, lql_text_offset_to_utf16(q, MIN(diag_offset + diag_length, (guint)strlen(q))));
+		json_builder_set_member_name(b, "at_end");
+		json_builder_add_boolean_value(b, diag_at_end);
+		json_builder_end_object(b);
+	} else {
+		json_builder_add_null_value(b);
+	}
+	json_builder_end_object(b);
+	{
+		g_autoptr(JsonNode) root = json_builder_get_root(b);
+
+		return web_json_response(root, 200);
+	}
+}
+
+/* GET /api/v1/query/environment: the lql-environment/1 description, for
+ * lql-language-server and `libresearch --server ... query --describe`. */
+static HtmxResponse *
+handle_environment(
+	HtmxRequest  *request,
+	GHashTable   *params,
+	gpointer      user_data
+){
+	WebApp *app = user_data;
+	g_autofree gchar *json = NULL;
+	HtmxResponse *response;
+
+	(void)request;
+	(void)params;
+	if (!lrs_config_get_bool(web_app_config(app), "lql.enabled"))
+		return web_json_error(403, "forbidden", "LQL is disabled on this server (lql.enabled)");
+	json = lql_environment_describe(lrs_context_get_lql_environment(app->context));
+	response = htmx_response_new_with_content(json);
+	htmx_response_set_content_type(response, "application/json; charset=utf-8");
+	htmx_response_add_header(response, "Cache-Control", "no-store");
+	return response;
+}
+
 /**
  * web_query_redirect:
  * @app: the application
@@ -562,13 +1016,15 @@ web_query_redirect(
  * @app: the application
  * @router: the router
  *
- * Adds /api/v1/query and /query.
+ * Adds /api/v1/query, /api/v1/query/environment, /query and /query/assist.
  */
 void
 web_query_register(
 	WebApp      *app,
 	HtmxRouter  *router
 ){
+	htmx_router_get(router, "/api/v1/query/environment", handle_environment, app);
 	htmx_router_get(router, "/api/v1/query", handle_api_query, app);
+	htmx_router_get(router, "/query/assist", handle_assist, app);
 	htmx_router_get(router, "/query", handle_query_page, app);
 }

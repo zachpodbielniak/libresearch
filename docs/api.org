@@ -4,7 +4,7 @@
 #+categories: libresearch documentation
 #+created: 2026-10-28T00:00:00-04:00
 #+updated: 2026-11-01T00:00:00-04:00
-#+version: 0.6.0
+#+version: 0.6.3
 
 * Overview
 =libresearchd= serves a versioned REST API under =/api/v1=, a SearXNG-compatible endpoint at =/search?format=json=, and the HTML interface. The machine-readable description is =GET /api/v1/openapi.yaml= (OpenAPI 3.1).
@@ -97,6 +97,15 @@ The document (=libresearch.search/1=, also =libresearch schema search=):
 =hidden= lists results a result filter hid (the =decide= module's off-topic results, [[file:decide.org][decide.org]]), best first, with the same members as =results= plus =hidden_by= (who hid it); it is empty without such a filter and does not count toward the page size. =extra.relevance= on a hidden result is the reason.
 
 =extra= carries engine-specific facts as strings (=stars=, =language=, =version=, =downloads=, =duration=, =views=, =license=, =points=, …).
+
+** GET /api/v1/query/environment
+The =lql-environment/1= description of this instance's LQL environment: commands, the =search= source command with its parameters and columns, sources (such as =personal_index=), functions with their signatures (the search predicates and active modules' functions included) and constants. =lql-language-server --environment-command= and =libresearch --server URL query --describe= read it. =403= when =lql.enabled= is false.
+#+begin_src sh
+curl -s http://127.0.0.1:8087/api/v1/query/environment > ~/.config/lql/libresearch.json
+#+end_src
+
+** GET /query/assist (the web editor)
+Not part of the versioned API (it answers the browser's editor, needs no token and has no rate limit): highlighted HTML, completions, signature help and the first diagnostic for =q= at =pos= (UTF-16 units) in =mode= =search= or =query=. The fields are in [[file:lql.org][lql.org]] ("Editing LQL").
 
 ** GET /api/v1/query
 Runs an LQL query ([[file:lql.org][lql.org]]) and answers its rows. The query is normalised like everywhere LQL is expected: a query starting with a source runs as written, and the pipe shorthand (=gtk docs | filter ...=) and =lql:= work too.

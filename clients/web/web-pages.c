@@ -104,7 +104,9 @@ web_page_close(
  * The search form; @category keeps the active tab on submit. The box is a
  * one-row textarea so LQL can span lines: app.js makes Enter submit and
  * Shift+Enter add a line, grows the box with its text, and the corner
- * handle resizes it. Without JavaScript the Search button submits.
+ * handle resizes it. Without JavaScript the Search button submits. When
+ * the text is LQL ("lql:" or the pipe shorthand) app.js highlights it in
+ * the overlay <pre> and completes it from /query/assist.
  */
 static void
 search_form(
@@ -118,6 +120,7 @@ search_form(
 
 	g_string_append_printf(out,
 		"<form class=\"searchbox\" action=\"/search\" method=\"get\" role=\"search\">"
+		"<div class=\"lql-input\">"
 		"<textarea name=\"q\" rows=\"1\" placeholder=\"Search\xe2\x80\xa6 (Shift+Enter for a new line)\" "
 		"aria-label=\"Search\" autocomplete=\"off\" spellcheck=\"false\" enterkeyhint=\"search\"%s",
 		autofocus ? " autofocus" : "");
@@ -127,6 +130,7 @@ search_form(
 			"hx-target=\"#suggestions\" hx-swap=\"innerHTML\"");
 	g_string_append_printf(out,
 		">%s</textarea>"
+		"<pre class=\"lql-code lql-overlay\" aria-hidden=\"true\"></pre></div>"
 		"<input type=\"hidden\" name=\"category\" value=\"%s\">"
 		"<button type=\"submit\">Search</button>"
 		"<ul id=\"suggestions\" class=\"suggestions\" role=\"listbox\"></ul>"
@@ -774,7 +778,9 @@ handle_autocomplete(
 	SoupServerMessage *message = htmx_request_get_message(request);
 
 	(void)params;
-	if (q == NULL || strlen(q) < 2) {
+	/* LQL is completed by /query/assist, never sent to a suggestion service */
+	if (q == NULL || strlen(q) < 2 ||
+	    lrs_lql_detect(lrs_context_get_lql_environment(app->context), q, NULL)) {
 		HtmxResponse *response = htmx_response_new_with_content("");
 
 		htmx_response_set_content_type(response, "text/html; charset=utf-8");

@@ -361,6 +361,12 @@ web_theme_names(
 );
 
 /* web-query.c */
+gchar *
+web_lql_highlight_html(
+	WebApp       *app,
+	const gchar  *text
+);
+
 HtmxResponse *
 web_query_redirect(
 	WebApp       *app,

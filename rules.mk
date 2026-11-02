@@ -95,7 +95,10 @@ $(HTMX_GLIB_LIB):
 $(CRISPY_LIB):
 	@test -f $(CRISPY_DIR)/Makefile || { echo "deps/crispy missing: run 'git submodule update --init'"; exit 1; }
 	$(Q)$(MAKE) --no-print-directory -C $(CRISPY_DIR) DEBUG=$(DEBUG) lib
-$(LQL_LIB):
+# liblql is rebuilt when its sources change (a submodule bump), so the
+# headers libresearch compiles against always match the archive it links
+LQL_SOURCES := $(wildcard $(LQL_DIR)/src/*.[ch] $(LQL_DIR)/src/*/*.[ch] $(LQL_DIR)/config.mk)
+$(LQL_LIB): $(LQL_SOURCES)
 	@test -f $(LQL_DIR)/Makefile || { echo "deps/libre-query-language missing: run 'git submodule update --init'"; exit 1; }
 	$(Q)$(MAKE) --no-print-directory -C $(LQL_DIR) DEBUG=$(DEBUG) lib
 $(AI_GLIB_LIB):

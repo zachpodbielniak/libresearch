@@ -80,6 +80,7 @@ typedef struct
 	gboolean    no_infobox;
 	gboolean    fzf;
 	gboolean    explain;
+	gboolean    describe;
 	/* fetch */
 	gint        max_chars;
 	gboolean    archive;
@@ -135,6 +136,8 @@ static GOptionEntry search_entries[] = {
 	  "Pick results in fzf (Tab marks several) and print the picked pages' text", NULL },
 	{ "explain", 'x', 0, G_OPTION_ARG_NONE, &opt.explain,
 	  "LQL: print the plan (each engine's translated query) instead of running it", NULL },
+	{ "describe", 0, 0, G_OPTION_ARG_NONE, &opt.describe,
+	  "LQL: print this instance's query environment as JSON (for lql-language-server) and exit", NULL },
 	{ NULL }
 };
 
@@ -173,7 +176,8 @@ static const Command commands[] = {
 	  "  libresearch query 'search \"yaml parser\", category: CODE | filter extra.stars > 100 | sort extra.stars DESC'\n"
 	  "  libresearch query -f csv 'search \"fedora 44\", category: NEWS | filter published >= now() - 7d'\n"
 	  "  libresearch query 'search \"glib\" | summarize count(), by: {host} | sort `count()` DESC | limit 10'\n"
-	  "  libresearch search 'gobject signals | filter site(\"docs.gtk.org\")'   # pipe shorthand\n" },
+	  "  libresearch search 'gobject signals | filter site(\"docs.gtk.org\")'   # pipe shorthand\n"
+	  "  libresearch query --describe > ~/.config/lql/libresearch.json  # for lql-language-server\n" },
 	{ "fetch", "URL", "Fetch a page and print its readable text (SSRF-guarded)", FALSE, TRUE,
 	  "  libresearch fetch https://docs.gtk.org/gobject/concepts.html\n"
 	  "  libresearch fetch --json -m 4000 https://example.org/article\n"
@@ -911,6 +915,40 @@ print_query_result(
 	return result->table != NULL && lql_table_get_n_rows(result->table) > 0 ? EXIT_OK : EXIT_NO_RESULTS;
 }
 
+/* libresearch query --describe: the environment as lql-environment/1 JSON,
+ * locally or from the --server's /api/v1/query/environment. */
+static gint
+describe_environment(
+	LrsContext  *context
+){
+	g_autoptr(GError) error = NULL;
+
+	if (context == NULL && remote_server() != NULL) {
+		g_autoptr(JsonNode) doc = remote_get("/api/v1/query/environment", &error);
+		g_autofree gchar *text = NULL;
+
+		if (doc == NULL)
+			return report_error(error, exit_code_for(error));
+		text = lrs_json_to_string(doc, TRUE);
+		print_text(text);
+		return EXIT_OK;
+	} else {
+		g_autoptr(LrsContext) owned = NULL;
+		g_autofree gchar *json = NULL;
+		gint code = 0;
+
+		if (context == NULL) {
+			owned = build_context(&code);
+			if (owned == NULL)
+				return code;
+			context = owned;
+		}
+		json = lql_environment_describe(lrs_context_get_lql_environment(context));
+		print_text(json);
+		return EXIT_OK;
+	}
+}
+
 /* libresearch query 'LQL': in-process in @context (or a new one), or on
  * the --server through /api/v1/query. The search options are the defaults
  * of every search the query runs. */
@@ -922,6 +960,8 @@ cmd_query(
 	g_autoptr(GError) error = NULL;
 	g_autoptr(LrsLqlResult) result = NULL;
 
+	if (opt.describe)
+		return describe_environment(context);
 	if (text == NULL || text[0] == '\0') {
 		g_printerr("libresearch: query needs an LQL query (try `libresearch help query`)\n");
 		return EXIT_USAGE;

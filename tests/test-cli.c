@@ -526,6 +526,12 @@ test_query(
 	g_assert_cmpint(run(NULL, NULL, "-c", f->config, "query", "--fields", "nope",
 	                    "search \"q\", engines: [\"fake\"]", NULL), ==, 2);
 
+	/* --describe: the environment for lql-language-server */
+	g_assert_cmpint(run(&out, NULL, "-c", f->config, "query", "--describe", NULL), ==, 0);
+	g_assert_true(g_str_has_prefix(out, "{\n  \"schema\": \"lql-environment/1\""));
+	g_assert_nonnull(strstr(out, "\"name\": \"search\", \"parameters\""));
+	g_clear_pointer(&out, g_free);
+
 	/* --server: /api/v1/query, the same rows */
 	config = lrs_context_load_config(f->config, NULL, &error);
 	g_assert_no_error(error);
@@ -550,6 +556,11 @@ test_query(
 	g_clear_pointer(&out, g_free);
 	g_assert_cmpint(run(NULL, &err, "--server", base, "query", "search \"q\" | filter (", NULL), ==, 2);
 	g_assert_nonnull(strstr(err, "expected"));
+	g_clear_pointer(&err, g_free);
+	g_assert_cmpint(run(&out, NULL, "--server", base, "query", "--describe", NULL), ==, 0);
+	g_assert_nonnull(strstr(out, "lql-environment/1"));
+	g_assert_nonnull(strstr(out, "\"search\""));
+	g_clear_pointer(&out, g_free);
 	web_app_free(app);
 }
 

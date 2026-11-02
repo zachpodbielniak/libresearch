@@ -56,3 +56,7 @@ lenses:
   rewrite: { reddit.com: old.reddit.com, twitter.com: nitter.example.org }  # exact or www. host only
 ```
 Visitors add personal blocks on `/settings` (cookie, ≤64 domains; never affects others). Domains are normalized (`*.www.Example.org/` → `example.org`). Module `LrsResultFilter`s run after the lens.
+
+## LQL highlighting
+
+LQL text (search box, `/query`, examples) is coloured by `--lql-*` variables, one per token kind (`--lql-command`, `--lql-function`, `--lql-string`, `--lql-pipe`, ...), which `main.css` maps onto palette roles (mauve, blue, green, sapphire, ...). Themes need nothing extra; to restyle a kind set its variable in the theme selector, e.g. `:root[data-theme="x"] { --lql-pipe: var(--peach); }`.

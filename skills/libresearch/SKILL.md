@@ -57,6 +57,7 @@ libresearch is a private metasearch engine written in C on GLib/GObject. It quer
    - Filters right after `search` become each engine's own operators (`site:`, `-site:`, quotes, `stars:>100`, ...); whatever an engine cannot express is checked locally, so every engine gives correct rows.
    - Model functions (`ai_summarize`, `ai_ask`, `decide_relevance`, ...) take at most `lql.max_model_rows` rows: put `limit` first. They refuse confidential searches; never route those rows to a model another way.
    - For the language itself (commands, functions, syntax, NULL, errors) use the `/lql` skill; this skill covers only libresearch's additions.
+   - Check a query before running it: `lql --check --environment-command 'libresearch query --describe' 'LQL'` (exit 2 with a caret under the problem). Editors: `lql-language-server --environment-command 'libresearch query --describe'` (references/lql.md, "Editing").
 
 3. **Over HTTP**, use the REST API ([references/api.md](references/api.md)):
    ```bash

@@ -215,6 +215,13 @@ web_themes_load(
 		g_string_append(css, g_hash_table_lookup(app->themes, g_ptr_array_index(names, i)));
 		g_string_append_c(css, '\n');
 	}
+	/* LQL syntax highlighting: liblql's rules, coloured by --lql-* (main.css
+	 * maps those onto the theme palette, so every theme applies) */
+	{
+		g_autofree gchar *lql_css = lql_highlight_get_css(NULL);
+
+		g_string_append(css, lql_css);
+	}
 	/* modules' own markup styles (LrsWebExtension) */
 	web_ext_append_css(css, app);
 	g_free(app->themes_css);

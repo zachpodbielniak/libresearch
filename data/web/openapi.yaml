@@ -175,6 +175,25 @@ paths:
         "400": { $ref: "#/components/responses/Error" }
         "401": { $ref: "#/components/responses/Error" }
         "429": { $ref: "#/components/responses/Error" }
+  /api/v1/query/environment:
+    get:
+      summary: The lql-environment/1 description of this instance's LQL environment (for lql-language-server)
+      responses:
+        "200":
+          description: commands, source commands with parameters and columns, sources, functions, constants
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  schema: { type: string, enum: ["lql-environment/1"] }
+                  commands: { type: array, items: { type: object } }
+                  source_commands: { type: array, items: { type: object } }
+                  sources: { type: array, items: { type: object } }
+                  functions: { type: array, items: { type: object } }
+                  constants: { type: array, items: { type: object } }
+        "403":
+          description: lql.enabled is false
   /api/v1/query:
     get:
       summary: Run an LQL query over search results (docs/lql.org)
