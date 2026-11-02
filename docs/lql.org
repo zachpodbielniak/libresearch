@@ -4,7 +4,7 @@
 #+categories: libresearch documentation
 #+created: 2026-11-01T00:00:00-04:00
 #+updated: 2026-11-01T00:00:00-04:00
-#+version: 0.6.1
+#+version: 0.6.3
 
 * Overview
 LQL (libre query language) is a pipeline query language: a source produces rows, and each =|= stage filters, reshapes, sorts or summarizes them. The language, its built-in commands and functions, and the =lql= program live in their own library, =deps/libre-query-language= (=liblql-1.0=), which knows nothing about search. Its documentation is in that repository's =docs/= tree; this file covers what libresearch adds:
@@ -276,6 +276,59 @@ if (result == NULL) {
 - =lrs_lql_search_columns()=, =lrs_lql_search_table_new()= and =lrs_lql_search_row()= build rows identical to the =search= source's, for sources of results.
 
 See [[file:library-api.org][library-api.org]] for the full list, and the LQL repository's =docs/embedding/= for sources, functions, commands and the executor.
+
+* Editing LQL: highlighting, completion, editors
+** In the browser
+The search box (home and results pages) and the editor on =/query= highlight LQL as it is typed and complete it. In the search box this starts as soon as the text is LQL: =lql:=, or the pipe shorthand (also while the command after the last =|= is half typed, so =gtk docs | fi= already completes); plain searches stay plain and keep their search suggestions, and LQL is never sent to the suggestion service.
+
+- *Highlighting.* A =<pre>= over the text area shows the text highlighted with liblql's classes (=lql-command=, =lql-function=, =lql-string=, ...); the text area's own text is transparent, so editing, selection and undo are the browser's. Each keystroke shows the plain text at once and the colours arrive a moment later.
+- *Completion.* A popup under the caret lists candidates with a kind badge (=cmd=, =fn=, =fld=, =param=, =const=, =kw=, =type=, =src=), their signature or type, and the selected one's documentation: commands at a stage's start (sources first), the =search= parameters after a comma, fields of the rows, functions (in a =filter=, Boolean predicates such as =site()= first), constants. It opens while a word is typed and after =|=, =(=, =,=, =.= or a stage's command; =Ctrl+Space= opens it anywhere.
+- *Keys.* =Up= / =Down= (or =Ctrl+P= / =Ctrl+N=) move, =Enter= or =Tab= accept, =Esc= closes; with the popup closed =Enter= searches (=Shift+Enter= adds a line) and on =/query= =Ctrl+Enter= runs.
+- *Signature help.* Inside a call the popup's first line is the function's signature with the current argument in bold.
+- *Problems.* The query's first problem is underlined in the text (and, on =/query=, explained in the line under the editor); "expected ..., found end of query" while typing is not shown.
+- Without JavaScript all of this is absent and the text areas work as plain inputs.
+
+The browser asks =GET /query/assist?q=TEXT&pos=CURSOR&mode=search|query= (positions in UTF-16 units, as browsers count). The answer:
+| Field         | Meaning                                                                                     |
+|---------------+---------------------------------------------------------------------------------------------|
+| =lql=         | whether TEXT is LQL (in =search= mode: =lql:= or the shorthand); nothing else when =false= |
+| =html=        | TEXT highlighted                                                                            |
+| =completions= | =[{label, kind, detail, documentation, insert}]=, at most 60, in display order             |
+| =from=, =to=  | the range every completion replaces (the word typed so far)                                 |
+| =signature=   | ={label, parameters, active, documentation}= inside a call, else =null=                    |
+| =diagnostic=  | ={message, from, to, at_end}= or =null=                                                    |
+The analysis runs on the query =lrs_lql_split()= derives from TEXT (for the shorthand, =search "TEXT" | ...=) and is mapped back; nothing runs and nothing leaves the server. The route is not rate limited (a text is capped at =lql.max_query_chars=; longer is =413=) and answers =403= when =lql.enabled= is false.
+
+** Theming
+Highlighting colours follow the theme. liblql's stylesheet (appended to =/static/themes.css=) colours each token kind with a variable, and =main.css= maps the variables onto the theme palette:
+| Variable                | Palette role | Variable              | Palette role |
+|-------------------------+--------------+-----------------------+--------------|
+| =--lql-command=         | mauve        | =--lql-string=        | green        |
+| =--lql-source=          | pink         | =--lql-number=        | peach        |
+| =--lql-function=        | blue         | =--lql-duration=      | flamingo     |
+| =--lql-keyword=         | red          | =--lql-operator=      | sky          |
+| =--lql-constant=        | peach        | =--lql-pipe=          | sapphire     |
+| =--lql-type=            | yellow       | =--lql-punctuation=   | overlay2     |
+| =--lql-field=           | text         | =--lql-comment=       | overlay1     |
+| =--lql-parameter-name=  | teal         | =--lql-error=         | red          |
+| =--lql-parameter=       | maroon       | =--lql-font=          | the monospace font |
+A theme may set any =--lql-*= variable in its own selector to restyle one kind (see [[file:themes.org][themes.org]]).
+
+** In an editor: lql-language-server
+liblql ships =lql-language-server= (built and installed from the libre-query-language repository: =make lsp=, =make install=). It knows the built-ins; libresearch's =search= source, predicates, constants and active modules' functions come from a description:
+#+begin_src sh
+libresearch query --describe > ~/.config/lql/libresearch.json     # or: --server URL query --describe
+lql-language-server --environment ~/.config/lql/libresearch.json
+lql-language-server --environment-command 'libresearch query --describe'
+#+end_src
+The description (=lql-environment/1= JSON) is also served at =GET /api/v1/query/environment=. The server gives diagnostics, completion, hover, signature help and semantic tokens. For Emacs (eglot), with files named =*.lql=:
+#+begin_src elisp
+(define-derived-mode lql-mode prog-mode "LQL")
+(add-to-list 'auto-mode-alist '("\\.lql\\'" . lql-mode))
+(add-to-list 'eglot-server-programs
+             '(lql-mode "lql-language-server" "--environment-command" "libresearch query --describe"))
+#+end_src
+A saved query runs with =libresearch query "$(< query.lql)"=. =lql --highlight= and =lql --check --environment-command 'libresearch query --describe' QUERY= do the same from a shell; see the libre-query-language docs (=docs/editor/=).
 
 * Recipes
 #+begin_src sh

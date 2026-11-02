@@ -138,6 +138,17 @@ libresearch query 'gtk list view | limit 10 | fields title, url, rel = decide_re
 curl -fsSG "$S/api/v1/query" --data-urlencode 'q=search "glib", category: CODE | filter extra.stars > 100' -d format=jsonl
 ```
 
+## Editing: browser and editors
+
+- **Browser:** the search box and `/query` highlight LQL as you type and complete it in a popup (`Ctrl+Space`; `Enter`/`Tab` accept, `Esc` closes); signature help inside calls; the first problem is underlined. Backed by `GET /query/assist?q=&pos=&mode=search|query` (UTF-16 positions; fields `lql`, `html`, `completions`, `from`, `to`, `signature`, `diagnostic`).
+- **Colours** follow the theme: `--lql-*` variables (one per token kind) mapped onto the palette in `main.css`.
+- **Editors:** `lql-language-server` (from libre-query-language, `make lsp`) learns libresearch's environment from a description:
+  ```bash
+  libresearch query --describe > ~/.config/lql/libresearch.json   # or GET /api/v1/query/environment
+  lql-language-server --environment-command 'libresearch query --describe'
+  ```
+- **Shell:** `lql --check --environment-command 'libresearch query --describe' 'search "x" | filter site("y")'` validates a query (exit 2 with a caret); `lql --highlight` colours one.
+
 ## Configuration
 
 `lql.enabled` (true), `lql.max_query_chars` (4096), `lql.max_stages` (32), `lql.max_rows` (10000), `lql.max_model_rows` (20), `lql.timeout_ms` (30000), `rate_limit.query_per_minute` (10). Engine operators: [engines-yaml.md](engines-yaml.md). Functions in modules: [plugins.md](plugins.md).

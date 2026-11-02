@@ -4,7 +4,7 @@
 #+categories: libresearch documentation
 #+created: 2026-10-28T00:00:00-04:00
 #+updated: 2026-11-01T00:00:00-04:00
-#+version: 0.6.0
+#+version: 0.6.3
 
 * Overview
 =libresearch COMMAND [OPTIONS] [ARGS]=. Every command runs in-process by default, building the same engine stack =libresearchd= uses from the same configuration. With =--server URL= (or =LIBRESEARCH_SERVER=) it calls a running =libresearchd= instead and prints exactly what the local run would.
@@ -113,6 +113,13 @@ libresearch query 'gtk docs | filter intitle("list")'      # the pipe shorthand 
 - *With =--server=* the query goes to =/api/v1/query= with =explain= and the search options =-C=, =-e=, =-t=, =-l=, =--safesearch=, =--no-cache=, =-p= and =-n=; =--fields= and the format are applied locally to the returned document, so the output is the same as a local run.
 - =--fzf= is refused: it picks search results; use =search --fzf=.
 - With =lql.enabled: false= the command fails (exit 2).
+
+** query --describe
+=libresearch query --describe= prints this installation's LQL environment as =lql-environment/1= JSON (with =--server URL=, the server's, from =/api/v1/query/environment=): the =search= source and its parameters and columns, the predicates, constants and active modules' functions. Editors give it to =lql-language-server= so =.lql= files complete and check like the web editor:
+#+begin_src sh
+libresearch query --describe > ~/.config/lql/libresearch.json
+lql-language-server --environment-command 'libresearch query --describe'
+#+end_src
 
 ** fetch URL
 Fetches a page through the SSRF guard and prints its readable text: title, URL, then paragraphs (navigation, scripts, forms and hidden elements removed).

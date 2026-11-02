@@ -3,8 +3,8 @@
 #+authors: Zach Podbielniak
 #+categories: libresearch documentation
 #+created: 2026-10-28T00:00:00-04:00
-#+updated: 2026-10-28T00:00:00-04:00
-#+version: 0.1.0
+#+updated: 2026-11-01T00:00:00-04:00
+#+version: 0.6.3
 
 * Overview
 A theme is a set of colour values; the layout (=data/web/main.css=) only ever uses those values. The page carries the visitor's choice as =<html data-theme="NAME" data-accent="ACCENT">=, set on the server from the preferences cookie, so there is no flash of the wrong theme and no script is needed.
@@ -43,6 +43,12 @@ A theme defines 26 roles (the Catppuccin role names) inside one selector:
 How the layout uses them: =base= page, =mantle= bars and cards, =surface0/1= inputs and borders, =text= / =subtext*= / =overlay*= text in decreasing emphasis, =blue= result links, =lavender= visited links, =green= / =peach= / =red= / =yellow= engine states, =crust= text on accent buttons.
 
 Everything accent-coloured is derived from =--accent= with =color-mix()=, so a theme never sets it: the glow behind the top of the page (=--glow=), the active tab and agreeing engine chips (=--accent-soft=), their outlines (=--accent-line=), and the highlighted query words in snippets: =--mark-text= (text pulled 60% toward the accent, so it is light on dark themes and deep on light ones), =--mark-bg= (a 22% accent wash) and =--mark-line= (an accent underline). A theme can still override any of these in its own selector, for example a stronger =--glow= for a light theme.
+
+* LQL highlighting
+LQL in the search box, the =/query= editor and examples is coloured by =--lql-*= variables (=--lql-command=, =--lql-function=, =--lql-string=, ... one per token kind; [[file:lql.org][lql.org]] lists them) which =main.css= maps onto the palette roles, so a new theme needs nothing extra. To restyle one kind, set its variable in the theme's selector:
+#+begin_src css
+:root[data-theme="my-theme"] { --lql-pipe: var(--peach); --lql-command: var(--blue); }
+#+end_src
 
 * Page layout
 - *One centred column:* the top bar, the category tabs, the results and the settings page share one column, =--page-width= (76rem) wide and centred on wide screens. =--gutter= is the side padding that puts the bars' contents on the same left edge as the results. Below 62rem the infobox moves above the results and the column fills the screen.
