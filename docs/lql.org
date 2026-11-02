@@ -167,7 +167,7 @@ Each engine line is the ={query}= it would receive; =[checked locally: ...]= lis
 | REST               | =GET /api/v1/query?q=LQL[&explain=1][&format=...][&fields=a,b]=                            |
 | web                | the =/query= page; the search box sends =lql: ...= and the shorthand there                 |
 
-*Multi-line queries in the browser.* The search box (home and results pages) is a one-row text area: =Enter= searches, =Shift+Enter= adds a line, it grows with the text, and its bottom-right corner drags it larger or smaller (it then keeps that size). Text that looks like LQL switches to a monospace face. On =/query=, =Ctrl+Enter= runs the editor. Without JavaScript the box still submits with the Search button.
+*Multi-line queries in the browser.* The search box (home and results pages) is a one-row text area: =Enter= searches, =Shift+Enter= adds a line, it grows with the text, and its bottom-right corner drags it taller or shorter (it then keeps that height). Text that looks like LQL switches to a monospace face. On =/query=, =Ctrl+Enter= runs the editor. Without JavaScript the box still submits with the Search button.
 
 *The pipe shorthand.* =TEXT | COMMAND ...= becomes =search "TEXT" | COMMAND ...= when =COMMAND= is a known, non-source command (=filter=, =fields=, =sort=, =limit=, =summarize=, ...). =rock | roll= and =a|b= stay plain searches. Bangs work in TEXT: =!gh yaml | filter extra.stars > 10=.
 
