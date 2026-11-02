@@ -822,7 +822,11 @@ handle_assist(
 		json_builder_set_member_name(b, "lql");
 		json_builder_add_boolean_value(b, FALSE);
 		json_builder_end_object(b);
-		return web_json_response(json_builder_get_root(b), 200);
+		{
+			g_autoptr(JsonNode) root = json_builder_get_root(b);
+
+			return web_json_response(root, 200);
+		}
 	}
 	cursor = lql_text_utf16_to_offset(q, pos_text != NULL ? (guint)g_ascii_strtoull(pos_text, NULL, 10)
 	                                                      : (guint)G_MAXINT);
@@ -949,7 +953,11 @@ handle_assist(
 		json_builder_add_null_value(b);
 	}
 	json_builder_end_object(b);
-	return web_json_response(json_builder_get_root(b), 200);
+	{
+		g_autoptr(JsonNode) root = json_builder_get_root(b);
+
+		return web_json_response(root, 200);
+	}
 }
 
 /* GET /api/v1/query/environment: the lql-environment/1 description, for
