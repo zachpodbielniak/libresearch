@@ -936,8 +936,13 @@ cmd_query(
 		g_autoptr(JsonNode) doc = NULL;
 		g_autofree gchar *path = NULL;
 
+		g_autofree gchar *page = opt.page > 0 ? g_strdup_printf("%d", opt.page) : NULL;
+		g_autofree gchar *limit = opt.limit > 0 ? g_strdup_printf("%d", opt.limit) : NULL;
+
 		append_param(params, "q", text);
 		append_param(params, "explain", opt.explain ? "1" : NULL);
+		append_param(params, "page", page);
+		append_param(params, "limit", limit);
 		append_param(params, "category", opt.category);
 		append_param(params, "engines", opt.engines);
 		append_param(params, "time_range", opt.time_range);

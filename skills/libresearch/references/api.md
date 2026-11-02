@@ -15,6 +15,7 @@ Base: `http://127.0.0.1:8087` by default. OpenAPI 3.1: `GET /api/v1/openapi.yaml
 | Method/path | Purpose |
 |---|---|
 | `GET /api/v1/search` | search (`libresearch.search/1`, same as CLI `--json`) |
+| `GET /api/v1/query?q=LQL` | run an LQL query (`libresearch.query/1`); see below and [lql.md](lql.md) |
 | `GET /api/v1/infobox?q=` | instant answers only |
 | `GET /api/v1/fetch?url=&max_chars=&archive=` | readable page text (`libresearch.fetch/1`), SSRF-guarded; `archive=fallback\|only` uses the Wayback Machine (sets `archive_url`, `archived_at`) |
 | `GET /api/v1/autocomplete?q=` | `["q", ["suggestion", ...]]` |
@@ -43,6 +44,10 @@ Base: `http://127.0.0.1:8087` by default. OpenAPI 3.1: `GET /api/v1/openapi.yaml
 | `format` | `json` (default) `jsonl` `yaml` `csv` `rss` `plain` |
 | `fields` | result fields to keep |
 
+### /api/v1/query parameters
+
+`q` (required, ≤ `lql.max_query_chars`; shorthand and `lql:` accepted), `explain=1` (plan only, in `explain`), `format` (`json` `jsonl` `yaml` `csv` `plain`; no `rss`), `fields` (column names, in order). `category`, `engines`, `lang`, `safesearch`, `time_range`, `nocache` (and `page`, `limit`) are defaults for every `search` in the query. Document: `schema`, `query`, `columns` `[{name,type}]`, `rows`, `engines`, `confidential`, `explain`, `elapsed_ms`. Errors: `{"error":{"code":"invalid_query"|"search_failed","message","detail","line","column"}}` — 400 query error, 422 over a limit, 502 a search failed; 403 when `lql.enabled` is false; 429 over `rate_limit.query_per_minute` (10). `/query` is the HTML page.
+
 ## Error codes
 
 | HTTP | code | When |
@@ -68,10 +73,12 @@ curl -fsS "$S/api/v1/fetch?url=https%3A%2F%2Fdocs.gtk.org%2Fgobject%2F&max_chars
 curl -fsS "$S/api/v1/infobox?q=100%20usd%20to%20eur" | jq '.infoboxes[0]'
 curl -fsS -H "Authorization: Bearer $LIBRESEARCH_TOKEN" "$S/api/v1/stats" | jq '.engines[] | {id, health}'
 curl -fsS "$S/search?q=gobject&format=json" | jq '.results[0]'      # SearXNG shape
+curl -fsSG "$S/api/v1/query" --data-urlencode 'q=search "glib", category: CODE | filter extra.stars > 100' | jq '.rows'
+curl -fsSG "$S/api/v1/query" --data-urlencode 'q=gtk docs | filter site("docs.gtk.org")' -d explain=1 | jq -r .explain
 ```
 
 SearXNG-speaking tools (Open WebUI, Perplexica, ...) work by pointing them at the instance root.
 
 ## HTML routes
 
-`/` home, `/search` results (`fragment=1` → results body only, used by htmx), `/autocomplete` (htmx), `/help` (user guide rendered from the live instance: bangs, engines, answers, themes), `/settings` (GET form, POST save with CSRF token), `/proxy?url=` (image proxy, `image/*` only), `/opensearch.xml`, `/static/...`, `/favicon.svg`.
+`/` home, `/search` results (`fragment=1` → results body only, used by htmx; LQL typed there redirects to `/query`), `/query` (LQL editor, plan or rows), `/autocomplete` (htmx), `/help` (user guide rendered from the live instance: bangs, engines, answers, themes), `/settings` (GET form, POST save with CSRF token), `/proxy?url=` (image proxy, `image/*` only), `/opensearch.xml`, `/static/...`, `/favicon.svg`.

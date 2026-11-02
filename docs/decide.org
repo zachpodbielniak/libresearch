@@ -4,7 +4,7 @@
 #+categories: libresearch documentation
 #+created: 2026-10-28T00:00:00-04:00
 #+updated: 2026-11-01T00:00:00-04:00
-#+version: 0.3.2
+#+version: 0.6.0
 
 * Overview
 The =decide= module asks a *decision model* typed questions about search results and acts on the answers. A decision model does not write text: it returns calibrated probabilities ("is this true?", "which of these?", "how much?"), and libresearch decides what to do with them.
@@ -84,6 +84,30 @@ Unknown keys and bad values keep the module inactive with an error naming the ke
 4. Any failure (no server, no model pulled, a timeout, a bad answer) leaves the results as they were. The search never fails because of the module; the log has a line like =result filter LrsDecideModule: relevance decision failed (...)=.
 
 Thresholds are deliberately conservative: a Noul above 0.7 is a reasonable "yes" and below 0.3 a reasonable "no"; =drop_below: 0.15= hides only what the model is quite sure about and lets demotion handle the uncertain band. Measured on "what is emacs" with =jev-latest=: Emacs pages 0.87-0.98, related topics (Emacs Lisp, Doom Emacs, editor war) 0.39-0.52 and moved down, unrelated spam 0.02 and hidden, in about 0.3 s.
+
+* LQL functions
+With the module active, LQL queries ([[file:lql.org][lql.org]]) can ask the decision model about each row. These are *batch* functions: a stage sends all of its rows in one decision request (one question per row, =r1=..=rN=, each row described by its title, URL and snippet, up to 300 characters of each field).
+
+| Function                  | Returns | Value                                                                       |
+|---------------------------+---------+-----------------------------------------------------------------------------|
+| =decide_relevance([query])= | Double | P(the row is about =query=), 0 to 1; =query= defaults to the text of the query's first search |
+| =decide_ask(question)=      | Double | P(yes) for a yes/no question about each row                               |
+| =decide_classify(labels)=   | String | the most likely of an Array of at least two non-empty labels              |
+| =jev_relevance=, =jev_ask=, =jev_classify= | | the same functions under the model's name, when the backend is TypeSafe |
+A value the model does not give is NULL.
+
+#+begin_src sh
+libresearch query 'gtk list view | limit 10 | fields title, url, rel = decide_relevance() | filter rel >= 0.7 | sort rel DESC'
+libresearch query 'search "glib main loop" | limit 10 | fields title, url, kind = decide_classify(["docs", "blog", "forum", "video"])'
+libresearch query 'search "wayland compositor", category: CODE | limit 15 | filter decide_ask("Is this an actively maintained project?") > 0.6'
+#+end_src
+
+- *Separate from the filter.* The search's own relevance filter still runs on every =search= of the query (it is a result filter); the functions ask additional questions about the rows that remain. The =relevance= column carries the filter's probability when it scored the result.
+- *Row cap.* Each call receives at most =lql.max_model_rows= rows (default 20); a stage with more fails with a limit error before any request. Put a =limit= first.
+- *Confidential searches.* When any search of the query touched a confidential engine, the functions refuse with an error and nothing is sent to the backend.
+- *Public instances.* On a =server.public= instance the module only activates with =allow_public: true=, so without it the functions do not exist there.
+- *Time.* One request per stage, bounded by the backend's =timeout_ms= (5 s, set when the module builds its decider) and the query's =lql.timeout_ms=.
+- The argument (=query=, =question=, =labels=) is taken once per stage (from the first row), so pass a constant. Answers here are not cached.
 
 * Privacy, cost and speed
 - With =jev= or =laya=, every filtered search sends the query and the top results' titles, URLs and snippets to that service. With =ollama= nothing leaves the machine.

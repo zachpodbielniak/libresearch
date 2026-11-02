@@ -90,7 +90,7 @@ lql:
   max_stages: 32
   # Most rows any LQL stage may produce
   max_rows: 10000
-  # Most rows one model-backed LQL function (ai_*, decide_*) may send in a query
+  # Most rows one model-backed LQL function (ai_*, decide_*) may send per stage
   max_model_rows: 20
   # Wall-clock limit for one LQL query
   timeout_ms: 30000

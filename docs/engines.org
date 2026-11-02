@@ -3,8 +3,8 @@
 #+authors: Zach Podbielniak
 #+categories: libresearch documentation
 #+created: 2026-10-28T00:00:00-04:00
-#+updated: 2026-10-28T00:00:00-04:00
-#+version: 0.1.0
+#+updated: 2026-11-01T00:00:00-04:00
+#+version: 0.6.0
 
 * Overview
 An engine turns a query into one HTTP request and a response into results. Almost every engine is *declarative*: a YAML file naming a URL template and the XPath (HTML/XML) or JSON paths that find each result's fields. New engines need no C. Engines that need code are =LrsEngine= subclasses contributed by a module ([[file:plugins.org][plugins.org]]).
@@ -204,6 +204,7 @@ expect_markers: ["results-standard"]
 | =token=, =token_file=, =token_env=, =token_env_file=, =allow_public= | the ={token}= credential; see [[*Tokens][Tokens]] |
 | =token_required=            | disabled (with a reason) until a token is configured                    |
 | =confidential=              | results may be private data even without a token; see [[*Confidential engines][Confidential engines]] |
+| =operators=                 | the engine's own search operators for LQL constraints (=site:=, quotes, =-word=, =OR=, qualifiers); see [[*Search operators (=operators:=)][Search operators]] |
 
 ** Request placeholders
 | Placeholder        | Value                                                       |
@@ -218,7 +219,9 @@ expect_markers: ["results-standard"]
 | ={instance}=, ={var.NAME}= / ={NAME}= | variables                                 |
 | ={token}=          | the configured token; headers only (a header without a value is not sent). Field templates cannot read it (={$token}= is empty) |
 | ={version}=        | the libresearch version                                      |
-Filters chain with =|=: =urlencode=, =underscore=, =strip_html=, =lower=, =trim=, =seconds= (=3725= → =1:02:05=), =date= (UNIX time → =YYYY-MM-DD=), =label= (=research_note= → =Research note=). ={{= and =}}= are literal braces.
+Filters chain with =|=: =urlencode=, =underscore=, =strip_html=, =lower=, =trim=, =seconds= (=3725= → =1:02:05=), =date= (UNIX time → =YYYY-MM-DD=), =label= (=research_note= → =Research note=), =quote= (wraps text containing a space in double quotes, for operators). ={{= and =}}= are literal braces.
+
+={query}= and ={query_raw}= are the query text followed by the search constraints this engine can express (see the next section); without constraints they are the text alone.
 
 ** Field specifications
 - *HTML/XML*: an XPath relative to the result node. Element nodes give their text; attributes (=@href=) their value. RSS namespaces =media=, =dc=, =atom=, =content= are pre-registered; add others with =namespaces: {prefix: uri}=.
@@ -229,6 +232,80 @@ Filters chain with =|=: =urlencode=, =underscore=, =strip_html=, =lower=, =trim=
 
 ** What every result gets
 URLs are resolved against the response URL, unwrapped (your =unwrap= rules, then the known DuckDuckGo, Yahoo, Bing and Google trackers) and must be http(s), otherwise the result is dropped. Titles and snippets are whitespace-normalized; for XML/JSON engines markup is stripped and entities decoded. Snippets are cut at 600 characters. A missing title becomes the URL's display form. Duplicate URLs within one engine are dropped. Thumbnails and images must be http(s) too.
+
+* Search operators (=operators:=)
+An LQL query's filters become /constraints/ ([[file:lql.org][lql.org]]): =site("x.org")=, =not filetype("pdf")=, =published >= now() - 7d=, =extra.stars > 100=, an =or= of sites, and so on. The =operators:= block says how this engine writes each constraint in its own query syntax. For each constraint that has a template, the rendered template is appended to the query text, which is what ={query}= (percent-encoded) and ={query_raw}= give. A constraint without a template is not sent; the search service checks it on the results instead.
+
+#+begin_src yaml
+# data/engines/bing.yaml
+operators:
+  site: "site:{value}"
+  not_site: "-site:{value}"
+  filetype: "filetype:{value}"
+  intitle: "intitle:{value|quote}"
+  intext: "inbody:{value|quote}"
+  phrase: "\"{value}\""
+  exclude: "-{value|quote}"
+  or: "({items})"
+
+# data/engines/github.yaml
+operators:
+  phrase: "\"{value}\""
+  exclude: "NOT {value|quote}"
+  after: "pushed:>={value}"
+  before: "pushed:<{value}"
+  qualifiers:
+    stars: "stars:{op}{value}"
+    forks: "forks:{op}{value}"
+    language: "language:{value|quote}"
+    topic: "topic:{value}"
+#+end_src
+
+** Keys
+| Key                         | Expresses                                                     | Used for                                        |
+|-----------------------------+---------------------------------------------------------------+-------------------------------------------------|
+| =site=, =not_site=          | the host is the domain or below it                            | =site()=, also an exact =host == "h"= (see below) |
+| =filetype=, =not_filetype=  | the URL's path ends in the extension                          | =filetype()=                                    |
+| =intitle=, =not_intitle=    | the title contains the text                                   | =intitle()=                                     |
+| =inurl=, =not_inurl=        | the URL contains the text                                     | =inurl()=                                       |
+| =intext=, =not_intext=      | the title or snippet contains the text                        | =intext()=                                      |
+| =phrase=, =not_phrase=      | the exact phrase                                              | =phrase()=                                      |
+| =exclude=                   | a negated word or phrase: the default for =not_intext= and =not_phrase= when those are absent (bing: =-word=, github: =NOT word=) | =not intext()=, =not phrase()= |
+| =after=                     | published at or after a date; ={value}= is =YYYY-MM-DD= (UTC)  | =published >= T=, =published > T=              |
+| =before=                    | published strictly before a date; ={value}= is =YYYY-MM-DD= (UTC) | =published < T=, =published <= T=              |
+| =or=                        | a group of alternatives; ={items}= is the members' rendered templates joined by =or_join= | =site("a") or site("b")=, =host in [...]= |
+| =or_join=                   | the separator between alternatives; default =" OR "=          |                                                 |
+| =qualifiers=                | a map from a result extra's name to a template over ={op}= and ={value}= | =extra.NAME == / > / >= / < / <= V= |
+Any other key under =operators= is an error, and every template is validated when the engine loads. =not_*= exists only for the predicates; a negated date or a negated qualifier (=extra.x != V=) has no template and is always checked locally.
+
+** Placeholders
+| Placeholder | Value                                                                           |
+|-------------+---------------------------------------------------------------------------------|
+| ={value}=   | the constraint's value: the domain, extension, text or phrase; the date as =YYYY-MM-DD= for =after= / =before=; the compared value for a qualifier |
+| ={op}=      | qualifiers only: empty for ~==~, else ~>~, ~>=~, ~<~ or ~<=~                  |
+| ={items}=   | =or= only: the group's members, each rendered with its own template, joined by =or_join= |
+The template filters above apply; =quote= wraps a value containing a space in double quotes (=intitle:{value|quote}= gives =intitle:"list view"= and =intitle:gtk=).
+
+** Rendering
+The engine's query is the text, then every single constraint it has a template for, in the query's order, each preceded by a space, then each OR group it can express. For =gtk | filter site("gnome.org") and intitle("list view") and not filetype("pdf") and published >= timestamp("2026-10-01")= bing sends =gtk site:gnome.org intitle:"list view"= and leaves =-filetype:pdf= and the date to the local check; startpage sends all four.
+
+** Which constraints an engine applies
+An engine /applies/ a constraint when it can express it (=lrs_engine_applies_constraint()=; for YAML engines, when a template exists). What it applies decides only what it may vouch for in the local check ([[file:lql.org][lql.org]], "The local fallback"); every result is still checked on its own fields.
+- An exact host (=host == "docs.gtk.org"=) is rendered with the =site= template (=not_site= for =!==), since =site:= is the closest an engine can say, but it is never "applied": =site:docs.gtk.org= also matches =api.docs.gtk.org=, so results are always checked for the exact host.
+- An OR group is applied only by an engine that has =or= *and* a template for every member; otherwise the whole group is left out of its query.
+- *Time ranges.* An engine without =after= but with a =time_range= map (=brave=, =ddg=) narrows an AFTER constraint with its ={time_range}= parameter when the query has no explicit =time_range=: the smallest of day, week, month (31 days) or year (366 days) that covers the window from the date to now. Its undated results may then pass the date check. A date older than a year, a BEFORE constraint, or an AFTER inside an OR group gets no approximation.
+
+** The local fallback
+After merging and the lens, and before module result filters, the search service checks every result against every constraint on the result's own URL, title, snippet, parsed date and extras. A result that can decide is final, whichever engine returned it; only where it cannot (a word missing from a short snippet, no date, a missing extra) does an engine that applied the constraint vouch for it. A result passes an OR group when any member passes, and an engine vouches for a group only if it applied every member. The full rules are in [[file:lql.org][lql.org]]. This is why an engine with no =operators:= block (or a partial one) still answers every query correctly: it simply narrows less.
+
+** Checking a translation
+- =libresearch query --explain 'TEXT | filter ...'= prints each engine's rendered query and the constraints it leaves to the local check.
+- =tests/golden/lql-translation.txt= holds every built-in engine's rendering of every operator (one line per engine and case: the ={query}=, what is checked locally, and whether =time_range= approximates). =make tests= compares it (=/lql/translation/golden= in =test-lql=). After a deliberate change to an =operators:= block, regenerate and review it:
+  #+begin_src sh
+  LRS_UPDATE_GOLDEN=1 build/release/tests/test-lql -p /lql/translation/golden
+  git diff tests/golden/lql-translation.txt
+  #+end_src
+- =make test-live= also runs =/lql/live/operators=: operators against the real engines.
 
 * Health and suspension
 Every attempt is recorded per engine, except an engine cut off as a straggler (=search.straggler_ms=: it was only slower than the engines that already answered). =blocked= (captcha, 403, 429, 503) suspends the engine immediately for =health.suspend_base_s= (60 s), doubling on each repeat up to =health.suspend_max_s= (1 h). =timeout=, =fetch-error= and =parse-mismatch= suspend after =health.failures_before_suspend= (3) in a row. Any =ok= or =empty= answer clears it. Suspended engines appear in responses as =suspended= with the time remaining; =/api/v1/stats= and =libresearch --server … health= show the numbers.

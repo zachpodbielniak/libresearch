@@ -33,11 +33,23 @@ Errors never stop libresearch. Code is never unloaded: restart after editing plu
 | `LrsQueryRewriter` | transform | `gchar *rewrite(self, LrsQuery *q)` — new text or NULL |
 | `LrsResultFilter` | transform | `void filter(self, LrsQuery *q, GPtrArray *results)` — edit in place after merge + lens; prefer `lrs_result_hide(r, "Name")` over removing, so the search discloses it (`response->hidden`, "N hidden by Name"); or `filter_async`/`filter_finish` for a filter that calls a service (search waits; failure logged, search continues) |
 | `LrsThemeProvider` | collector | `GHashTable *get_themes(self)` — name → CSS |
+| `LqlFunctionProvider` | collector | `GPtrArray *get_functions(self)` — LQL functions (`lql_function_new_scalar`/`_batch`); see below |
+| `LqlSource` | collector | `get_name`, `get_columns`, `fetch_async`/`fetch_finish` — a source for `fetch NAME, ...` |
 | `LrsWebExtension` | collector | `get_mount` (→ `/x/<mount>/<action>`), `render_panel(self, response, page)` (trusted HTML at the top of the results sidebar; escape everything; htmx attributes, no inline JS/CSS), `get_css` (appended to themes.css), `handle_async`/`handle_finish` (`LrsWebRequest` → `LrsWebReply`), `render_result_actions(self, result, page)` (HTML appended to one result's facts row) |
 
 Web extensions: the daemon refuses cross-site POSTs, rate-limits POSTs, adds `Cache-Control: no-store`. There is no session: key per-visitor state by `lrs_random_token(16)`. Example: `tests/modules/web-ext.c`; real one: `modules/ai/`.
 
 `LrsContext::page-read` (an `LrsExtractResult`) fires whenever `lrs_context_fetch_async()` reads a page; connect in `activate`, disconnect in `deactivate` (the `index` module saves pages from it).
+
+### LQL functions and sources
+
+- The context's LQL environment is built on first use, after modules activate, and collects every active module's functions and sources once; `get_functions` may use what `activate` set up. Name clashes are refused with a warning.
+- Names: functions `lower_snake_case` with a module prefix (`ai_summarize`), sources `lower_snake_case` (`personal_index`).
+- Scalar functions: local and quick (main loop). `LQL_FUNCTION_FLAG_NEEDS_ROW` to read `lql_function_call_get_row()`; `LQL_FUNCTION_FLAG_VOLATILE` if answers can change.
+- Anything remote must be a **batch** function: one request per stage, answer with exactly one of `lql_batch_call_return_values()` (one value per row, in order) or `lql_batch_call_return_error()`; ref the call across the async work, honour its cancellable.
+- Model guard rails: call `lrs_lql_check_model_call(call, "service", &error)` first and return its error (confidential runs); `lql_function_set_max_rows(f, lrs_config_get_int(config, "lql.max_model_rows"))`; describe rows with `lrs_lql_describe_row(row, max_chars)` only; no tools or files; validate the answer count; refuse `server.public` unless `allow_public`.
+- Sources of results: `lrs_lql_search_columns()`, `lrs_lql_search_table_new()`, `lrs_lql_search_row(result)` give rows identical to `search`. Bad parameters → `LQL_ERROR_ARGUMENT`; backend failure → `LQL_ERROR_SOURCE`.
+- Examples: template `templates/plugin.c.template`; real ones `modules/ai/`, `modules/decide/` (batch), `modules/index/` (source + scalar). Language and embedding API: the `/lql` skill.
 
 Infobox content is plain text (renderers escape it). Results added by a filter need an http(s) URL, a title and engines.
 
@@ -82,7 +94,8 @@ cp shout.c ~/.config/libresearch/plugins/
 libresearch modules
 
 # native module, against an installed libresearch (do not link the library: symbols come from the host)
-gcc -std=gnu89 -shared -fPIC -o shout.so shout.c $(pkg-config --cflags libresearch-1.0)
+# <libresearch.h> includes <lql.h>: install LQL's headers too (make -C deps/libre-query-language install)
+gcc -std=gnu89 -shared -fPIC -o shout.so shout.c $(pkg-config --cflags libresearch-1.0 lql-1.0)
 cp shout.so ~/.config/libresearch/plugins/
 
 # in the source tree

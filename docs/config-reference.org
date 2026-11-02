@@ -43,7 +43,7 @@
 | =lql.max_query_chars= | int 64..65536 | =4096= | no | Longest LQL query text |
 | =lql.max_stages= | int 2..256 | =32= | no | Most pipeline stages in one LQL query, sub-pipelines included |
 | =lql.max_rows= | int 100..1000000 | =10000= | no | Most rows any LQL stage may produce |
-| =lql.max_model_rows= | int 1..1000 | =20= | no | Most rows one model-backed LQL function (ai_*, decide_*) may send in a query |
+| =lql.max_model_rows= | int 1..1000 | =20= | no | Most rows one model-backed LQL function (ai_*, decide_*) may send per stage |
 | =lql.timeout_ms= | int 1000..600000 | =30000= | no | Wall-clock limit for one LQL query |
 | =rate_limit.enabled= | bool | =false= | no | Per-client rate limiting (always on when server.public is true) |
 | =rate_limit.search_per_minute= | int 1..100000 | =30= | yes | Searches per client per minute (HTML) |

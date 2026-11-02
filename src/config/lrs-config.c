@@ -109,7 +109,7 @@ static const LrsConfigKey schema[] = {
 	{ "lql.max_rows", LRS_CONFIG_TYPE_INT, "10000", 100, 1000000, NULL,
 	  "Most rows any LQL stage may produce", LRS_CONFIG_KEY_NONE },
 	{ "lql.max_model_rows", LRS_CONFIG_TYPE_INT, "20", 1, 1000, NULL,
-	  "Most rows one model-backed LQL function (ai_*, decide_*) may send in a query", LRS_CONFIG_KEY_NONE },
+	  "Most rows one model-backed LQL function (ai_*, decide_*) may send per stage", LRS_CONFIG_KEY_NONE },
 	{ "lql.timeout_ms", LRS_CONFIG_TYPE_INT, "30000", 1000, 600000, NULL,
 	  "Wall-clock limit for one LQL query", LRS_CONFIG_KEY_NONE },
 

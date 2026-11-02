@@ -4,7 +4,7 @@
 
 Fedora: `gcc make pkgconf-pkg-config glib2-devel libsoup3-devel json-glib-devel libxml2-devel libyaml-devel` (+ `gobject-introspection-devel` for `make gir`). `make list-packages` prints them. On Immutablue/Hyacinth Macaw add them to the image build; do not layer packages or start a usr-overlay without the user's approval.
 
-Submodules (`git submodule update --init --recursive`): `deps/yaml-glib` (`make lib`), `deps/htmx-glib` (`make static`, daemon only), `deps/crispy` (`make lib`), `deps/ai-glib` (`make static`, only with `AI=1`, linked only into `modules/ai/ai.so` and `test-ai`; needs `libdex-devel gstreamer1-devel gstreamer1-plugins-base-devel`). Archives build once when missing; `make deps` forces a rebuild after a submodule bump. `INDEX=1` builds the personal index module `modules/index/index.so` and `test-index` against system SQLite (Fedora `sqlite-devel`).
+Submodules (`git submodule update --init --recursive`): `deps/yaml-glib` (`make lib`), `deps/htmx-glib` (`make static`, daemon only), `deps/crispy` (`make lib`), `deps/libre-query-language` (LQL, pinned to a tag; `make lib` only; whole-archive into `libresearch-1.0.so`), `deps/ai-glib` (`make static`, only with `AI=1`, linked only into `modules/ai/ai.so` and `test-ai`; needs `libdex-devel gstreamer1-devel gstreamer1-plugins-base-devel`). Archives build once when missing; `make deps` forces a rebuild after a submodule bump. `INDEX=1` builds the personal index module `modules/index/index.so` and `test-index` against system SQLite (Fedora `sqlite-devel`).
 
 ## Targets
 
@@ -16,7 +16,7 @@ Submodules (`git submodule update --init --recursive`): `deps/yaml-glib` (`make 
 | `make test-valgrind` | valgrind run |
 | `make test-live` | opt-in live engine check (network) |
 | `make generate` | regenerate `data/default-config.yaml` + `docs/config-reference.org` from the schema |
-| `make GIR=1 gir` | `Libresearch-1.0.gir`/`.typelib` |
+| `make GIR=1 gir` | `Libresearch-1.0.gir`/`.typelib` (builds LQL's `Lql-1.0.gir` first) |
 | `make install` / `uninstall` | `PREFIX`, `DESTDIR` honoured |
 | `make install-skills` / `uninstall-skills` | this skill → `~/.agents/skills/libresearch` + links in `~/.claude/skills`, `~/.grok/skills` (`SKILLS_LINK=1` symlinks the tree) |
 | `make container` | podman image from `Containerfile` |

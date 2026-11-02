@@ -3,8 +3,8 @@
 #+authors: Zach Podbielniak
 #+categories: libresearch documentation
 #+created: 2026-10-28T00:00:00-04:00
-#+updated: 2026-10-28T00:00:00-04:00
-#+version: 0.1.0
+#+updated: 2026-11-01T00:00:00-04:00
+#+version: 0.6.0
 
 * Running
 #+begin_src sh
@@ -38,6 +38,7 @@ Each suite's output is kept in =build/<type>/tests/<suite>.log=. =make tests= de
 | =test-web=      | security headers, escaping, fragments, redirects, API formats and errors, SearXNG shape, introspection, fetch policy, auth, CORS, rate limits, CSRF and cookie flags, proxy refusal, static assets, web extension modules (opt-in, routes, panel, CSS, cross-site refusal), reload |
 | =test-index=    | only with =INDEX=1=: the personal index store (ranking, stemming, origins, pruning, forgetting, purging, schema versions, no FTS5 syntax from queries), =index.so= in a real context (capture through =page-read=, the engine, action signals, refusals), the save button in a real libresearchd and =libresearch index= as a subprocess ([[file:personal-index.org][personal-index.org]]) |
 | =test-ai=       | only with =AI=1=: Markdown rendering of hostile model output, the grounding prompt, the file policy for every provider kind, configuration refusals, and the whole web flow through the real =ai.so= against ai-glib's Ollama client and a fixture server (panel, start, page fetch, streaming, follow-up history, limits). =LIBRESEARCH_TEST_LIVE_AI=1= adds a live canary test against the real =grok-build= CLI ([[file:ai.org][ai.org]]). Also the =decide= module: request shape, answer handling, backends, refusals, both default-config examples, and the search path against a fixture =/v1/systemone= (Ollama and TypeSafe, cache, failing open); live, a TypeSafe Jev check ([[file:decide.org][decide.org]]) |
+| =test-lql=      | LQL in libresearch: constraint matching and printing, every built-in engine's rendering of every operator against =tests/golden/lql-translation.txt=, engines without operators, the pipe shorthand, =lql:= and normalisation, which filter conjuncts push down, queries against fake engines on an =LrsTestServer= (the local fallback, vouching, columns, errors, =lql.enabled: false=, limits), the model guard (confidential refusal), the query document and the other formats; =/lql/live/operators= runs only with =make test-live= |
 | =test-cli=      | help/version/license, usage errors, config commands, infobox, search formats and exit codes, fetch, listings, =--server= mode |
 
 * Fixtures
@@ -56,8 +57,14 @@ LRS_UPDATE_GOLDEN=1 build/release/tests/test-output -p /serialize/golden
 git diff tests/golden/        # review before committing
 #+end_src
 
+=tests/golden/lql-translation.txt= pins how every built-in engine translates every LQL constraint: one tab-separated line per engine and case (=site=, =not_site=, =filetype=, ..., =host=, =or=, =after=, =before=, =qualifiers=, =mixed=) with the ={query}= sent, the constraints left to the local check, and whether =time_range= approximates a date. After a deliberate change to an engine's =operators:= block:
+#+begin_src sh
+LRS_UPDATE_GOLDEN=1 build/release/tests/test-lql -p /lql/translation/golden
+git diff tests/golden/lql-translation.txt   # every changed line is a changed engine query
+#+end_src
+
 * Live engine checks
-=make test-live= (=LRS_TEST_LIVE=1=) searches every enabled engine for real and prints one line per engine with its state, result count and latency. =blocked= and =timeout= depend on the network and are reported only; =parse-mismatch= or =fetch-error= fail the run because they mean the selectors or URL are out of date. Run it periodically, not in CI.
+=make test-live= (=LRS_TEST_LIVE=1=) searches every enabled engine for real and prints one line per engine with its state, result count and latency, then runs =test-lql -p /lql/live/operators= (operators against the real engines). =blocked= and =timeout= depend on the network and are reported only; =parse-mismatch= or =fetch-error= fail the run because they mean the selectors or URL are out of date. Run it periodically, not in CI.
 
 * Adding tests
 Create =tests/test-<area>.c= with a =main= calling =lrs_test_init()=; the Makefile builds and runs it automatically. Test helpers live in =tests/support/lrs-test-support.{h,c}=. Tests that deliberately provoke logged warnings call =lrs_test_allow_warnings()= (criticals stay fatal). Use =lrs_test_wait()= to finish async operations on the default main context, where the fixture server also runs; the synchronous search helper uses a private context and cannot reach an in-process server.

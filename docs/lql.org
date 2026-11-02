@@ -134,7 +134,7 @@ HOST is never "applied": engines narrow with =site:h= but results are still chec
 After merging and the lens, and before result filters (modules such as decide), the search service checks each result against each constraint on the result's own fields: host and path from the URL, the title, the snippet, the parsed date and the extras.
 
 - What the result can decide is final: its URL (site, host, filetype, inurl), its title (intitle), a known date, a present extra. Engines apply operators loosely (a =site:= search may still return other hosts), so this check always runs.
-- Where the result cannot decide, an engine that applied the constraint natively vouches for its results: a word or phrase missing from a short snippet (=intext=, =phrase=, not negated), a missing date, a missing extra.
+- Where the result cannot decide, an engine that applied the constraint natively vouches for its results: a word or phrase missing from the snippet (=intext=, =phrase=, not negated), a missing date, a missing extra.
 - A date constraint on an undated result also passes when an engine narrowed the search with its =time_range= parameter.
 - Otherwise the result is dropped. A result passes an OR group when any member passes; an engine vouches for a group only if it applied every member.
 

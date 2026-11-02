@@ -9,8 +9,8 @@
  * Both routes take the query in ?q= and normalise it with
  * lrs_lql_normalize(): a query that starts with a source runs as written,
  * "lql:" and the pipe shorthand ("gtk docs | filter site(...)") work too.
- * The other search parameters (category, engines, lang, safesearch,
- * time_range, nocache) and the visitor's preferences become the defaults
+ * The other search parameters (category, engines, page, limit, lang,
+ * safesearch, time_range, nocache) and the visitor's preferences become the defaults
  * of every search the query runs.
  *
  *   /api/v1/query  ?q= &explain=1 &format=json|jsonl|yaml|csv|plain

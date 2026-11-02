@@ -3,8 +3,8 @@
 #+authors: Zach Podbielniak
 #+categories: libresearch documentation
 #+created: 2026-10-28T00:00:00-04:00
-#+updated: 2026-10-28T00:00:00-04:00
-#+version: 0.1.0
+#+updated: 2026-11-01T00:00:00-04:00
+#+version: 0.6.0
 
 * What libresearch is
 libresearch is a private metasearch engine written in C on GLib/GObject. It asks many search engines at once, merges and ranks their answers, adds instant answers (calculator, conversions, Wikipedia, dictionary), and serves the result three ways: a web interface, a REST API, and a command-line tool built to be driven by scripts and LLM agents. It runs on a laptop for one person or on a server for many.
@@ -22,20 +22,22 @@ It is in the spirit of omnisearch, rebuilt as a reusable library (=libresearch-1
 | AI assistant     | opt-in =ai= module (=make AI=1=): result summaries and follow-up chat via ai-glib | [[file:ai.org][ai.org]] |
 | AI decisions     | opt-in =decide= module (=make AI=1=): relevance filtering with TypeSafe Jev, Ollama or Laya decision models | [[file:decide.org][decide.org]] |
 | personal index   | opt-in =index= module (=make INDEX=1=): the pages libresearch read, full-text searchable as the engine =index= (SQLite FTS5) | [[file:personal-index.org][personal-index.org]] |
+| LQL              | a pipeline query language over search results (=libresearch query=, =/api/v1/query=, =/query=): filters become each engine's own operators, the rest is checked locally | [[file:lql.org][lql.org]] |
 
 * Reading order
 1. [[file:building.org][building.org]]: dependencies (Fedora packages), submodules, make targets.
 2. [[file:running.org][running.org]]: running locally, hosting publicly, reverse proxies, quadlets, systemd.
 3. [[file:configuration.org][configuration.org]]: how configuration is layered and validated; [[file:config-reference.org][config-reference.org]] lists every key.
 4. [[file:cli.org][cli.org]] and [[file:api.org][api.org]]: the two machine interfaces.
-5. [[file:engines.org][engines.org]], [[file:plugins.org][plugins.org]], [[file:themes.org][themes.org]], [[file:bangs-and-lenses.org][bangs-and-lenses.org]]: extending and shaping results.
-6. [[file:architecture.org][architecture.org]]: how a search flows through the code.
-7. [[file:security.org][security.org]]: SSRF guard, headers, cookies, tokens, privacy defaults.
-8. [[file:ai.org][ai.org]]: the optional AI assistant module and its file policy.
-9. [[file:decide.org][decide.org]]: the optional decision module (relevance filtering).
-10. [[file:personal-index.org][personal-index.org]]: the optional personal index module.
-11. [[file:testing.org][testing.org]]: the test suite and fixture workflow.
-12. [[file:troubleshooting.org][troubleshooting.org]]: when engines fail or plugins will not load.
+5. [[file:lql.org][lql.org]]: querying results with LQL: the =search= source, per-engine translation, the local fallback, module functions.
+6. [[file:engines.org][engines.org]], [[file:plugins.org][plugins.org]], [[file:themes.org][themes.org]], [[file:bangs-and-lenses.org][bangs-and-lenses.org]]: extending and shaping results.
+7. [[file:architecture.org][architecture.org]]: how a search flows through the code.
+8. [[file:security.org][security.org]]: SSRF guard, headers, cookies, tokens, privacy defaults.
+9. [[file:ai.org][ai.org]]: the optional AI assistant module and its file policy.
+10. [[file:decide.org][decide.org]]: the optional decision module (relevance filtering).
+11. [[file:personal-index.org][personal-index.org]]: the optional personal index module.
+12. [[file:testing.org][testing.org]]: the test suite and fixture workflow.
+13. [[file:troubleshooting.org][troubleshooting.org]]: when engines fail or plugins will not load.
 
 * Thirty-second tour
 #+begin_src sh
@@ -45,6 +47,7 @@ make -j8 && make tests
 ./build/release/libresearch search --json -n 5 'rust async runtime'
 ./build/release/libresearchd            # http://127.0.0.1:8087/
 curl 'http://127.0.0.1:8087/api/v1/search?q=gobject&limit=3'
+./build/release/libresearch query 'search "gtk4 list view" | filter site("docs.gtk.org") | fields url, title'
 #+end_src
 
 * License
