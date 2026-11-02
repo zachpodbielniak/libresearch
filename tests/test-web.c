@@ -1263,6 +1263,32 @@ test_query_assist(
 	g_assert_true(body == NULL || body[0] == '\0');
 }
 
+/* link() values render as anchors: http(s) only, text escaped */
+static void
+test_query_links(
+	Fixture        *f,
+	gconstpointer   data
+){
+	g_autofree gchar *table = NULL;
+	g_autofree gchar *cards = NULL;
+	g_autofree gchar *q = g_uri_escape_string(
+		"data {n: \"a <b>\", u: \"https://x.example/a\"}, {n: \"evil\", u: \"javascript:alert(1)\"} "
+		"| fields repo = link(n, u), raw = \"[x](https://y.example)\"", NULL, FALSE);
+	g_autofree gchar *path = g_strdup_printf("/query?q=%s", q);
+
+	(void)data;
+	g_assert_cmpuint(get(f, path, NULL, &table, NULL), ==, 200);
+	g_assert_nonnull(strstr(table, "<td><a href=\"https://x.example/a\" rel=\"noreferrer\">a &lt;b&gt;</a></td>"));
+	g_assert_nonnull(strstr(table, "<td>[evil](javascript:alert%281%29)</td>"));
+	g_assert_null(strstr(table, "href=\"javascript"));
+	g_assert_nonnull(strstr(table, "<a href=\"https://y.example\" rel=\"noreferrer\">x</a>"));
+
+	/* chips on result cards too */
+	g_assert_cmpuint(get(f, "/query?engines=fake&q=search%20%22q%22%20%7C%20fields_add%20home%20%3D%20"
+	                        "link(%22site%22%2C%20%22https%3A%2F%2Fsafe.example%2F%22)", NULL, &cards, NULL), ==, 200);
+	g_assert_nonnull(strstr(cards, "<span><b>home</b> <a href=\"https://safe.example/\" rel=\"noreferrer\">site</a></span>"));
+}
+
 static void
 test_query_assist_limits(
 	Fixture        *f,
@@ -1325,6 +1351,7 @@ main(
 	g_test_add("/web/query-disabled", Fixture, "lql:\n  enabled: false\n", fixture_setup, test_query_disabled,
 	           fixture_teardown);
 	g_test_add("/web/query-assist", Fixture, NULL, fixture_setup, test_query_assist, fixture_teardown);
+	g_test_add("/web/query-links", Fixture, NULL, fixture_setup, test_query_links, fixture_teardown);
 	g_test_add("/web/query-assist-limits", Fixture, "lql:\n  max_query_chars: 64\n", fixture_setup,
 	           test_query_assist_limits, fixture_teardown);
 	g_test_add("/web/query-rate-limit", Fixture, "rate_limit:\n  enabled: true\n  query_per_minute: 1\n",
