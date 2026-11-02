@@ -1,0 +1,27 @@
+# GitHub's trending repositories: ranked by stars gained in the period
+# (today, this week, this month), any age, as github.com/trending shows
+# them. The query text is a language ("rust", "c++") or "any"/"all"/"*".
+# Off in ordinary searches: use !trending or engines: ["github-trending"].
+id: github-trending
+name: GitHub trending
+description: Repositories gaining the most stars today, this week or this month
+homepage: https://github.com/trending
+categories: [code]
+format: html
+url: "https://github.com/trending/{query_raw|wildcard|lower|urlencode}?since={time_range}"
+time_range: { day: daily, week: weekly, month: monthly, year: monthly }
+enabled: false
+paging: false
+weight: 0.8
+results: "//article[contains(concat(' ', normalize-space(@class), ' '), ' Box-row ')]"
+fields:
+  url: ".//h2/a/@href"
+  title: "substring(normalize-space(.//h2/a/@href), 2)"
+  snippet: ".//p"
+  extra:
+    language: ".//span[@itemprop='programmingLanguage']"
+    stars: "translate(normalize-space(.//a[contains(@href, '/stargazers')]), ',', '')"
+    forks: "translate(normalize-space(.//a[contains(@href, '/forks')]), ',', '')"
+    # "11,566 stars this week" -> 11566
+    stars_period: "translate(substring-before(normalize-space(.//span[contains(., ' stars ')][last()]), ' '), ',', '')"
+expect_markers: ["Box-row"]

@@ -46,6 +46,8 @@ bangs:
   - { trigger: github, name: GitHub repositories, category: code, engines: [github] }
   - { trigger: gitlab, name: GitLab projects, category: code, engines: [gitlab] }
   - { trigger: codeberg, name: Codeberg repositories, category: code, engines: [codeberg] }
+  # GitHub trending: the text is a language or "any" (!trending rust, !trending any)
+  - { trigger: trending, name: GitHub trending repositories, category: code, engines: [github-trending] }
   # every configured Forgejo server (engines.forgejo and each "base: forgejo")
   - { trigger: fj, name: Forgejo repositories, category: code, engines: [forgejo] }
   - { trigger: forgejo, name: Forgejo repositories, category: code, engines: [forgejo] }

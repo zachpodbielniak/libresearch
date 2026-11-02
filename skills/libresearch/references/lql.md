@@ -149,6 +149,10 @@ curl -fsSG "$S/api/v1/query" --data-urlencode 'q=search "glib", category: CODE |
   ```
 - **Shell:** `lql --check --environment-command 'libresearch query --describe' 'search "x" | filter site("y")'` validates a query (exit 2 with a caret); `lql --highlight` colours one.
 
+## GitHub trending
+
+`github-trending` scrapes github.com/trending (off in ordinary searches): `search "any", category: CODE, engines: ["github-trending"], time_range: "week"` (text = a language or `any`; day/week/month). Extras: `stars_period` (gained in the period), `stars`, `forks`, `language`; rows come in GitHub's trending order. Bang: `!trending rust`. The GitHub search API cannot reproduce this ranking.
+
 ## Links in results
 
 `link(text, url)` makes `"[text](url)"`; the `/query` page shows it as text linking to url (tables and card chips; http/https only), other formats print the string: `| fields repo = link(title, url), stars = extra.stars`.
