@@ -1,0 +1,292 @@
+#+title: LQL in libresearch
+#+description: Querying search results with LQL: the search source, predicates, per-engine translation, the local fallback, module functions, surfaces and limits
+#+authors: Zach Podbielniak
+#+categories: libresearch documentation
+#+created: 2026-11-01T00:00:00-04:00
+#+updated: 2026-11-01T00:00:00-04:00
+#+version: 0.6.0
+
+* Overview
+LQL (libre query language) is a pipeline query language: a source produces rows, and each =|= stage filters, reshapes, sorts or summarizes them. The language, its built-in commands and functions, and the =lql= program live in their own library, =deps/libre-query-language= (=liblql-1.0=), which knows nothing about search. Its documentation is in that repository's =docs/= tree; this file covers what libresearch adds:
+
+- the =search= source command, whose rows are search results;
+- search predicates (=site()=, =filetype()=, ...) and the filters that become *constraints*: each engine receives them written in its own search operators (=site:=, =filetype:=, =intitle:=, quotes, =-term=, =OR=, GitHub's =stars:>100=, ...);
+- the *local fallback*: whatever an engine cannot express is checked by libresearch on the results, so every engine supports every query;
+- functions and sources contributed by modules: =ai_summarize()=, =ai_ask()=, =decide_relevance()=, =decide_ask()=, =decide_classify()= (=jev_*= with TypeSafe), =fetch personal_index= and =in_personal_index()=;
+- the surfaces: =libresearch query=, the pipe shorthand in =search= and the search box, =GET /api/v1/query= and the =/query= page.
+
+#+begin_src sh
+libresearch query 'search "gtk4 list view" | filter site("docs.gtk.org") | fields url, title'
+libresearch search 'gtk4 list view | filter site("docs.gtk.org")'      # the same, as shorthand
+libresearch query --explain 'search "rust async" | filter not site("reddit.com") and filetype("pdf")'
+curl -G 'http://127.0.0.1:8087/api/v1/query' --data-urlencode 'q=search "glib", category: CODE | filter extra.stars > 100'
+#+end_src
+
+* A thirty-second tour of the language
+The full reference is the LQL repository's =docs/language/=; the essentials:
+
+#+begin_src
+search "yaml parser", category: CODE        # a source: rows come from here
+| filter extra.stars > 100 and not site("gitlab.com")
+| fields name = title, stars = extra.stars, url
+| sort stars DESC
+| limit 10
+#+end_src
+
+- Stages are separated by =|=; newlines are whitespace and =#= starts a comment.
+- Arguments are expressions, then =name: value= parameters.
+- Functions are =lower_snake_case=, constants =UPPER_SNAKE_CASE= (=TRUE=, =NULL=, =DESC=, =CODE=), types =PascalCase= (=String=, =Timestamp=).
+- Durations: =250ms 10s 5m 2h 7d 4w=; =now() - 7d= is a Timestamp.
+- NULL is three-valued: a comparison with NULL is NULL, and =filter= keeps only TRUE rows.
+- Commands: =filter=, =filter_out=, =fields=, =fields_add=, =fields_remove=, =fields_rename=, =sort=, =limit=, =dedup=, =summarize=, =expand=, =parse=, =append=, =lookup=, plus the sources =fetch=, =data= and libresearch's =search=.
+
+* The =search= source
+#+begin_src
+search "TEXT"[, category: C][, engines: [...]][, page: N][, language: "xx"]
+       [, safesearch: "off|moderate|strict"][, time_range: "day|week|month|year"][, limit: N]
+#+end_src
+
+=search= runs one search through the ordinary search service, so bangs that select engines (=!gh=, =!fj=, =!venture=), lenses, engine health, the cache and the confidential rules all apply. A redirecting bang (=!w=) is an error: LQL needs rows.
+
+| Parameter    | Type                    | Meaning                                                          |
+|--------------+-------------------------+------------------------------------------------------------------|
+| (text)       | String                  | the query text; required                                         |
+| =category=   | String or a constant    | =WEB=, =IMAGES=, =VIDEOS=, =NEWS=, =CODE= (or the same in lower case) |
+| =engines=    | Array of String, or "a,b" | only these engines                                              |
+| =page=       | Int, 1 to 50            | the results page                                                 |
+| =language=   | String                  | a language tag, e.g. ="de"=                                      |
+| =safesearch= | String                  | =off=, =moderate= or =strict=                                    |
+| =time_range= | String                  | =day=, =week=, =month= or =year=                                 |
+| =limit=      | Int, 1 to 100           | results kept after merging                                       |
+
+Parameters a surface gives (the CLI's =-C=, =-e=, =-l=, =--safesearch=, =-t=; the API's =category=, =engines=, =lang=, ...; the visitor's settings on the web) are the *defaults* of every =search= in the query; a parameter written in the query wins.
+
+** Columns
+| Column         | Type      | Notes                                                            |
+|----------------+-----------+------------------------------------------------------------------|
+| =url=          | String    | the result's address                                             |
+| =title=        | String    | NULL when empty                                                  |
+| =snippet=      | String    | NULL when empty                                                  |
+| =host=         | String    | the URL's host, lower case (=www.= kept)                         |
+| =url_path=     | String    | the URL's path                                                   |
+| =category=     | String    | =web=, =images=, =videos=, =news= or =code=                      |
+| =engines=      | Array     | ids of the engines that returned it                              |
+| =engine_count= | Int       | how many engines returned it                                     |
+| =position=     | Int       | its best position in an engine's list (1 is first)               |
+| =score=        | Double    | the merged ranking score                                         |
+| =published=    | Timestamp | parsed from the engine's date (ISO 8601, RFC 2822, "Oct 1, 2026", "3 days ago", epoch); NULL if unknown |
+| =author=       | String    | when an engine knows                                             |
+| =thumbnail=    | String    | a thumbnail URL                                                  |
+| =relevance=    | Double    | the decide module's relevance (0 to 1); NULL when not scored     |
+| =extra=        | Record    | engine-specific fields: =extra.stars=, =extra.language=, =extra.license=, ... Values that are entirely numbers are Int or Double |
+
+* Search predicates
+These functions take one String and test the current row. They work anywhere (=fields gnome = site("gnome.org")=), and right after =search= they become constraints.
+
+| Function          | True when                                                     | Operator it becomes |
+|-------------------+---------------------------------------------------------------+---------------------|
+| =site("x.org")=   | the host is =x.org= or below it (never =notx.org=)            | =site:x.org=        |
+| =filetype("pdf")= | the URL's path ends in =.pdf= (case-insensitive; not the query string) | =filetype:pdf= |
+| =intitle("t")=    | the title contains the text, ignoring case                    | =intitle:"t"=       |
+| =inurl("t")=      | the URL contains the text, ignoring case                      | =inurl:t=           |
+| =intext("t")=     | the title or snippet contains the text, ignoring case         | =intext:t= / =inbody:t= |
+| =phrase("a b")=   | the exact phrase appears in the title or snippet              | ="a b"=             |
+
+* From filters to constraints (pushdown)
+LQL's planner splits every =filter= stage directly after the source into AND conjuncts and asks the source to classify each. A conjunct the search source can express entirely becomes one or more constraints (EXACT: it leaves local evaluation); anything else stays an ordinary local filter.
+
+| Conjunct                                          | Constraint                         |
+|---------------------------------------------------+------------------------------------|
+| =site("x")=, =filetype=, =intitle=, =inurl=, =intext=, =phrase= | the matching kind      |
+| =not <one of those>=                              | negated (=-site:x=, =-"phrase"=)   |
+| =host == "h"= (either side), =host != "h"=        | HOST, negated for =!==             |
+| =host in ["a", "b"]=                              | an OR group of HOST                |
+| =a or b or ...= of positive, non-date leaves      | an OR group (=(site:a OR site:b)=) |
+| =published >= T=, =published > T=                 | AFTER (at or after; =>= adds 1 µs) |
+| =published < T=, =published <= T=                 | BEFORE (strictly before; =<== adds 1 µs) |
+| =extra.NAME == / != / > / >= / < / <= V=          | QUALIFIER (=stars:>100=, =language:C=) |
+
+The other side of a comparison, and a predicate's argument, must not depend on the row: =now() - 7d=, =timestamp("2026-10-01")=, =concat("gnome", ".org")= and =$param= are fine; =site(title)= stays local. These stay local too: =not (published >= T)= (negating a date range would keep undated rows, which NULL never does), an =or= mixing a predicate with something else, =contains(title, ...)=, nested extras (=extra.a.b=). A query carries at most 32 constraints; conjuncts beyond that stay local.
+
+A =limit N= (N up to 100) right after fully pushed filters is passed to the search as well.
+
+* Per-engine translation
+An engine's YAML definition may carry an =operators:= block (see [[file:engines.org][engines.org]]). For each constraint the engine has a template for, the template is rendered into ={query}= (and ={query_raw}=): the base text first, then the operators in order. Without a template the constraint is not sent, and that engine does not "apply" it.
+
+| Engine        | Expresses                                                                   |
+|---------------+-----------------------------------------------------------------------------|
+| =bing=        | site, -site, filetype, intitle, intext (=inbody:=), phrase, -word, OR       |
+| =brave=       | site, -site, filetype, intitle, intext (=inbody:=), phrase, -word, OR       |
+| =ddg=         | site, -site, filetype, intitle, inurl, phrase, -word                        |
+| =startpage=   | Google's operators: site, -site, filetype, -filetype, intitle, inurl, intext, phrase, -word, OR, after:, before: |
+| =google-news= | site, -site, intitle, phrase, -word, OR, after:, before:                    |
+| =yahoo=       | site, -site, intitle, phrase, -word, OR                                     |
+| =mojeek=      | site, phrase, -word                                                         |
+| =wikipedia=   | intitle, phrase, -word                                                      |
+| =github=      | phrase, =NOT word=, =pushed:>==/=pushed:<= for dates, qualifiers =stars=, =forks=, =language=, =topic= |
+| all others    | nothing: the text alone, every constraint checked locally                   |
+
+HOST is never "applied": engines narrow with =site:h= but results are still checked for the exact host. An OR group is applied only by an engine with an =or= template that also has a template for every member. A date constraint can also narrow an engine through its =time_range= map (=brave=, =ddg=): AFTER picks the smallest bucket (day, week, month, year) that covers it when the query has no explicit =time_range=.
+
+=tests/golden/lql-translation.txt= holds every built-in engine's rendering of every operator; =make tests= checks it (=LRS_UPDATE_GOLDEN=1 build/release/tests/test-lql= rewrites it after a deliberate change).
+
+* The local fallback
+After merging and the lens, and before result filters (modules such as decide), the search service checks each result against each constraint on the result's own fields: host and path from the URL, the title, the snippet, the parsed date and the extras.
+
+- What the result can decide is final: its URL (site, host, filetype, inurl), its title (intitle), a known date, a present extra. Engines apply operators loosely (a =site:= search may still return other hosts), so this check always runs.
+- Where the result cannot decide, an engine that applied the constraint natively vouches for its results: a word or phrase missing from a short snippet (=intext=, =phrase=, not negated), a missing date, a missing extra.
+- A date constraint on an undated result also passes when an engine narrowed the search with its =time_range= parameter.
+- Otherwise the result is dropped. A result passes an OR group when any member passes; an engine vouches for a group only if it applied every member.
+
+This is why a =site:= filter works with =mojeek= (no =site:= template) and why the same query gives consistent rows whichever engines answer.
+
+* Explain
+=--explain= (CLI), =explain=1= (API) or the checkbox on =/query= plans the query without running it:
+
+#+begin_src
+$ libresearch query --explain 'gtk docs | filter site("docs.gtk.org") or site("developer.gnome.org") | limit 3'
+source: search "gtk docs"
+  pushed down (exact):   site("docs.gtk.org") or site("developer.gnome.org")
+  limit pushed down:     3
+  search: "gtk docs", category web, page 1, limit 3
+    constraint site:docs.gtk.org (or group 1)
+    constraint site:developer.gnome.org (or group 1)
+    bing           gtk docs (site:docs.gtk.org OR site:developer.gnome.org)
+    ddg            gtk docs    [checked locally: site:docs.gtk.org, site:developer.gnome.org]
+    startpage      gtk docs (site:docs.gtk.org OR site:developer.gnome.org)
+stage 1: limit 3
+#+end_src
+
+Each engine line is the ={query}= it would receive; =[checked locally: ...]= lists the constraints it leaves to the fallback.
+
+* Entering LQL
+| Where              | How                                                                                        |
+|--------------------+--------------------------------------------------------------------------------------------|
+| CLI                | =libresearch query 'LQL'= (=-x/--explain=, =-f json/jsonl/yaml/csv/plain=, =--fields=)      |
+| CLI search         | =libresearch search 'TEXT \vert COMMAND ...'= or =search 'lql: ...'=                       |
+| REST               | =GET /api/v1/query?q=LQL[&explain=1][&format=...][&fields=a,b]=                            |
+| web                | the =/query= page; the search box sends =lql: ...= and the shorthand there                 |
+
+*The pipe shorthand.* =TEXT | COMMAND ...= becomes =search "TEXT" | COMMAND ...= when =COMMAND= is a known, non-source command (=filter=, =fields=, =sort=, =limit=, =summarize=, ...). =rock | roll= and =a|b= stay plain searches. Bangs work in TEXT: =!gh yaml | filter extra.stars > 10=.
+
+*=lql:=* marks the rest as LQL: a query starting with a source runs as written, otherwise the shorthand applies, and plain text is searched (=lql: plain words= is =search "plain words"=).
+
+Where LQL is expected (=query=, =/api/v1/query=, =/query=) a query starting with a source runs as written, and the shorthand and =lql:= work too. With =--server=, the CLI's =search= recognises only =lql:= (the shorthand needs the server's commands); =query= always goes to the server.
+
+* Output
+Every surface renders the same result:
+
+- *json* / *yaml*: the =libresearch.query/1= document;
+- *jsonl*: one row object per line, columns in order;
+- *csv*: RFC 4180 with a header row (=lql_table_to_csv=): NULL is empty, Arrays and Records as LQL text;
+- *plain*: an aligned table, or the plan for an explain, or =(no rows)=.
+
+#+begin_src json
+{
+  "schema" : "libresearch.query/1",
+  "query" : "search \"gtk docs\" | filter site(\"docs.gtk.org\") | fields url, title",
+  "columns" : [ { "name" : "url", "type" : "String" }, { "name" : "title", "type" : "String" } ],
+  "rows" : [ { "url" : "https://docs.gtk.org/", "title" : "GTK Documentation" } ],
+  "engines" : [ { "id" : "bing", "name" : "Bing", "state" : "ok", "http_status" : 200, "results" : 10,
+                  "elapsed_ms" : 492, "cached" : false, "message" : null } ],
+  "confidential" : false,
+  "explain" : null,
+  "elapsed_ms" : 512
+}
+#+end_src
+
+Timestamps are ISO 8601 strings and Durations LQL literals (="1h30m"=). =engines= lists the statuses of every search the query ran. =--fields= / =fields== picks columns by name, in order; an unknown name is an error listing the query's columns. RSS is refused for queries.
+
+On the =/query= page, rows that still have =url= and =title= are shown as result cards with the other columns as chips; anything else is a table with the column types in its header.
+
+* Module functions
+Modules add functions (=LqlFunctionProvider=) and sources (=LqlSource=) to the environment; =libresearch modules= shows which are active. Model-backed functions are *batch* functions: a stage sends all its rows in one request.
+
+| Function                         | Module  | Returns | Notes                                                       |
+|----------------------------------+---------+---------+-------------------------------------------------------------|
+| =ai_summarize([text])=           | ai      | String  | one sentence per row (title, URL, snippet), or of =text=     |
+| =ai_ask(question[, text])=       | ai      | String  | a short answer per row; "unknown" when the row does not say  |
+| =decide_relevance([query])=      | decide  | Double  | P(the row is about the query); defaults to the search's text |
+| =decide_ask(question)=           | decide  | Double  | P(yes) for a yes/no question about each row                  |
+| =decide_classify(labels)=        | decide  | String  | the best of an Array of at least two labels                  |
+| =jev_relevance=, =jev_ask=, =jev_classify= | decide | | the same, when the backend is TypeSafe (Jev)           |
+| =fetch personal_index, match: "w"[, limit: N]= | index | rows | the index's full-text matches as search rows (=extra.indexed=, =extra.saved=, =extra.source=) |
+| =in_personal_index([url])=       | index   | Boolean | whether the row's URL (or =url=) is in the index             |
+
+#+begin_src sh
+libresearch query 'gtk list view | limit 5 | fields title, rel = decide_relevance(), kind = decide_classify(["docs", "blog", "forum"])'
+libresearch query 'search "fedora 44 release", category: NEWS | limit 5 | fields title, summary = ai_summarize()'
+libresearch query 'gobject signals | fields title, url, saved = in_personal_index()'
+libresearch query 'fetch personal_index, match: "gobject" | sort published DESC | fields title, url'
+#+end_src
+
+** Guard rails
+- *Row cap.* Each model function receives at most =lql.max_model_rows= rows (default 20) per stage; more fail with a limit error before any request. Put a =limit= before the function.
+- *Confidential searches.* When any search of the query touched a confidential engine (a token's repositories, =!venture= records, =confidential: true=), model functions refuse: the rows are never sent to a provider. The result's =confidential= flag says so.
+- *Public instances.* The ai and decide modules do not activate on a =server.public= instance unless =modules.ai.allow_public= / =modules.decide.allow_public= is true, so their functions do not exist there.
+- *Time.* A query's wall time is bounded by =lql.timeout_ms= (30 s by default); agent-CLI providers can be slower, so raise it for =ai_*= over many rows (=-s lql.timeout_ms=120000=).
+- The model sees only the rows (no tools, no files) and must answer a JSON array with one string per row; a wrong count is an error, never misaligned values.
+
+* Limits and configuration
+| Key                            | Default | Meaning                                                    |
+|--------------------------------+---------+------------------------------------------------------------|
+| =lql.enabled=                  | true    | accept LQL anywhere (query, API, page, shorthand)          |
+| =lql.max_query_chars=          | 4096    | longest query text                                         |
+| =lql.max_stages=               | 32      | most stages, sub-pipelines included                        |
+| =lql.max_rows=                 | 10000   | most rows any stage may produce                            |
+| =lql.max_model_rows=           | 20      | most rows one model function receives per stage            |
+| =lql.timeout_ms=               | 30000   | wall-clock limit for one query                             |
+| =rate_limit.query_per_minute=  | 10      | =/query= and =/api/v1/query= per client (with rate limiting on) |
+
+With =lql.enabled: false= the API and page answer 403, =libresearch query= fails, and the search box searches the text as written.
+
+* Errors
+LQL errors carry a position; every surface shows a caret excerpt:
+
+#+begin_src
+$ libresearch query 'search "x" | filter nope('
+libresearch: 1:26: expected an expression, found end of query
+  search "x" | filter nope(
+                           ^
+#+end_src
+
+The API answers =400= (=422= for a limit) with ={"error": {"code": "invalid_query", "message", "detail", "line", "column"}}=; a failed search is =502= =search_failed=. The CLI exits 2 for a query error, 5 when a search failed, 3 when every engine failed, 1 for no rows.
+
+* Embedding (C)
+#+begin_src c
+g_autoptr(LrsLqlResult) result = NULL;
+g_autoptr(GError) error = NULL;
+
+/* on a private main context; lrs_lql_run_async() for a running loop */
+result = lrs_lql_run_sync(context, "search \"glib\" | filter site(\"docs.gtk.org\")",
+                          NULL, NULL, FALSE, NULL, &error);
+if (result == NULL) {
+	g_autofree gchar *where = lql_error_format(text, error);   /* caret excerpt */
+	...
+}
+/* result->table (LqlTable), result->responses (LrsSearchResponse), result->confidential */
+#+end_src
+
+- =lrs_context_get_lql_environment()= returns the context's environment (built on first use, after modules activate); register your own functions, sources and constants on it.
+- =lrs_lql_detect()= / =lrs_lql_normalize()= recognise the shorthand; =lrs_lql_quote()= makes a string literal.
+- =lrs_serialize_table()=, =lrs_lql_result_to_json()= and =lrs_lql_result_from_json()= are the output formats.
+- A module function that sends rows anywhere calls =lrs_lql_check_model_call()= first and describes rows with =lrs_lql_describe_row()=; see [[file:plugins.org][plugins.org]].
+- =lrs_lql_search_columns()=, =lrs_lql_search_table_new()= and =lrs_lql_search_row()= build rows identical to the =search= source's, for sources of results.
+
+See [[file:library-api.org][library-api.org]] for the full list, and the LQL repository's =docs/embedding/= for sources, functions, commands and the executor.
+
+* Recipes
+#+begin_src sh
+# the domains that dominate a topic
+libresearch query 'search "wayland compositor" | summarize n = count(), by: {host} | sort n DESC | limit 10'
+# recent news from two outlets, newest first, as CSV
+libresearch query -f csv 'search "fedora", category: NEWS | filter (site("lwn.net") or site("phoronix.com")) and published >= now() - 14d | sort published DESC | fields published, title, url'
+# well-starred C repositories, not archived mirrors
+libresearch query 'search "yaml parser", category: CODE | filter extra.stars >= 200 and extra.language == "C" | sort extra.stars DESC | fields title, stars = extra.stars, url'
+# PDFs from a site, excluding a host
+libresearch query 'search "glib main loop" | filter filetype("pdf") and not host == "example.org"'
+# results several engines agree on
+libresearch query 'search "gobject introspection" | filter engine_count >= 2 | fields title, engines'
+# your own forge and business records (confidential: no model functions)
+libresearch query 'search "!fj libresearch" | fields title, url'
+#+end_src
