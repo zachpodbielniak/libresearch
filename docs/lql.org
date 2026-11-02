@@ -4,7 +4,7 @@
 #+categories: libresearch documentation
 #+created: 2026-11-01T00:00:00-04:00
 #+updated: 2026-11-01T00:00:00-04:00
-#+version: 0.6.0
+#+version: 0.6.1
 
 * Overview
 LQL (libre query language) is a pipeline query language: a source produces rows, and each =|= stage filters, reshapes, sorts or summarizes them. The language, its built-in commands and functions, and the =lql= program live in their own library, =deps/libre-query-language= (=liblql-1.0=), which knows nothing about search. Its documentation is in that repository's =docs/= tree; this file covers what libresearch adds:
@@ -166,6 +166,8 @@ Each engine line is the ={query}= it would receive; =[checked locally: ...]= lis
 | CLI search         | =libresearch search 'TEXT \vert COMMAND ...'= or =search 'lql: ...'=                       |
 | REST               | =GET /api/v1/query?q=LQL[&explain=1][&format=...][&fields=a,b]=                            |
 | web                | the =/query= page; the search box sends =lql: ...= and the shorthand there                 |
+
+*Multi-line queries in the browser.* The search box (home and results pages) is a one-row text area: =Enter= searches, =Shift+Enter= adds a line, it grows with the text, and its bottom-right corner drags it larger or smaller (it then keeps that size). Text that looks like LQL switches to a monospace face. On =/query=, =Ctrl+Enter= runs the editor. Without JavaScript the box still submits with the Search button.
 
 *The pipe shorthand.* =TEXT | COMMAND ...= becomes =search "TEXT" | COMMAND ...= when =COMMAND= is a known, non-source command (=filter=, =fields=, =sort=, =limit=, =summarize=, ...). =rock | roll= and =a|b= stay plain searches. Bangs work in TEXT: =!gh yaml | filter extra.stars > 10=.
 

@@ -100,7 +100,12 @@ web_page_close(
 		"</body>\n</html>\n");
 }
 
-/* The search form; @hidden_category keeps the active tab on submit. */
+/*
+ * The search form; @category keeps the active tab on submit. The box is a
+ * one-row textarea so LQL can span lines: app.js makes Enter submit and
+ * Shift+Enter add a line, grows the box with its text, and the corner
+ * handle resizes it. Without JavaScript the Search button submits.
+ */
 static void
 search_form(
 	GString      *out,
@@ -113,20 +118,20 @@ search_form(
 
 	g_string_append_printf(out,
 		"<form class=\"searchbox\" action=\"/search\" method=\"get\" role=\"search\">"
-		"<input type=\"search\" name=\"q\" value=\"%s\" placeholder=\"Search\xe2\x80\xa6\" "
-		"aria-label=\"Search\" autocomplete=\"off\" spellcheck=\"false\"%s",
-		escaped, autofocus ? " autofocus" : "");
+		"<textarea name=\"q\" rows=\"1\" placeholder=\"Search\xe2\x80\xa6 (Shift+Enter for a new line)\" "
+		"aria-label=\"Search\" autocomplete=\"off\" spellcheck=\"false\" enterkeyhint=\"search\"%s",
+		autofocus ? " autofocus" : "");
 	if (prefs->autocomplete)
 		g_string_append(out,
-			" hx-get=\"/autocomplete\" hx-trigger=\"input changed delay:200ms, search\" "
+			" hx-get=\"/autocomplete\" hx-trigger=\"input changed delay:200ms\" "
 			"hx-target=\"#suggestions\" hx-swap=\"innerHTML\"");
 	g_string_append_printf(out,
-		">"
+		">%s</textarea>"
 		"<input type=\"hidden\" name=\"category\" value=\"%s\">"
 		"<button type=\"submit\">Search</button>"
 		"<ul id=\"suggestions\" class=\"suggestions\" role=\"listbox\"></ul>"
 		"</form>",
-		lrs_category_to_string(category));
+		escaped, lrs_category_to_string(category));
 }
 
 /**

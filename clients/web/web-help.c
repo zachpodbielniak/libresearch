@@ -145,6 +145,9 @@ section_searching(
 		"<dt><kbd>/</kbd></dt><dd>focus the search box</dd>"
 		"<dt><kbd>Esc</kbd></dt><dd>leave it and close suggestions</dd>"
 		"<dt><kbd>Enter</kbd></dt><dd>search</dd>"
+		"<dt><kbd>Shift</kbd>+<kbd>Enter</kbd></dt><dd>a new line in the search box (multi-line LQL); "
+		"drag its corner to resize it</dd>"
+		"<dt><kbd>Ctrl</kbd>+<kbd>Enter</kbd></dt><dd>run the query on the <a href=\"/query\">query page</a></dd>"
 		"<dt><kbd>Tab</kbd></dt><dd>move through results and links</dd></dl></div>"
 		"</div>");
 	close_section(out);
