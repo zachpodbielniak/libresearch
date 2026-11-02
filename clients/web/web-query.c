@@ -293,6 +293,25 @@ row_string(
 		? lql_value_get_string(value) : NULL;
 }
 
+/* A cell's HTML: a link() value ("[text](url)", http or https only) as an
+ * anchor, anything else escaped. */
+static gchar *
+cell_html(
+	const gchar  *raw,
+	const gchar  *target
+){
+	g_autofree gchar *text = NULL;
+	g_autofree gchar *url = NULL;
+
+	if (lql_link_parse(raw, &text, &url) && lrs_url_is_http(url)) {
+		g_autofree gchar *href = web_safe_url(url);
+		g_autofree gchar *shown = web_escape(text[0] != '\0' ? text : url);
+
+		return g_strdup_printf("<a href=\"%s\" rel=\"noreferrer\"%s>%s</a>", href, target, shown);
+	}
+	return web_escape(raw);
+}
+
 /* Rows that are still results: a card each, the other columns as chips. */
 static void
 render_cards(
@@ -333,7 +352,7 @@ render_cards(
 			raw = cell_text(lql_record_get(row, name));
 			if (raw[0] == '\0')
 				continue;
-			text = web_escape(raw);
+			text = cell_html(raw, target);
 			escaped_name = web_escape(name);
 			g_string_append_printf(out, "<span><b>%s</b> %s</span>", escaped_name, text);
 		}
@@ -341,7 +360,8 @@ render_cards(
 	}
 }
 
-/* Any other table: a plain HTML table with the column types in the head. */
+/* Any other table: a plain HTML table with the column types in the head;
+ * the url column and link() values are anchors. */
 static void
 render_table(
 	GString   *out,
@@ -367,7 +387,7 @@ render_table(
 			const gchar *name = lql_column_get_name(lql_table_get_column(table, j));
 			LqlValue *value = lql_record_get(row, name);
 			g_autofree gchar *raw = cell_text(value);
-			g_autofree gchar *text = web_escape(raw);
+			g_autofree gchar *text = cell_html(raw, "");
 			gboolean numeric = value != NULL && (lql_value_get_value_type(value) == LQL_VALUE_TYPE_INT ||
 			                                     lql_value_get_value_type(value) == LQL_VALUE_TYPE_DOUBLE);
 
