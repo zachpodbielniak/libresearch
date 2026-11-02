@@ -700,7 +700,7 @@ lrs_engine_is_local(
  * @constraint: a constraint of a query
  *
  * Returns: %TRUE if the engine translates @constraint into its own
- *   request so that every result it returns satisfies it
+ *   request (its results are still checked where they can decide)
  */
 gboolean
 lrs_engine_applies_constraint(

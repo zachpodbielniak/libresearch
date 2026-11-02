@@ -457,6 +457,102 @@ test_server_mode(
 	web_app_free(app);
 }
 
+/* libresearch query: formats, --explain, --fields, the shorthand in
+ * search, errors with a caret, exit codes, and --server mode. */
+static void
+test_query(
+	Fixture        *f,
+	gconstpointer   data
+){
+	g_autoptr(LrsConfig) config = NULL;
+	g_autoptr(GError) error = NULL;
+	g_autofree gchar *out = NULL;
+	g_autofree gchar *err = NULL;
+	g_autofree gchar *base = NULL;
+	WebApp *app;
+	GSList *uris;
+
+	(void)data;
+	/* plain: an aligned table */
+	{
+		gint code = run(&out, &err, "-c", f->config, "query",
+		                "search \"q\", engines: [\"fake\"] | fields title, host | sort title DESC", NULL);
+
+		if (code != 0)
+			g_error("query exited %d: %s / %s", code, err, out);
+		g_clear_pointer(&err, g_free);
+	}
+	g_assert_true(g_str_has_prefix(out, "title  host"));
+	g_assert_nonnull(strstr(out, "Beta   b.example"));
+	g_clear_pointer(&out, g_free);
+
+	/* csv with --fields, json, jsonl */
+	g_assert_cmpint(run(&out, NULL, "-c", f->config, "query", "-f", "csv", "--fields", "host",
+	                    "search \"q\", engines: [\"fake\"] | sort host", NULL), ==, 0);
+	g_assert_cmpstr(out, ==, "host\r\na.example\r\nb.example\r\n");
+	g_clear_pointer(&out, g_free);
+	g_assert_cmpint(run(&out, NULL, "-c", f->config, "query", "--json",
+	                    "search \"q\", engines: [\"fake\"] | summarize n = count()", NULL), ==, 0);
+	g_assert_nonnull(strstr(out, "\"schema\" : \"libresearch.query/1\""));
+	g_assert_nonnull(strstr(out, "\"n\" : 2"));
+	g_clear_pointer(&out, g_free);
+
+	/* the pipe shorthand in search, and lql: */
+	g_assert_cmpint(run(&out, NULL, "-c", f->config, "search", "-e", "fake", "--jsonl",
+	                    "q | filter site(\"a.example\") | fields url", NULL), ==, 0);
+	g_assert_cmpstr(out, ==, "{\"url\":\"https://a.example/\"}\n");
+	g_clear_pointer(&out, g_free);
+	g_assert_cmpint(run(&out, NULL, "-c", f->config, "search", "-e", "fake", "--jsonl",
+	                    "lql: q | limit 1 | fields title", NULL), ==, 0);
+	g_assert_cmpstr(out, ==, "{\"title\":\"Alpha\"}\n");
+	g_clear_pointer(&out, g_free);
+
+	/* --explain: the plan, per engine */
+	g_assert_cmpint(run(&out, NULL, "-c", f->config, "query", "--explain",
+	                    "search \"q\", engines: [\"fake\"] | filter site(\"a.example\")", NULL), ==, 0);
+	g_assert_nonnull(strstr(out, "pushed down (exact):   site(\"a.example\")"));
+	g_assert_nonnull(strstr(out, "[checked locally: site:a.example]"));
+	g_clear_pointer(&out, g_free);
+
+	/* errors: a caret under the fault, usage exit code; no rows exits 1 */
+	g_assert_cmpint(run(NULL, &err, "-c", f->config, "query", "search \"q\" | filter (", NULL), ==, 2);
+	g_assert_nonnull(strstr(err, "^"));
+	g_clear_pointer(&err, g_free);
+	g_assert_cmpint(run(NULL, NULL, "-c", f->config, "query",
+	                    "search \"q\", engines: [\"empty\"]", NULL), ==, 1);
+	g_assert_cmpint(run(NULL, NULL, "-c", f->config, "query",
+	                    "search \"q\", engines: [\"broken\"]", NULL), ==, 3);
+	g_assert_cmpint(run(NULL, NULL, "-c", f->config, "query", NULL), ==, 2);
+	g_assert_cmpint(run(NULL, NULL, "-c", f->config, "query", "--fields", "nope",
+	                    "search \"q\", engines: [\"fake\"]", NULL), ==, 2);
+
+	/* --server: /api/v1/query, the same rows */
+	config = lrs_context_load_config(f->config, NULL, &error);
+	g_assert_no_error(error);
+	app = web_app_new(config, f->config, NULL, LRS_CONTEXT_NO_MODULES | LRS_CONTEXT_NO_USER_ENGINES, &error);
+	g_assert_no_error(error);
+	g_assert_true(web_app_listen(app, "127.0.0.1", 0, &error));
+	uris = htmx_server_get_listen_uris(app->server);
+	{
+		g_autoptr(GUri) uri = g_uri_parse(uris->data, G_URI_FLAGS_NONE, NULL);
+
+		base = g_strdup_printf("http://127.0.0.1:%d", g_uri_get_port(uri));
+	}
+	g_slist_free_full(uris, g_free);
+	g_assert_cmpint(run(&out, &err, "--server", base, "query", "-f", "csv",
+	                    "search \"q\", engines: [\"fake\"] | sort host | fields host", NULL), ==, 0);
+	g_assert_cmpstr(out, ==, "host\r\na.example\r\nb.example\r\n");
+	g_clear_pointer(&out, g_free);
+	g_clear_pointer(&err, g_free);
+	g_assert_cmpint(run(&out, NULL, "--server", base, "query", "--json",
+	                    "search \"q\", engines: [\"fake\"] | limit 1", NULL), ==, 0);
+	g_assert_nonnull(strstr(out, "\"engines\""));
+	g_clear_pointer(&out, g_free);
+	g_assert_cmpint(run(NULL, &err, "--server", base, "query", "search \"q\" | filter (", NULL), ==, 2);
+	g_assert_nonnull(strstr(err, "expected"));
+	web_app_free(app);
+}
+
 int
 main(
 	int     argc,
@@ -471,5 +567,6 @@ main(
 	g_test_add("/cli/fzf", Fixture, NULL, fixture_setup, test_fzf, fixture_teardown);
 	g_test_add("/cli/listing", Fixture, NULL, fixture_setup, test_listing_commands, fixture_teardown);
 	g_test_add("/cli/server-mode", Fixture, NULL, fixture_setup, test_server_mode, fixture_teardown);
+	g_test_add("/cli/query", Fixture, NULL, fixture_setup, test_query, fixture_teardown);
 	return g_test_run();
 }

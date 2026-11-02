@@ -444,11 +444,12 @@ lrs_constraint_matches_fields(
 	case LRS_CONSTRAINT_SITE:
 	case LRS_CONSTRAINT_HOST: {
 		g_autofree gchar *host = lrs_url_get_host(url);
-		const gchar *bare = host != NULL && g_str_has_prefix(host, "www.") ? host + 4 : host;
 
-		match = bare != NULL && (self->kind == LRS_CONSTRAINT_HOST
-		                         ? g_ascii_strcasecmp(bare, self->value) == 0
-		                         : lrs_url_host_matches(bare, self->value));
+		/* HOST is the exact host, as LQL's host column shows it; SITE is
+		 * the domain or any host below it */
+		match = host != NULL && (self->kind == LRS_CONSTRAINT_HOST
+		                         ? g_ascii_strcasecmp(host, self->value) == 0
+		                         : lrs_url_host_matches(host, self->value));
 		break;
 	}
 	case LRS_CONSTRAINT_FILETYPE:

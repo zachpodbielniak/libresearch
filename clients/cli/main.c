@@ -171,7 +171,7 @@ static const Command commands[] = {
 	  "  libresearch query 'search \"gtk4 list view\" | filter site(\"docs.gtk.org\") | fields url, title'\n"
 	  "  libresearch query --explain 'search \"rust async\" | filter not site(\"reddit.com\") and filetype(\"pdf\")'\n"
 	  "  libresearch query 'search \"yaml parser\", category: CODE | filter extra.stars > 100 | sort extra.stars DESC'\n"
-	  "  libresearch query --csv 'search \"fedora 44\", category: NEWS | filter published >= now() - 7d'\n"
+	  "  libresearch query -f csv 'search \"fedora 44\", category: NEWS | filter published >= now() - 7d'\n"
 	  "  libresearch query 'search \"glib\" | summarize count(), by: {host} | sort `count()` DESC | limit 10'\n"
 	  "  libresearch search 'gobject signals | filter site(\"docs.gtk.org\")'   # pipe shorthand\n" },
 	{ "fetch", "URL", "Fetch a page and print its readable text (SSRF-guarded)", FALSE, TRUE,
@@ -472,7 +472,10 @@ remote_get(
 		const gchar *msg = err != NULL ? json_object_get_string_member_with_default(err, "message", "") : "";
 		gint lrs_code = LRS_ERROR_HTTP;
 
-		if (g_strcmp0(code, "invalid_argument") == 0)
+		/* an LQL error carries a caret excerpt of the query */
+		if (err != NULL && json_object_has_member(err, "detail") && !json_object_get_null_member(err, "detail"))
+			msg = json_object_get_string_member(err, "detail");
+		if (g_strcmp0(code, "invalid_argument") == 0 || g_strcmp0(code, "invalid_query") == 0)
 			lrs_code = LRS_ERROR_INVALID_ARGUMENT;
 		else if (g_strcmp0(code, "no_engines") == 0)
 			lrs_code = LRS_ERROR_NO_ENGINES;

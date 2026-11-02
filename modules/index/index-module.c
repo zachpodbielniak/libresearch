@@ -477,7 +477,7 @@ lql_get_columns(
 	LqlSource  *source
 ){
 	(void)source;
-	return lrs_lql_result_columns();
+	return lrs_lql_search_columns();
 }
 
 static void
@@ -536,9 +536,9 @@ lql_fetch_async(
 		g_task_return_new_error(task, LQL_ERROR, LQL_ERROR_SOURCE, "personal index: %s", error->message);
 		return;
 	}
-	table = lrs_lql_result_table_new();
+	table = lrs_lql_search_table_new();
 	for (i = 0; i < results->len; i++)
-		lql_table_take_row(table, lrs_lql_result_to_row(g_ptr_array_index(results, i)));
+		lql_table_take_row(table, lrs_lql_search_row(g_ptr_array_index(results, i)));
 	g_task_return_pointer(task, g_steal_pointer(&table), (GDestroyNotify)lql_table_unref);
 }
 

@@ -1,0 +1,37 @@
+#ifndef __GI_SCANNER__
+# define __GI_SCANNER__
+#endif
+#include </var/home/zach/source/projects/libresearch/trees/lql/src/bang/lrs-bang-table.h>
+#include </var/home/zach/source/projects/libresearch/trees/lql/src/cache/lrs-cache.h>
+#include </var/home/zach/source/projects/libresearch/trees/lql/src/config/lrs-config.h>
+#include </var/home/zach/source/projects/libresearch/trees/lql/src/config/lrs-secret.h>
+#include </var/home/zach/source/projects/libresearch/trees/lql/src/core/lrs-context.h>
+#include </var/home/zach/source/projects/libresearch/trees/lql/src/core/lrs-json-path.h>
+#include </var/home/zach/source/projects/libresearch/trees/lql/src/core/lrs-ranker.h>
+#include </var/home/zach/source/projects/libresearch/trees/lql/src/core/lrs-search-service.h>
+#include </var/home/zach/source/projects/libresearch/trees/lql/src/core/lrs-serialize.h>
+#include </var/home/zach/source/projects/libresearch/trees/lql/src/core/lrs-template.h>
+#include </var/home/zach/source/projects/libresearch/trees/lql/src/core/lrs-text.h>
+#include </var/home/zach/source/projects/libresearch/trees/lql/src/core/lrs-url.h>
+#include </var/home/zach/source/projects/libresearch/trees/lql/src/engine/lrs-declarative-engine.h>
+#include </var/home/zach/source/projects/libresearch/trees/lql/src/engine/lrs-engine-health.h>
+#include </var/home/zach/source/projects/libresearch/trees/lql/src/engine/lrs-engine.h>
+#include </var/home/zach/source/projects/libresearch/trees/lql/src/extract/lrs-extractor.h>
+#include </var/home/zach/source/projects/libresearch/trees/lql/src/infobox/lrs-calculator.h>
+#include </var/home/zach/source/projects/libresearch/trees/lql/src/infobox/lrs-infobox-builtin.h>
+#include </var/home/zach/source/projects/libresearch/trees/lql/src/interfaces/lrs-interfaces.h>
+#include </var/home/zach/source/projects/libresearch/trees/lql/src/interfaces/lrs-web-extension.h>
+#include </var/home/zach/source/projects/libresearch/trees/lql/src/lens/lrs-lens.h>
+#include </var/home/zach/source/projects/libresearch/trees/lql/src/libresearch.h>
+#include </var/home/zach/source/projects/libresearch/trees/lql/src/lql/lrs-lql.h>
+#include </var/home/zach/source/projects/libresearch/trees/lql/src/lrs-error.h>
+#include </var/home/zach/source/projects/libresearch/trees/lql/src/lrs-types.h>
+#include </var/home/zach/source/projects/libresearch/trees/lql/src/model/lrs-constraint.h>
+#include </var/home/zach/source/projects/libresearch/trees/lql/src/model/lrs-model.h>
+#include </var/home/zach/source/projects/libresearch/trees/lql/src/module/lrs-module-manager.h>
+#include </var/home/zach/source/projects/libresearch/trees/lql/src/module/lrs-module.h>
+#include </var/home/zach/source/projects/libresearch/trees/lql/src/module/lrs-script-loader.h>
+#include </var/home/zach/source/projects/libresearch/trees/lql/src/net/lrs-http-client.h>
+#include </var/home/zach/source/projects/libresearch/trees/lql/src/net/lrs-ip-filter.h>
+#include </var/home/zach/source/projects/libresearch/trees/lql/src/net/lrs-proxy-pool.h>
+#include </var/home/zach/source/projects/libresearch/trees/lql/src/net/lrs-safe-fetch.h>

@@ -83,13 +83,13 @@ lrs_lql_result_collect_statuses(
 );
 
 GPtrArray *
-lrs_lql_result_columns(void);
+lrs_lql_search_columns(void);
 
 LqlTable *
-lrs_lql_result_table_new(void);
+lrs_lql_search_table_new(void);
 
 LqlRecord *
-lrs_lql_result_to_row(
+lrs_lql_search_row(
 	LrsResult  *result
 );
 

@@ -207,7 +207,7 @@ $(OUTDIR)/tests/test-%: $(OBJDIR)/tests/test-%.o $(TEST_SUPPORT_OBJS) $(WEB_LIB_
 # Modules linking ai-glib (AI=1): their objects use ai-glib's headers and
 # are linked with ai-glib and mcp-glib into <name>.so. yaml-glib, the
 # library and GLib resolve against the host, as for every module.
-$(AI_MODULE_OBJS): $(OBJDIR)/%.o: %.c $(VERSION_H) | $(YAML_GLIB_LIB) $(AI_GLIB_LIB)
+$(AI_MODULE_OBJS): $(OBJDIR)/%.o: %.c $(VERSION_H) | $(YAML_GLIB_LIB) $(LQL_LIB) $(AI_GLIB_LIB)
 	@$(MKDIR_P) $(dir $@)
 	@echo "  CC      $<"
 	$(Q)$(CC) $(CFLAGS) $(CFLAGS_AI) -I$(dir $<) -c $< -o $@
@@ -247,7 +247,7 @@ $(OUTDIR)/tests/test-ai: $(OBJDIR)/tests/test-ai.o $(AI_MODULE_TEST_OBJS) $(TEST
 
 # The personal index module (INDEX=1): SQLite comes from the system;
 # yaml-glib, the library and GLib resolve against the host.
-$(INDEX_MODULE_OBJS): $(OBJDIR)/%.o: %.c $(VERSION_H) | $(YAML_GLIB_LIB)
+$(INDEX_MODULE_OBJS): $(OBJDIR)/%.o: %.c $(VERSION_H) | $(YAML_GLIB_LIB) $(LQL_LIB)
 	@$(MKDIR_P) $(dir $@)
 	@echo "  CC      $<"
 	$(Q)$(CC) $(CFLAGS) $(CFLAGS_INDEX) -I$(dir $<) -c $< -o $@
@@ -312,10 +312,16 @@ generate: $(CLI_BIN)
 GIR_FILE     := $(OUTDIR)/Libresearch-$(API_VERSION).gir
 TYPELIB_FILE := $(OUTDIR)/Libresearch-$(API_VERSION).typelib
 GIR_HDRS := $(filter-out src/lrs-private.h,$(LIB_HDRS))
+# the LQL types in libresearch's API (LqlEnvironment, LqlTable, ...) come
+# from LQL's own GIR, built in its tree
+LQL_GIR  := $(LQL_OUT)/Lql-1.0.gir
 
 gir: $(TYPELIB_FILE)
 
-$(GIR_FILE): $(SHARED_LIB) $(LIB_HDRS)
+$(LQL_GIR): $(LQL_LIB)
+	$(Q)$(MAKE) --no-print-directory -C $(LQL_DIR) DEBUG=$(DEBUG) GIR=1 gir
+
+$(GIR_FILE): $(SHARED_LIB) $(LIB_HDRS) $(LQL_GIR)
 	@echo "  GIR     $@"
 	$(Q)ln -sf $(LIB_NAME).so $(OUTDIR)/$(LIB_NAME).so.$(VERSION_MAJOR)
 	$(Q)LD_LIBRARY_PATH=$(CURDIR)/$(OUTDIR) $(GIR_SCANNER) --quiet --warn-all --warn-error \
@@ -323,14 +329,15 @@ $(GIR_FILE): $(SHARED_LIB) $(LIB_HDRS)
 	    --identifier-prefix=Lrs --symbol-prefix=lrs \
 	    --library=research-$(API_VERSION) --library-path=$(OUTDIR) \
 	    --include=GObject-2.0 --include=Gio-2.0 --include=Soup-3.0 --include=Json-1.0 \
+	    --include-uninstalled=$(LQL_GIR) \
 	    --pkg=glib-2.0 --pkg=gobject-2.0 --pkg=gio-2.0 --pkg=libsoup-3.0 --pkg=json-glib-1.0 \
 	    --c-include=libresearch.h -DLRS_COMPILATION \
-	    -Isrc -I$(OUTDIR)/include $(CFLAGS_YAML_GLIB) $(CFLAGS_CRISPY) \
+	    -Isrc -I$(OUTDIR)/include $(CFLAGS_YAML_GLIB) $(CFLAGS_CRISPY) $(CFLAGS_LQL) \
 	    --output=$@ $(GIR_HDRS) $(LIB_SRCS)
 
 $(TYPELIB_FILE): $(GIR_FILE)
 	@echo "  TYPELIB $@"
-	$(Q)$(GIR_COMPILER) --output=$@ $<
+	$(Q)$(GIR_COMPILER) --includedir=$(LQL_OUT) --output=$@ $<
 
 # ---------------------------------------------------------------------------
 # Install

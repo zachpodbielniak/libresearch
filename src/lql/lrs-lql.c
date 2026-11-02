@@ -627,7 +627,7 @@ static const struct
 	{ "published", LQL_VALUE_TYPE_TIMESTAMP, "when it was published; NULL if unknown" },
 	{ "author", LQL_VALUE_TYPE_STRING, "its author, when an engine knows" },
 	{ "thumbnail", LQL_VALUE_TYPE_STRING, "a thumbnail URL" },
-	{ "relevance", LQL_VALUE_TYPE_DOUBLE, "the decide module's relevance (0 when not scored)" },
+	{ "relevance", LQL_VALUE_TYPE_DOUBLE, "the decide module's relevance, 0 to 1; NULL when not scored" },
 	{ "extra", LQL_VALUE_TYPE_RECORD, "engine-specific fields (stars, language, forks, ...)" },
 };
 
@@ -640,13 +640,13 @@ search_source_get_name(
 }
 
 /**
- * lrs_lql_result_columns:
+ * lrs_lql_search_columns:
  *
  * Returns: (transfer container) (element-type LqlColumn): the columns of a
  *   search row, in order
  */
 GPtrArray *
-lrs_lql_result_columns(void)
+lrs_lql_search_columns(void)
 {
 	GPtrArray *columns = g_ptr_array_new_with_free_func((GDestroyNotify)lql_column_unref);
 	guint i;
@@ -658,12 +658,12 @@ lrs_lql_result_columns(void)
 }
 
 /**
- * lrs_lql_result_table_new:
+ * lrs_lql_search_table_new:
  *
  * Returns: (transfer full): an empty table with the search row columns
  */
 LqlTable *
-lrs_lql_result_table_new(void)
+lrs_lql_search_table_new(void)
 {
 	LqlTable *table = lql_table_new();
 	guint i;
@@ -678,7 +678,7 @@ search_source_get_columns(
 	LqlSource  *source
 ){
 	(void)source;
-	return lrs_lql_result_columns();
+	return lrs_lql_search_columns();
 }
 
 static LqlPushdown
@@ -989,17 +989,17 @@ nullable_string(
 }
 
 /**
- * lrs_lql_result_to_row:
+ * lrs_lql_search_row:
  * @result: a result
  *
  * The row the search source makes of a result; see
- * lrs_lql_result_columns() for the columns. Sources of results (the
+ * lrs_lql_search_columns() for the columns. Sources of results (the
  * personal index) use it so their rows work with the same predicates.
  *
  * Returns: (transfer full): the row
  */
 LqlRecord *
-lrs_lql_result_to_row(
+lrs_lql_search_row(
 	LrsResult  *result
 ){
 	LqlRecord *row = lql_record_new();
@@ -1034,7 +1034,8 @@ lrs_lql_result_to_row(
 	                ? lql_value_new_timestamp(published) : lql_value_new_null());
 	lql_record_take(row, "author", nullable_string(result->author));
 	lql_record_take(row, "thumbnail", nullable_string(result->thumbnail));
-	lql_record_take(row, "relevance", lql_value_new_double(result->relevance));
+	lql_record_take(row, "relevance", result->relevance >= 0.0 ? lql_value_new_double(result->relevance)
+	                                                            : lql_value_new_null());
 
 	/* extras in name order, so rows and output are stable */
 	keys = g_list_sort(g_hash_table_get_keys(result->extra), (GCompareFunc)strcmp);
@@ -1079,9 +1080,9 @@ on_search_done(
 		return;
 	}
 
-	table = lrs_lql_result_table_new();
+	table = lrs_lql_search_table_new();
 	for (i = 0; i < response->results->len; i++)
-		lql_table_take_row(table, lrs_lql_result_to_row(g_ptr_array_index(response->results, i)));
+		lql_table_take_row(table, lrs_lql_search_row(g_ptr_array_index(response->results, i)));
 	g_task_return_pointer(task, g_steal_pointer(&table), (GDestroyNotify)lql_table_unref);
 }
 
@@ -1661,6 +1662,10 @@ lrs_lql_run_sync(
 	lrs_lql_run_async(context, text, base, lens, explain, cancellable, on_sync_done, &result);
 	while (result == NULL)
 		g_main_context_iteration(main_context, TRUE);
+	/* fire-and-forget work queued on this context (HTTP stream closes)
+	 * must finish here, or it and the context are stranded */
+	while (g_main_context_iteration(main_context, FALSE))
+		;
 	g_main_context_pop_thread_default(main_context);
 	return lrs_lql_run_finish(context, result, error);
 }

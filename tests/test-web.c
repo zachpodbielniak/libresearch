@@ -1046,6 +1046,110 @@ test_systemd_binary(void)
 	g_assert_nonnull(strstr(err, "--system only applies"));
 }
 
+/* LQL over HTTP: /api/v1/query in its formats and errors, the /query
+ * page (cards, a table, the plan, errors) and the search box redirect. */
+static void
+test_query_routes(
+	Fixture        *f,
+	gconstpointer   data
+){
+	g_autoptr(JsonParser) parser = json_parser_new();
+	g_autoptr(SoupMessageHeaders) headers = NULL;
+	g_autofree gchar *body = NULL;
+	JsonObject *root;
+	JsonObject *err;
+
+	(void)data;
+	/* the document */
+	g_assert_cmpuint(get(f, "/api/v1/query?q=search%20%22q%22%2C%20engines%3A%20%5B%22fake%22%5D%20%7C%20"
+	                        "fields%20url%2C%20title", NULL, &body, &headers), ==, 200);
+	g_assert_true(g_str_has_prefix(header(headers, "Content-Type"), "application/json"));
+	root = parse_object(parser, body);
+	g_assert_cmpstr(json_object_get_string_member(root, "schema"), ==, "libresearch.query/1");
+	g_assert_cmpuint(json_array_get_length(json_object_get_array_member(root, "columns")), ==, 2);
+	g_assert_cmpuint(json_array_get_length(json_object_get_array_member(root, "rows")), ==, 2);
+	g_clear_pointer(&body, g_free);
+	g_clear_pointer(&headers, soup_message_headers_unref);
+
+	/* the shorthand, csv and fields */
+	g_assert_cmpuint(get(f, "/api/v1/query?engines=fake&format=csv&fields=url&q=q%20%7C%20filter%20"
+	                        "inurl(%222%22)", NULL, &body, &headers), ==, 200);
+	g_assert_true(g_str_has_prefix(header(headers, "Content-Type"), "text/csv"));
+	g_assert_cmpstr(body, ==, "url\r\nhttps://safe.example/2\r\n");
+	g_clear_pointer(&body, g_free);
+	g_clear_pointer(&headers, soup_message_headers_unref);
+
+	/* explain */
+	g_assert_cmpuint(get(f, "/api/v1/query?explain=1&format=plain&q=search%20%22q%22%2C%20engines%3A%20"
+	                        "%5B%22fake%22%5D%20%7C%20filter%20site(%22safe.example%22)", NULL, &body, NULL), ==, 200);
+	g_assert_true(g_str_has_prefix(body, "source: search"));
+	g_assert_nonnull(strstr(body, "[checked locally: site:safe.example]"));
+	g_clear_pointer(&body, g_free);
+
+	/* errors: position and caret; missing q; rss refused; unknown field */
+	g_assert_cmpuint(get(f, "/api/v1/query?q=search%20%22q%22%20%7C%20filter%20(", NULL, &body, NULL), ==, 400);
+	err = json_object_get_object_member(parse_object(parser, body), "error");
+	g_assert_cmpstr(json_object_get_string_member(err, "code"), ==, "invalid_query");
+	g_assert_cmpint(json_object_get_int_member(err, "line"), ==, 1);
+	g_assert_nonnull(strstr(json_object_get_string_member(err, "detail"), "^"));
+	g_clear_pointer(&body, g_free);
+	g_assert_cmpuint(get(f, "/api/v1/query", NULL, NULL, NULL), ==, 400);
+	g_assert_cmpuint(get(f, "/api/v1/query?format=rss&q=data%20%5B%7Ba%3A%201%7D%5D", NULL, NULL, NULL), ==, 400);
+	g_assert_cmpuint(get(f, "/api/v1/query?fields=b&q=data%20%5B%7Ba%3A%201%7D%5D", NULL, NULL, NULL), ==, 400);
+
+	/* the page: the editor alone, cards, a table, the plan, an error */
+	g_assert_cmpuint(get(f, "/query", NULL, &body, NULL), ==, 200);
+	g_assert_nonnull(strstr(body, "class=\"lql-editor\""));
+	g_clear_pointer(&body, g_free);
+	g_assert_cmpuint(get(f, "/query?engines=fake&q=search%20%22q%22", NULL, &body, NULL), ==, 200);
+	g_assert_nonnull(strstr(body, "<article class=\"result\">"));
+	/* hostile markup never reaches the page */
+	g_assert_null(strstr(body, "<script>alert"));
+	g_assert_null(strstr(body, "<img src=x"));
+	g_clear_pointer(&body, g_free);
+	g_assert_cmpuint(get(f, "/query?engines=fake&q=search%20%22q%22%20%7C%20summarize%20n%20%3D%20count()%2C%20"
+	                        "by%3A%20%7Bhost%7D", NULL, &body, NULL), ==, 200);
+	g_assert_nonnull(strstr(body, "<table class=\"lql-table\">"));
+	g_assert_nonnull(strstr(body, "<td class=\"num\">2</td>"));
+	g_clear_pointer(&body, g_free);
+	g_assert_cmpuint(get(f, "/query?explain=1&q=search%20%22q%22", NULL, &body, NULL), ==, 200);
+	g_assert_nonnull(strstr(body, "class=\"lql-explain\""));
+	g_clear_pointer(&body, g_free);
+	g_assert_cmpuint(get(f, "/query?q=search%20%22q%22%20%7C%20filter%20(", NULL, &body, NULL), ==, 400);
+	g_assert_nonnull(strstr(body, "class=\"lql-error\""));
+	g_clear_pointer(&body, g_free);
+
+	/* the search box: LQL goes to /query, plain text with a bar does not */
+	g_assert_cmpuint(get(f, "/search?q=q%20%7C%20limit%201", NULL, NULL, &headers), ==, 303);
+	g_assert_cmpstr(header(headers, "Location"), ==, "/query?q=q%20%7C%20limit%201");
+	g_clear_pointer(&headers, soup_message_headers_unref);
+	g_assert_cmpuint(get(f, "/search?q=rock%20%7C%20roll&engines=fake", NULL, NULL, NULL), ==, 200);
+}
+
+static void
+test_query_disabled(
+	Fixture        *f,
+	gconstpointer   data
+){
+	(void)data;
+	g_assert_cmpuint(get(f, "/api/v1/query?q=data%20%5B%7Ba%3A%201%7D%5D", NULL, NULL, NULL), ==, 403);
+	g_assert_cmpuint(get(f, "/query?q=data%20%5B%7Ba%3A%201%7D%5D", NULL, NULL, NULL), ==, 403);
+	/* the search box searches the text as written */
+	g_assert_cmpuint(get(f, "/search?q=q%20%7C%20limit%201&engines=fake", NULL, NULL, NULL), ==, 200);
+}
+
+static void
+test_query_rate_limit(
+	Fixture        *f,
+	gconstpointer   data
+){
+	(void)data;
+	g_assert_cmpuint(get(f, "/api/v1/query?q=data%20%5B%7Ba%3A%201%7D%5D", NULL, NULL, NULL), ==, 200);
+	g_assert_cmpuint(get(f, "/query?q=data%20%5B%7Ba%3A%201%7D%5D", NULL, NULL, NULL), ==, 429);
+	/* searches have their own budget */
+	g_assert_cmpuint(get(f, "/api/v1/search?q=q&engines=fake", NULL, NULL, NULL), ==, 200);
+}
+
 int
 main(
 	int     argc,
@@ -1091,5 +1195,10 @@ main(
 	           "plugins:\n  dirs: [\"@EXTDIR@\"]\n",
 	           fixture_setup, test_web_extension_opt_in, fixture_teardown);
 	g_test_add("/web/reload", Fixture, NULL, fixture_setup, test_reload, fixture_teardown);
+	g_test_add("/web/query", Fixture, NULL, fixture_setup, test_query_routes, fixture_teardown);
+	g_test_add("/web/query-disabled", Fixture, "lql:\n  enabled: false\n", fixture_setup, test_query_disabled,
+	           fixture_teardown);
+	g_test_add("/web/query-rate-limit", Fixture, "rate_limit:\n  enabled: true\n  query_per_minute: 1\n",
+	           fixture_setup, test_query_rate_limit, fixture_teardown);
 	return g_test_run();
 }
