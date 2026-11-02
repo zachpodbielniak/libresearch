@@ -66,6 +66,7 @@ struct _WebApp
 	HtmxRateLimiter    *limit_search;
 	HtmxRateLimiter    *limit_api;
 	HtmxRateLimiter    *limit_proxy;
+	HtmxRateLimiter    *limit_query;
 	GHashTable         *proxy_inflight; /* url -> GPtrArray<SoupServerMessage>: waiting for one fetch */
 	guint               sweep_source;
 	gint64              started;
@@ -357,6 +358,19 @@ web_theme_exists(
 GPtrArray *
 web_theme_names(
 	WebApp  *app
+);
+
+/* web-query.c */
+HtmxResponse *
+web_query_redirect(
+	WebApp       *app,
+	const gchar  *q
+);
+
+void
+web_query_register(
+	WebApp      *app,
+	HtmxRouter  *router
 );
 
 G_END_DECLS

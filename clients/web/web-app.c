@@ -252,7 +252,9 @@ rate_middleware(
 		next(context, next_data);
 		return;
 	}
-	if (is_api_request(request))
+	if (g_strcmp0(path, "/query") == 0 || g_strcmp0(path, "/api/v1/query") == 0)
+		limiter = app->limit_query; /* a query may run several searches and model calls */
+	else if (is_api_request(request))
 		limiter = app->limit_api;
 	else if (g_strcmp0(path, "/search") == 0 || g_strcmp0(path, "/autocomplete") == 0)
 		limiter = app->limit_search;
@@ -344,6 +346,7 @@ web_app_new(
 	app->limit_search = new_limiter(lrs_config_get_int(config, "rate_limit.search_per_minute"));
 	app->limit_api = new_limiter(lrs_config_get_int(config, "rate_limit.api_per_minute"));
 	app->limit_proxy = new_limiter(lrs_config_get_int(config, "rate_limit.proxy_per_minute"));
+	app->limit_query = new_limiter(lrs_config_get_int(config, "rate_limit.query_per_minute"));
 	web_themes_load(app);
 
 	app->server = htmx_server_new();
@@ -354,6 +357,7 @@ web_app_new(
 
 	router = htmx_server_get_router(app->server);
 	web_static_register(app, router);
+	web_query_register(app, router);   /* before the API's catch-all */
 	web_api_register(app, router);
 	web_proxy_register(app, router);
 	web_pages_register(app, router);
@@ -446,6 +450,7 @@ web_app_free(
 	g_clear_object(&app->limit_search);
 	g_clear_object(&app->limit_api);
 	g_clear_object(&app->limit_proxy);
+	g_clear_object(&app->limit_query);
 	g_clear_object(&app->service);
 	g_clear_object(&app->context);
 	g_hash_table_unref(app->themes);

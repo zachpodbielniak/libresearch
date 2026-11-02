@@ -95,9 +95,13 @@ static guint signals[N_SIGNALS];
 
 static void engine_provider_init(LrsEngineProviderInterface *iface);
 static void web_extension_init(LrsWebExtensionInterface *iface);
+static void lql_source_init(LqlSourceInterface *iface);
+static void function_provider_init(LqlFunctionProviderInterface *iface);
 
 G_DEFINE_FINAL_TYPE_WITH_CODE(LrsIndexModule, lrs_index_module, LRS_TYPE_MODULE,
 	G_IMPLEMENT_INTERFACE(LRS_TYPE_ENGINE_PROVIDER, engine_provider_init)
+	G_IMPLEMENT_INTERFACE(LQL_TYPE_SOURCE, lql_source_init)
+	G_IMPLEMENT_INTERFACE(LQL_TYPE_FUNCTION_PROVIDER, function_provider_init)
 	G_IMPLEMENT_INTERFACE(LRS_TYPE_WEB_EXTENSION, web_extension_init))
 
 /* ------------------------------------------------------------------------ */
@@ -439,6 +443,176 @@ web_extension_init(LrsWebExtensionInterface *iface)
 	iface->handle_async = handle_async;
 	iface->handle_finish = handle_finish;
 	iface->render_result_actions = render_result_actions;
+}
+
+/* ------------------------------------------------------------------------ */
+/* LQL: fetch personal_index, in_personal_index()                           */
+/* ------------------------------------------------------------------------ */
+
+/*
+ *   fetch personal_index, match: "gobject signals"[, limit: 100]
+ *       the index's full-text matches as search rows (url, title, snippet,
+ *       host, ...; extra.indexed, extra.saved, extra.source)
+ *   in_personal_index([url]) -> Boolean
+ *       whether the row's url (or url) is in the index
+ *
+ * The index is local: nothing leaves the machine, so neither is limited
+ * like the model functions.
+ */
+
+#define LQL_SOURCE_NAME "personal_index"
+#define LQL_DEFAULT_LIMIT (50)
+#define LQL_MAX_LIMIT (1000)
+
+static const gchar *
+lql_get_name(
+	LqlSource  *source
+){
+	(void)source;
+	return LQL_SOURCE_NAME;
+}
+
+static GPtrArray *
+lql_get_columns(
+	LqlSource  *source
+){
+	(void)source;
+	return lrs_lql_result_columns();
+}
+
+static void
+lql_fetch_async(
+	LqlSource            *source,
+	LqlFetchRequest      *request,
+	GCancellable         *cancellable,
+	GAsyncReadyCallback   callback,
+	gpointer              user_data
+){
+	LrsIndexModule *self = LRS_INDEX_MODULE(source);
+	g_autoptr(GTask) task = g_task_new(source, cancellable, callback, user_data);
+	g_autoptr(GPtrArray) results = NULL;
+	g_autoptr(LqlTable) table = NULL;
+	g_autoptr(GError) error = NULL;
+	g_auto(GStrv) names = lql_fetch_request_list_params(request);
+	LqlValue *match = lql_fetch_request_get_param(request, "match");
+	LqlValue *limit_value = lql_fetch_request_get_param(request, "limit");
+	gint64 limit = LQL_DEFAULT_LIMIT;
+	guint i;
+
+	g_task_set_source_tag(task, lql_fetch_async);
+	for (i = 0; names != NULL && names[i] != NULL; i++) {
+		if (strcmp(names[i], "match") != 0 && strcmp(names[i], "limit") != 0) {
+			g_task_return_new_error(task, LQL_ERROR, LQL_ERROR_ARGUMENT,
+			                        "fetch personal_index: unknown parameter %s (known: match, limit)", names[i]);
+			return;
+		}
+	}
+	if (match == NULL || lql_value_get_value_type(match) != LQL_VALUE_TYPE_STRING ||
+	    *lql_value_get_string(match) == '\0') {
+		g_task_return_new_error(task, LQL_ERROR, LQL_ERROR_ARGUMENT,
+		                        "fetch personal_index needs the words to match: "
+		                        "fetch personal_index, match: \"gobject signals\"");
+		return;
+	}
+	if (limit_value != NULL && !lql_value_is_null(limit_value)) {
+		if (lql_value_get_value_type(limit_value) != LQL_VALUE_TYPE_INT || lql_value_get_int(limit_value) < 1 ||
+		    lql_value_get_int(limit_value) > LQL_MAX_LIMIT) {
+			g_task_return_new_error(task, LQL_ERROR, LQL_ERROR_ARGUMENT,
+			                        "fetch personal_index: limit must be an Int from 1 to %d", LQL_MAX_LIMIT);
+			return;
+		}
+		limit = lql_value_get_int(limit_value);
+	}
+	if (lql_fetch_request_get_limit(request) > 0 && lql_fetch_request_get_limit(request) < limit)
+		limit = lql_fetch_request_get_limit(request);
+	if (self->store == NULL) {
+		g_task_return_new_error(task, LQL_ERROR, LQL_ERROR_SOURCE, "the personal index is not open");
+		return;
+	}
+
+	/* SQLite FTS5 answers at once; the result is still delivered async */
+	results = lrs_index_store_search(self->store, lql_value_get_string(match), (guint)limit, 0, &error);
+	if (results == NULL) {
+		g_task_return_new_error(task, LQL_ERROR, LQL_ERROR_SOURCE, "personal index: %s", error->message);
+		return;
+	}
+	table = lrs_lql_result_table_new();
+	for (i = 0; i < results->len; i++)
+		lql_table_take_row(table, lrs_lql_result_to_row(g_ptr_array_index(results, i)));
+	g_task_return_pointer(task, g_steal_pointer(&table), (GDestroyNotify)lql_table_unref);
+}
+
+static LqlTable *
+lql_fetch_finish(
+	LqlSource     *source,
+	GAsyncResult  *result,
+	GError       **error
+){
+	g_return_val_if_fail(g_task_is_valid(result, source), NULL);
+	return g_task_propagate_pointer(G_TASK(result), error);
+}
+
+static gboolean
+lql_accepts_limit(
+	LqlSource        *source,
+	LqlFetchRequest  *request
+){
+	(void)source;
+	return lql_fetch_request_get_limit(request) <= LQL_MAX_LIMIT;
+}
+
+static void
+lql_source_init(LqlSourceInterface *iface)
+{
+	iface->get_name = lql_get_name;
+	iface->get_columns = lql_get_columns;
+	iface->accepts_limit = lql_accepts_limit;
+	iface->fetch_async = lql_fetch_async;
+	iface->fetch_finish = lql_fetch_finish;
+}
+
+/* in_personal_index([url]): the argument, or the row's url column. */
+static LqlValue *
+in_personal_index(
+	LqlFunctionCall  *call,
+	gpointer          user_data,
+	GError          **error
+){
+	LrsIndexModule *self = user_data;
+	LqlValue *arg = lql_function_call_get_n_args(call) > 0 ? lql_function_call_get_arg(call, 0) : NULL;
+	LqlRecord *row = lql_function_call_get_row(call);
+	LqlValue *url = arg != NULL ? arg : row != NULL ? lql_record_get(row, "url") : NULL;
+
+	(void)error;
+	if (url == NULL || lql_value_get_value_type(url) != LQL_VALUE_TYPE_STRING || self->store == NULL)
+		return lql_value_new_null();
+	return lql_value_new_boolean(lrs_index_store_has(self->store, lql_value_get_string(url)));
+}
+
+static GPtrArray *
+get_functions(
+	LqlFunctionProvider  *provider
+){
+	static const LqlValueType args[] = { LQL_VALUE_TYPE_STRING };
+	LrsIndexModule *self = LRS_INDEX_MODULE(provider);
+	GPtrArray *functions = g_ptr_array_new_with_free_func((GDestroyNotify)lql_function_unref);
+	LqlFunction *f;
+
+	f = lql_function_new_scalar("in_personal_index", LQL_VALUE_TYPE_BOOLEAN, in_personal_index,
+	                            g_object_ref(self), g_object_unref);
+	lql_function_set_arguments(f, 0, 1, args, 1);
+	lql_function_set_flags(f, LQL_FUNCTION_FLAG_NEEDS_ROW | LQL_FUNCTION_FLAG_VOLATILE);
+	lql_function_set_doc(f, "in_personal_index([url: String]) -> Boolean",
+	                     "whether the row's url (or url) is saved in the personal index");
+	lql_function_set_category(f, "index");
+	g_ptr_array_add(functions, f);
+	return functions;
+}
+
+static void
+function_provider_init(LqlFunctionProviderInterface *iface)
+{
+	iface->get_functions = get_functions;
 }
 
 /* ------------------------------------------------------------------------ */

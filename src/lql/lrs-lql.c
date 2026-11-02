@@ -180,6 +180,95 @@ lrs_lql_executor_is_confidential(
 	return run != NULL && run->confidential;
 }
 
+/**
+ * lrs_lql_executor_get_search_text:
+ * @executor: the executor running a query
+ *
+ * Returns: (nullable): the text of the first search the query ran, for
+ *   functions that judge rows against it (decide_relevance)
+ */
+const gchar *
+lrs_lql_executor_get_search_text(
+	LqlExecutor  *executor
+){
+	RunState *run;
+
+	g_return_val_if_fail(executor == NULL || LQL_IS_EXECUTOR(executor), NULL);
+	run = executor != NULL ? g_object_get_data(G_OBJECT(executor), RUN_DATA_KEY) : NULL;
+	if (run == NULL || run->responses->len == 0)
+		return NULL;
+	return ((LrsSearchResponse *)g_ptr_array_index(run->responses, 0))->query->text;
+}
+
+/**
+ * lrs_lql_check_model_call:
+ * @call: a batch function call about to send rows to @service
+ * @service: what the rows would go to ("the AI provider")
+ * @error: return location for a #GError
+ *
+ * The guard every model-backed LQL function runs first: rows of a run that
+ * touched a confidential engine are never sent anywhere.
+ * (The row cap, lql.max_model_rows, is the function's max_rows, which the
+ * executor enforces before the call.)
+ *
+ * Returns: %TRUE if the rows may be sent
+ */
+gboolean
+lrs_lql_check_model_call(
+	LqlBatchCall  *call,
+	const gchar   *service,
+	GError       **error
+){
+	if (lrs_lql_executor_is_confidential(lql_batch_call_get_executor(call))) {
+		g_set_error(error, LQL_ERROR, LQL_ERROR_EVALUATION,
+		            "the query searched a confidential engine; its rows are not sent to %s", service);
+		return FALSE;
+	}
+	return TRUE;
+}
+
+/**
+ * lrs_lql_describe_row:
+ * @row: a row
+ * @max_chars: most characters of each field's text; 0 for no limit
+ *
+ * The text a model is shown for one row: title, URL and snippet for a
+ * search row, otherwise every non-empty field as "name: value".
+ *
+ * Returns: (transfer full): the description, one field per line
+ */
+gchar *
+lrs_lql_describe_row(
+	LqlRecord  *row,
+	guint       max_chars
+){
+	static const gchar * const result_fields[] = { "title", "url", "snippet", NULL };
+	GString *out = g_string_new(NULL);
+	gboolean is_result = lql_record_has(row, "url") && lql_record_has(row, "title");
+	guint i;
+
+	for (i = 0; i < lql_record_get_n_fields(row); i++) {
+		const gchar *name = lql_record_get_field_name(row, i);
+		LqlValue *value = lql_record_get_field_value(row, i);
+		g_autofree gchar *text = NULL;
+
+		if (lql_value_is_null(value) || (is_result && !g_strv_contains(result_fields, name)))
+			continue;
+		text = lql_value_to_string(value);
+		if (text[0] == '\0')
+			continue;
+		if (max_chars > 0 && g_utf8_strlen(text, -1) > (glong)max_chars) {
+			gchar *cut = g_utf8_substring(text, 0, max_chars);
+
+			g_free(text);
+			text = g_strconcat(cut, "\xe2\x80\xa6", NULL);
+			g_free(cut);
+		}
+		g_string_append_printf(out, "%s%s: %s", out->len > 0 ? "\n" : "", name, text);
+	}
+	return g_string_free(out, FALSE);
+}
+
 /* ------------------------------------------------------------------------ */
 /* Predicates to constraints                                                */
 /* ------------------------------------------------------------------------ */
@@ -550,18 +639,46 @@ search_source_get_name(
 	return LRS_LQL_SEARCH_COMMAND;
 }
 
-static GPtrArray *
-search_source_get_columns(
-	LqlSource  *source
-){
+/**
+ * lrs_lql_result_columns:
+ *
+ * Returns: (transfer container) (element-type LqlColumn): the columns of a
+ *   search row, in order
+ */
+GPtrArray *
+lrs_lql_result_columns(void)
+{
 	GPtrArray *columns = g_ptr_array_new_with_free_func((GDestroyNotify)lql_column_unref);
 	guint i;
 
-	(void)source;
 	for (i = 0; i < G_N_ELEMENTS(search_columns); i++)
 		g_ptr_array_add(columns, lql_column_new(search_columns[i].name, search_columns[i].type,
 		                                        search_columns[i].description));
 	return columns;
+}
+
+/**
+ * lrs_lql_result_table_new:
+ *
+ * Returns: (transfer full): an empty table with the search row columns
+ */
+LqlTable *
+lrs_lql_result_table_new(void)
+{
+	LqlTable *table = lql_table_new();
+	guint i;
+
+	for (i = 0; i < G_N_ELEMENTS(search_columns); i++)
+		lql_table_add_column(table, search_columns[i].name, search_columns[i].type);
+	return table;
+}
+
+static GPtrArray *
+search_source_get_columns(
+	LqlSource  *source
+){
+	(void)source;
+	return lrs_lql_result_columns();
 }
 
 static LqlPushdown
@@ -871,9 +988,18 @@ nullable_string(
 	return text != NULL && *text != '\0' ? lql_value_new_string(text) : lql_value_new_null();
 }
 
-/* One result as a search row. */
-static LqlRecord *
-result_to_row(
+/**
+ * lrs_lql_result_to_row:
+ * @result: a result
+ *
+ * The row the search source makes of a result; see
+ * lrs_lql_result_columns() for the columns. Sources of results (the
+ * personal index) use it so their rows work with the same predicates.
+ *
+ * Returns: (transfer full): the row
+ */
+LqlRecord *
+lrs_lql_result_to_row(
 	LrsResult  *result
 ){
 	LqlRecord *row = lql_record_new();
@@ -953,11 +1079,9 @@ on_search_done(
 		return;
 	}
 
-	table = lql_table_new();
-	for (i = 0; i < G_N_ELEMENTS(search_columns); i++)
-		lql_table_add_column(table, search_columns[i].name, search_columns[i].type);
+	table = lrs_lql_result_table_new();
 	for (i = 0; i < response->results->len; i++)
-		lql_table_take_row(table, result_to_row(g_ptr_array_index(response->results, i)));
+		lql_table_take_row(table, lrs_lql_result_to_row(g_ptr_array_index(response->results, i)));
 	g_task_return_pointer(task, g_steal_pointer(&table), (GDestroyNotify)lql_table_unref);
 }
 

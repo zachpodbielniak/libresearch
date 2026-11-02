@@ -82,6 +82,17 @@ lrs_lql_result_collect_statuses(
 	const LrsLqlResult  *self
 );
 
+GPtrArray *
+lrs_lql_result_columns(void);
+
+LqlTable *
+lrs_lql_result_table_new(void);
+
+LqlRecord *
+lrs_lql_result_to_row(
+	LrsResult  *result
+);
+
 LqlEnvironment *
 lrs_lql_environment_new(
 	LrsContext  *context
@@ -145,6 +156,24 @@ lrs_lql_explain(
 
 gboolean
 lrs_lql_executor_is_confidential(
+	LqlExecutor  *executor
+);
+
+gboolean
+lrs_lql_check_model_call(
+	LqlBatchCall  *call,
+	const gchar   *service,
+	GError       **error
+);
+
+gchar *
+lrs_lql_describe_row(
+	LqlRecord  *row,
+	guint       max_chars
+);
+
+const gchar *
+lrs_lql_executor_get_search_text(
 	LqlExecutor  *executor
 );
 
