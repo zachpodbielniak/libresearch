@@ -85,13 +85,13 @@ WEB_BIN    := $(OUTDIR)/libresearchd
 AI_SHARED  := $(OUTDIR)/$(AI_SHARED_NAME)
 PC_FILE    := $(OUTDIR)/$(LIB_NAME).pc
 
-DEP_LIBS := $(YAML_GLIB_LIB) $(CRISPY_LIB)
+DEP_LIBS := $(YAML_GLIB_LIB) $(CRISPY_LIB) $(LQL_LIB)
 
-# Every object in the library and in yaml-glib is linked into the
-# executables so that modules and crispy scripts can resolve any public
-# symbol against the running host.
+# Every object in the library, in yaml-glib and in libre-query-language is
+# linked into the executables so that modules and crispy scripts resolve
+# any public symbol (and every GType) against the one copy in the host.
 HOST_LINK := $(LIB_OBJS) $(LIB_RES_OBJ) \
-             -Wl,--whole-archive $(YAML_GLIB_LIB) -Wl,--no-whole-archive \
+             -Wl,--whole-archive $(YAML_GLIB_LIB) $(LQL_LIB) -Wl,--no-whole-archive \
              $(CRISPY_LIB)
 
 .PHONY: all lib cli server modules deps gir tests test test-live test-valgrind \
@@ -104,7 +104,7 @@ lib: $(STATIC_LIB) $(SHARED_LIB) $(PC_FILE)
 cli: $(CLI_BIN)
 server: $(WEB_BIN)
 modules: $(MODULE_SOS)
-deps: dep-yaml-glib dep-htmx-glib dep-crispy $(if $(filter 1,$(AI)),dep-ai-glib)
+deps: dep-yaml-glib dep-htmx-glib dep-crispy dep-lql $(if $(filter 1,$(AI)),dep-ai-glib)
 
 include rules.mk
 

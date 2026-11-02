@@ -7,6 +7,11 @@ categories: [web]
 format: html
 url: "https://www.mojeek.com/search?q={query}&s={offset}&lb={lang_short}"
 paging: { start: 1, step: 10 }
+# Mojeek's operators
+operators:
+  site: "site:{value}"
+  phrase: "\"{value}\""
+  exclude: "-{value|quote}"
 results: "//ul[contains(@class,'results-standard')]/li"
 fields:
   url: ".//a[contains(@class,'title')]/@href"

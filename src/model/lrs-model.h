@@ -48,6 +48,10 @@ G_BEGIN_DECLS
  *   confidential (it has a token, or "confidential: true"): the results
  *   may be private data, so modules that send results to another service
  *   (a relevance model, an AI summary) leave the search alone
+ * @constraints: (nullable) (element-type LrsConstraint): structured
+ *   conditions (site, filetype, dates, ...) engines translate into their
+ *   own operators, and the search service checks on the results of the
+ *   engines that cannot; see lrs_query_add_constraint()
  *
  * A search request. Reference counted; fill it in before submitting it
  * and treat it as immutable once a search holds a reference.
@@ -66,10 +70,18 @@ struct _LrsQuery
 	gboolean        no_cache;
 	gboolean        infoboxes;
 	gboolean        confidential;
+	GPtrArray      *constraints;
 
 	/*< private >*/
 	gint            ref_count;
 };
+
+/**
+ * LRS_QUERY_MAX_CONSTRAINTS:
+ *
+ * The most constraints one query may carry.
+ */
+#define LRS_QUERY_MAX_CONSTRAINTS (32)
 
 GType lrs_query_get_type(void) G_GNUC_CONST;
 #define LRS_TYPE_QUERY (lrs_query_get_type())
@@ -116,6 +128,12 @@ void
 lrs_query_set_language(
 	LrsQuery     *self,
 	const gchar  *language
+);
+
+void
+lrs_query_add_constraint(
+	LrsQuery       *self,
+	LrsConstraint  *constraint
 );
 
 gboolean
@@ -230,6 +248,19 @@ const gchar *
 lrs_result_get_extra(
 	const LrsResult  *self,
 	const gchar      *key
+);
+
+gboolean
+lrs_result_get_published_time(
+	const LrsResult  *self,
+	gint64           *out_usec
+);
+
+gboolean
+lrs_parse_published(
+	const gchar  *text,
+	gint64        now,
+	gint64       *out_usec
 );
 
 void

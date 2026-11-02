@@ -65,6 +65,23 @@ lrs_declarative_engine_get_var(
 	const gchar           *name
 );
 
+gchar *
+lrs_declarative_engine_render_query(
+	LrsDeclarativeEngine  *self,
+	LrsQuery              *query
+);
+
+gboolean
+lrs_declarative_engine_approximates_time(
+	LrsDeclarativeEngine  *self,
+	LrsQuery              *query
+);
+
+gboolean
+lrs_declarative_engine_has_operators(
+	LrsDeclarativeEngine  *self
+);
+
 gboolean
 lrs_engine_definition_is_complete(
 	YamlMapping  *mapping

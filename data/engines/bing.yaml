@@ -8,6 +8,16 @@ categories: [web]
 format: html
 url: "https://www.bing.com/search?q={query}&first={offset}&setlang={lang_short}&cc={region}"
 paging: { start: 1, step: 10 }
+# search operators Bing documents (LQL constraints are written in them)
+operators:
+  site: "site:{value}"
+  not_site: "-site:{value}"
+  filetype: "filetype:{value}"
+  intitle: "intitle:{value|quote}"
+  intext: "inbody:{value|quote}"
+  phrase: "\"{value}\""
+  exclude: "-{value|quote}"
+  or: "({items})"
 results: "//li[contains(concat(' ', normalize-space(@class), ' '), ' b_algo ')]"
 fields:
   url: ".//h2/a/@href"

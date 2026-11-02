@@ -3,7 +3,9 @@
 
 #include "lrs-error.h"
 #include "model/lrs-model.h"
+#include "model/lrs-constraint.h"
 
+#include <stdio.h>
 #include <string.h>
 
 G_DEFINE_BOXED_TYPE(LrsQuery, lrs_query, lrs_query_ref, lrs_query_unref)
@@ -76,6 +78,8 @@ lrs_query_unref(
 	g_free(self->language);
 	g_strfreev(self->engines);
 	g_strfreev(self->disabled_engines);
+	if (self->constraints != NULL)
+		g_ptr_array_unref(self->constraints);
 	g_free(self);
 }
 
@@ -107,7 +111,34 @@ lrs_query_copy(
 	copy->no_cache = self->no_cache;
 	copy->infoboxes = self->infoboxes;
 	copy->confidential = self->confidential;
+	if (self->constraints != NULL) {
+		guint i;
+
+		for (i = 0; i < self->constraints->len; i++)
+			lrs_query_add_constraint(copy, g_ptr_array_index(self->constraints, i));
+	}
 	return copy;
+}
+
+/**
+ * lrs_query_add_constraint:
+ * @self: a #LrsQuery
+ * @constraint: the constraint; it is referenced
+ *
+ * Adds a structured condition: engines that support its kind send it as
+ * their own operator, and the search service checks it on the results of
+ * the others.
+ */
+void
+lrs_query_add_constraint(
+	LrsQuery       *self,
+	LrsConstraint  *constraint
+){
+	g_return_if_fail(self != NULL);
+	g_return_if_fail(constraint != NULL);
+	if (self->constraints == NULL)
+		self->constraints = g_ptr_array_new_with_free_func((GDestroyNotify)lrs_constraint_unref);
+	g_ptr_array_add(self->constraints, lrs_constraint_ref(constraint));
 }
 
 /**
@@ -256,6 +287,11 @@ lrs_query_validate(
 	if (strlen(self->text) > LRS_QUERY_MAX_LENGTH) {
 		g_set_error(error, LRS_ERROR, LRS_ERROR_INVALID_ARGUMENT,
 		            "query text is longer than %d bytes", LRS_QUERY_MAX_LENGTH);
+		return FALSE;
+	}
+	if (self->constraints != NULL && self->constraints->len > LRS_QUERY_MAX_CONSTRAINTS) {
+		g_set_error(error, LRS_ERROR, LRS_ERROR_INVALID_ARGUMENT,
+		            "a query takes at most %d constraints", LRS_QUERY_MAX_CONSTRAINTS);
 		return FALSE;
 	}
 	if (self->page < 1 || self->page > LRS_QUERY_MAX_PAGE) {
@@ -847,4 +883,188 @@ lrs_search_response_describe_hidden(
 		}
 	}
 	return g_strdup_printf("%u hidden by %s", self->hidden->len, by != NULL ? by : "filters");
+}
+
+/* ------------------------------------------------------------------------ */
+/* Publication times                                                        */
+/* ------------------------------------------------------------------------ */
+
+static gint
+month_number(
+	const gchar  *name
+){
+	static const gchar * const months[] = {
+		"jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"
+	};
+	guint i;
+
+	for (i = 0; i < G_N_ELEMENTS(months); i++) {
+		if (g_ascii_strncasecmp(name, months[i], 3) == 0)
+			return (gint)i + 1;
+	}
+	return 0;
+}
+
+/* "3 days ago", "an hour ago", "yesterday" */
+static gboolean
+parse_relative(
+	const gchar  *text,
+	gint64        now,
+	gint64       *out_usec
+){
+	static const struct { const gchar *unit; gint64 usec; } units[] = {
+		{ "second", G_GINT64_CONSTANT(1000000) }, { "sec", G_GINT64_CONSTANT(1000000) },
+		{ "minute", G_GINT64_CONSTANT(60000000) }, { "min", G_GINT64_CONSTANT(60000000) },
+		{ "hour", G_GINT64_CONSTANT(3600000000) }, { "day", G_GINT64_CONSTANT(86400000000) },
+		{ "week", G_GINT64_CONSTANT(604800000000) }, { "month", G_GINT64_CONSTANT(2629746000000) },
+		{ "year", G_GINT64_CONSTANT(31556952000000) }
+	};
+	g_autofree gchar *lower = g_ascii_strdown(text, -1);
+	gchar *rest;
+	gint64 amount;
+	guint i;
+
+	if (strcmp(g_strstrip(lower), "yesterday") == 0) {
+		*out_usec = now - G_GINT64_CONSTANT(86400000000);
+		return TRUE;
+	}
+	if (strcmp(lower, "today") == 0 || strcmp(lower, "just now") == 0) {
+		*out_usec = now;
+		return TRUE;
+	}
+	if (!g_str_has_suffix(lower, " ago"))
+		return FALSE;
+	if (g_str_has_prefix(lower, "a ") || g_str_has_prefix(lower, "an ")) {
+		amount = 1;
+		rest = strchr(lower, ' ') + 1;
+	} else {
+		amount = g_ascii_strtoll(lower, &rest, 10);
+		if (rest == lower || amount < 0)
+			return FALSE;
+		while (*rest == ' ')
+			rest++;
+	}
+	for (i = 0; i < G_N_ELEMENTS(units); i++) {
+		if (g_str_has_prefix(rest, units[i].unit)) {
+			*out_usec = now - amount * units[i].usec;
+			return TRUE;
+		}
+	}
+	return FALSE;
+}
+
+/**
+ * lrs_parse_published:
+ * @text: a publication date as an engine gives it
+ * @now: the reference for relative dates, microseconds since the epoch
+ * @out_usec: (out): the time in microseconds since the epoch (UTC)
+ *
+ * Understands ISO 8601 ("2026-10-01", "2026-10-01T12:00:00+02:00"),
+ * RFC 2822 ("Thu, 01 Oct 2026 12:00:00 GMT"), "Oct 1, 2026",
+ * "1 Oct 2026", relative forms ("3 days ago", "yesterday") and UNIX
+ * seconds or milliseconds.
+ *
+ * Returns: %TRUE if @text is a date
+ */
+gboolean
+lrs_parse_published(
+	const gchar  *text,
+	gint64        now,
+	gint64       *out_usec
+){
+	g_autoptr(GTimeZone) utc = NULL;
+	g_autoptr(GDateTime) dt = NULL;
+	g_autofree gchar *work = NULL;
+	gint day = 0;
+	gint year = 0;
+	gint month = 0;
+	gchar mon[16] = { 0 };
+	gint hh = 0;
+	gint mm = 0;
+	gint ss = 0;
+
+	g_return_val_if_fail(out_usec != NULL, FALSE);
+	if (text == NULL || text[0] == '\0')
+		return FALSE;
+	work = g_strstrip(g_strdup(text));
+	utc = g_time_zone_new_utc();
+
+	/* UNIX seconds or milliseconds */
+	{
+		gchar *end;
+		gint64 n = g_ascii_strtoll(work, &end, 10);
+
+		if (*end == '\0' && end != work && strlen(work) >= 9) {
+			*out_usec = strlen(work) >= 13 ? n * 1000 : n * G_USEC_PER_SEC;
+			return TRUE;
+		}
+	}
+	/* ISO 8601, with or without a time and a zone */
+	if (strlen(work) >= 10 && g_ascii_isdigit(work[0]) && work[4] == '-' && work[7] == '-') {
+		if (strlen(work) == 10) {
+			gchar *full = g_strconcat(work, "T00:00:00Z", NULL);
+
+			dt = g_date_time_new_from_iso8601(full, utc);
+			g_free(full);
+		} else {
+			if (work[10] == ' ')
+				work[10] = 'T';
+			dt = g_date_time_new_from_iso8601(work, utc);
+		}
+		if (dt != NULL) {
+			*out_usec = g_date_time_to_unix_usec(dt);
+			return TRUE;
+		}
+	}
+	/* RFC 2822: "Thu, 01 Oct 2026 12:00:00 GMT" (the zone is taken as UTC
+	 * unless it is a numeric offset) */
+	{
+		const gchar *p = strchr(work, ',') != NULL ? strchr(work, ',') + 1 : work;
+		gchar zone[16] = { 0 };
+
+		if (sscanf(p, " %d %15s %d %d:%d:%d %15s", &day, mon, &year, &hh, &mm, &ss, zone) >= 3 &&
+		    (month = month_number(mon)) > 0 && year > 1900) {
+			gint64 offset = 0;
+
+			if ((zone[0] == '+' || zone[0] == '-') && strlen(zone) == 5) {
+				gint64 h = (zone[1] - '0') * 10 + (zone[2] - '0');
+				gint64 m = (zone[3] - '0') * 10 + (zone[4] - '0');
+
+				offset = (h * 3600 + m * 60) * G_USEC_PER_SEC * (zone[0] == '+' ? 1 : -1);
+			}
+			dt = g_date_time_new_utc(year, month, day, hh, mm, ss);
+			if (dt != NULL) {
+				*out_usec = g_date_time_to_unix_usec(dt) - offset;
+				return TRUE;
+			}
+		}
+	}
+	/* "Oct 1, 2026" */
+	if (sscanf(work, "%15s %d, %d", mon, &day, &year) == 3 && (month = month_number(mon)) > 0) {
+		dt = g_date_time_new_utc(year, month, day, 0, 0, 0);
+		if (dt != NULL) {
+			*out_usec = g_date_time_to_unix_usec(dt);
+			return TRUE;
+		}
+	}
+	return parse_relative(work, now, out_usec);
+}
+
+/**
+ * lrs_result_get_published_time:
+ * @self: a #LrsResult
+ * @out_usec: (out): the publication time, microseconds since the epoch
+ *
+ * Parses the result's free-text publication date (lrs_parse_published(),
+ * relative dates against the current time).
+ *
+ * Returns: %TRUE if the result has a date that could be read
+ */
+gboolean
+lrs_result_get_published_time(
+	const LrsResult  *self,
+	gint64           *out_usec
+){
+	g_return_val_if_fail(self != NULL, FALSE);
+	return lrs_parse_published(self->published, g_get_real_time(), out_usec);
 }

@@ -7,6 +7,22 @@ categories: [web]
 format: html
 url: "https://www.startpage.com/sp/search?q={query}&page={page}&language={lang_short}"
 paging: { start: 1, step: 1 }
+# Startpage passes the query to Google, so Google's operators apply
+operators:
+  site: "site:{value}"
+  not_site: "-site:{value}"
+  filetype: "filetype:{value}"
+  not_filetype: "-filetype:{value}"
+  intitle: "intitle:{value|quote}"
+  not_intitle: "-intitle:{value|quote}"
+  inurl: "inurl:{value}"
+  not_inurl: "-inurl:{value}"
+  intext: "intext:{value|quote}"
+  phrase: "\"{value}\""
+  exclude: "-{value|quote}"
+  after: "after:{value}"
+  before: "before:{value}"
+  or: "({items})"
 results: "//div[contains(@class,'w-gl__result') or contains(concat(' ', normalize-space(@class), ' '), ' result ')]"
 fields:
   url: ".//a[contains(@class,'result-link') or contains(@class,'w-gl__result-title')]/@href"

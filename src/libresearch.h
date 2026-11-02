@@ -18,6 +18,7 @@
 #include "lrs-types.h"
 #include "lrs-error.h"
 #include "model/lrs-model.h"
+#include "model/lrs-constraint.h"
 #include "core/lrs-url.h"
 #include "core/lrs-text.h"
 #include "core/lrs-template.h"

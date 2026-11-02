@@ -3,6 +3,7 @@
 
 #include "lrs-error.h"
 #include "engine/lrs-declarative-engine.h"
+#include "model/lrs-constraint.h"
 #include "core/lrs-json-path.h"
 #include "core/lrs-template.h"
 #include "core/lrs-text.h"
@@ -80,7 +81,15 @@ static const gchar * const definition_keys[] = {
 	"vars", "instance", "results", "fields", "unwrap", "block_markers",
 	"empty_markers", "expect_markers", "namespaces", "max_results", "user_agent",
 	"enabled", "weight", "timeout_ms",
-	"token", "token_file", "token_env", "token_env_file", "allow_public", "token_required", "confidential", NULL
+	"token", "token_file", "token_env", "token_env_file", "allow_public", "token_required", "confidential",
+	"operators", NULL
+};
+
+/* The templates an "operators" block may give (plus "qualifiers"). */
+static const gchar * const operator_keys[] = {
+	"site", "not_site", "filetype", "not_filetype", "intitle", "not_intitle", "inurl", "not_inurl",
+	"intext", "not_intext", "phrase", "not_phrase", "exclude", "after", "before", "or", "or_join",
+	"qualifiers", NULL
 };
 
 /* Keys an engines.<id> override may use on a built-in engine. */
@@ -118,6 +127,8 @@ struct _LrsDeclarativeEngine
 	GStrv         empty_markers;
 	GStrv         expect_markers;
 	GHashTable   *namespaces;       /* prefix -> uri */
+	GHashTable   *operators;        /* constraint template name -> template */
+	GHashTable   *qualifiers;       /* extra field -> template */
 	guint         max_results;
 	gchar        *user_agent;
 	YamlMapping  *definition;       /* as written, for engines deriving from this one */
@@ -174,6 +185,8 @@ lrs_declarative_engine_finalize(GObject *object)
 	g_strfreev(self->empty_markers);
 	g_strfreev(self->expect_markers);
 	g_hash_table_unref(self->namespaces);
+	g_hash_table_unref(self->operators);
+	g_hash_table_unref(self->qualifiers);
 	g_free(self->user_agent);
 	if (self->definition != NULL)
 		yaml_mapping_unref(self->definition);
@@ -202,6 +215,8 @@ lrs_declarative_engine_init(LrsDeclarativeEngine *self)
 	self->unwrap_params = g_ptr_array_new_with_free_func(g_free);
 	self->unwrap_regexes = g_ptr_array_new_with_free_func((GDestroyNotify)g_regex_unref);
 	self->namespaces = new_string_table();
+	self->operators = new_string_table();
+	self->qualifiers = new_string_table();
 	self->paging_start = 0;
 	self->paging_step = 10;
 	self->max_results = 20;
@@ -277,6 +292,72 @@ load_string_map(
 		}
 		g_hash_table_replace(table, g_strdup(yaml_mapping_get_key(members, i)),
 		                     g_strdup(yaml_node_get_scalar(value)));
+	}
+	return TRUE;
+}
+
+/*
+ * operators: the engine's own query syntax for search constraints, as
+ * templates over {value} (and {op} for qualifiers):
+ *
+ *   operators:
+ *     site: "site:{value}"
+ *     not_site: "-site:{value}"
+ *     phrase: "\"{value}\""
+ *     after: "after:{value}"          # {value} is YYYY-MM-DD
+ *     or: "({items})"                 # alternatives; or_join defaults to " OR "
+ *     qualifiers:
+ *       stars: "stars:{op}{value}"    # {op} is "" for =, else > >= < <=
+ */
+static gboolean
+parse_operators(
+	LrsDeclarativeEngine  *self,
+	YamlMapping           *definition,
+	const gchar           *id,
+	GError               **error
+){
+	YamlNode *node = yaml_mapping_get_member(definition, "operators");
+	YamlMapping *map;
+	GHashTableIter iter;
+	gpointer key;
+	gpointer value;
+	guint i;
+
+	if (node == NULL || yaml_node_get_node_type(node) == YAML_NODE_NULL)
+		return TRUE;
+	if (yaml_node_get_node_type(node) != YAML_NODE_MAPPING) {
+		g_set_error(error, LRS_ERROR, LRS_ERROR_CONFIG, "engine '%s': 'operators' must be a mapping", id);
+		return FALSE;
+	}
+	map = yaml_node_get_mapping(node);
+	for (i = 0; i < yaml_mapping_get_size(map); i++) {
+		const gchar *name = yaml_mapping_get_key(map, i);
+
+		if (!g_strv_contains(operator_keys, name)) {
+			g_set_error(error, LRS_ERROR, LRS_ERROR_CONFIG, "engine '%s': unknown operator '%s'", id, name);
+			return FALSE;
+		}
+		if (g_strcmp0(name, "qualifiers") == 0) {
+			if (!load_string_map(map, "qualifiers", self->qualifiers, id, error))
+				return FALSE;
+			continue;
+		}
+		if (yaml_node_get_node_type(yaml_mapping_get_value(map, i)) != YAML_NODE_SCALAR) {
+			g_set_error(error, LRS_ERROR, LRS_ERROR_CONFIG, "engine '%s': operators.%s must be a string", id, name);
+			return FALSE;
+		}
+		g_hash_table_replace(self->operators, g_strdup(name),
+		                     g_strdup(yaml_node_get_scalar(yaml_mapping_get_value(map, i))));
+	}
+	g_hash_table_iter_init(&iter, self->operators);
+	while (g_hash_table_iter_next(&iter, &key, &value)) {
+		if (!lrs_template_validate(value, error))
+			return FALSE;
+	}
+	g_hash_table_iter_init(&iter, self->qualifiers);
+	while (g_hash_table_iter_next(&iter, &key, &value)) {
+		if (!lrs_template_validate(value, error))
+			return FALSE;
 	}
 	return TRUE;
 }
@@ -847,7 +928,8 @@ lrs_declarative_engine_new(
 	    !load_string_map(definition, "time_range", self->time_range_map, id, error) ||
 	    !load_string_map(definition, "safesearch", self->safesearch_map, id, error) ||
 	    !load_string_map(definition, "vars", self->vars, id, error) ||
-	    !load_string_map(definition, "namespaces", self->namespaces, id, error))
+	    !load_string_map(definition, "namespaces", self->namespaces, id, error) ||
+	    !parse_operators(self, definition, id, error))
 		return NULL;
 	if ((text = yaml_mapping_get_string_member(definition, "instance")) != NULL)
 		g_hash_table_replace(self->vars, g_strdup("instance"), g_strdup(text));
@@ -1159,6 +1241,249 @@ lrs_declarative_engine_configure(
 }
 
 /* ------------------------------------------------------------------------ */
+/* Search constraints                                                       */
+/* ------------------------------------------------------------------------ */
+
+typedef struct
+{
+	const LrsConstraint  *constraint;
+	const gchar          *items;
+} OperatorScope;
+
+static gchar *
+lookup_operator_var(
+	const gchar  *name,
+	gpointer      user_data
+){
+	OperatorScope *scope = user_data;
+	const gchar *op;
+
+	if (g_strcmp0(name, "items") == 0)
+		return g_strdup(scope->items);
+	if (scope->constraint == NULL)
+		return NULL;
+	if (g_strcmp0(name, "value") == 0)
+		return g_strdup(lrs_constraint_get_value(scope->constraint));
+	if (g_strcmp0(name, "op") == 0) {
+		op = lrs_constraint_get_op(scope->constraint);
+		return g_strdup(op == NULL || g_strcmp0(op, "=") == 0 ? "" : op);
+	}
+	return NULL;
+}
+
+/* The template that expresses @c on this engine, or NULL. */
+static const gchar *
+operator_template(
+	LrsDeclarativeEngine  *self,
+	const LrsConstraint   *c
+){
+	LrsConstraintKind kind = lrs_constraint_get_kind(c);
+	gboolean negated = lrs_constraint_get_negated(c);
+	const gchar *name;
+	const gchar *found;
+
+	if (kind == LRS_CONSTRAINT_QUALIFIER)
+		return negated ? NULL : g_hash_table_lookup(self->qualifiers, lrs_constraint_get_field(c));
+	if ((kind == LRS_CONSTRAINT_AFTER || kind == LRS_CONSTRAINT_BEFORE) && negated)
+		return NULL;
+	name = kind == LRS_CONSTRAINT_HOST ? "site" : lrs_constraint_kind_to_string(kind);
+	if (negated) {
+		g_autofree gchar *not_name = g_strconcat("not_", name, NULL);
+
+		found = g_hash_table_lookup(self->operators, not_name);
+		/* "-word" serves a negated text or phrase */
+		if (found == NULL && (kind == LRS_CONSTRAINT_INTEXT || kind == LRS_CONSTRAINT_PHRASE))
+			found = g_hash_table_lookup(self->operators, "exclude");
+		return found;
+	}
+	return g_hash_table_lookup(self->operators, name);
+}
+
+static gchar *
+render_constraint(
+	LrsDeclarativeEngine  *self,
+	const LrsConstraint   *c
+){
+	const gchar *template_ = operator_template(self, c);
+	OperatorScope scope;
+
+	if (template_ == NULL)
+		return NULL;
+	scope.constraint = c;
+	scope.items = NULL;
+	return lrs_template_render(template_, lookup_operator_var, &scope, NULL);
+}
+
+static gboolean
+lrs_declarative_engine_applies_constraint(
+	LrsEngine            *engine,
+	const LrsConstraint  *constraint
+){
+	LrsDeclarativeEngine *self = LRS_DECLARATIVE_ENGINE(engine);
+
+	/* an exact host is wider as "site:", so it is always checked */
+	if (lrs_constraint_get_kind(constraint) == LRS_CONSTRAINT_HOST)
+		return FALSE;
+	/* an alternative counts only when the engine can say "or" */
+	if (lrs_constraint_get_group(constraint) != 0 && !g_hash_table_contains(self->operators, "or"))
+		return FALSE;
+	return operator_template(self, constraint) != NULL;
+}
+
+/* The time-range bucket an engine without after: uses for an AFTER constraint. */
+static const gchar *
+time_range_for(
+	LrsDeclarativeEngine  *self,
+	LrsQuery              *query
+){
+	static const struct { const gchar *nick; gint64 usec; } buckets[] = {
+		{ "day", G_GINT64_CONSTANT(86400000000) },
+		{ "week", G_GINT64_CONSTANT(604800000000) },
+		{ "month", G_GINT64_CONSTANT(2678400000000) },
+		{ "year", G_GINT64_CONSTANT(31622400000000) }
+	};
+	guint i;
+
+	if (query->constraints == NULL || query->time_range != LRS_TIME_RANGE_ANY ||
+	    g_hash_table_contains(self->operators, "after"))
+		return NULL;
+	for (i = 0; i < query->constraints->len; i++) {
+		const LrsConstraint *c = g_ptr_array_index(query->constraints, i);
+		gint64 window;
+		guint b;
+
+		if (lrs_constraint_get_kind(c) != LRS_CONSTRAINT_AFTER || lrs_constraint_get_negated(c) ||
+		    lrs_constraint_get_group(c) != 0)
+			continue;
+		window = g_get_real_time() - lrs_constraint_get_time(c);
+		for (b = 0; b < G_N_ELEMENTS(buckets); b++) {
+			const gchar *mapped = g_hash_table_lookup(self->time_range_map, buckets[b].nick);
+
+			if (window <= buckets[b].usec && mapped != NULL && mapped[0] != '\0')
+				return mapped;
+		}
+	}
+	return NULL;
+}
+
+/**
+ * lrs_declarative_engine_render_query:
+ * @self: a #LrsDeclarativeEngine
+ * @query: a query
+ *
+ * The query text this engine sends: the text, then each constraint (and
+ * each group of alternatives) the engine can express, in its own syntax.
+ * Constraints it cannot express are left out; the search service checks
+ * them on the results.
+ *
+ * Returns: (transfer full): the text ({query_raw})
+ */
+gchar *
+lrs_declarative_engine_render_query(
+	LrsDeclarativeEngine  *self,
+	LrsQuery              *query
+){
+	GString *out;
+	g_autoptr(GArray) groups = NULL;
+	guint i;
+
+	g_return_val_if_fail(LRS_IS_DECLARATIVE_ENGINE(self), NULL);
+	g_return_val_if_fail(query != NULL, NULL);
+	out = g_string_new(query->text);
+	if (query->constraints == NULL)
+		return g_string_free(out, FALSE);
+
+	groups = g_array_new(FALSE, FALSE, sizeof(guint));
+	for (i = 0; i < query->constraints->len; i++) {
+		const LrsConstraint *c = g_ptr_array_index(query->constraints, i);
+		guint group = lrs_constraint_get_group(c);
+		g_autofree gchar *text = NULL;
+
+		if (group != 0) {
+			guint g;
+			gboolean seen = FALSE;
+
+			for (g = 0; g < groups->len; g++)
+				seen = seen || g_array_index(groups, guint, g) == group;
+			if (!seen)
+				g_array_append_val(groups, group);
+			continue;
+		}
+		text = render_constraint(self, c);
+		if (text != NULL && text[0] != '\0')
+			g_string_append_printf(out, " %s", text);
+	}
+
+	/* each group of alternatives, when every member can be said */
+	for (i = 0; i < groups->len && g_hash_table_contains(self->operators, "or"); i++) {
+		guint group = g_array_index(groups, guint, i);
+		const gchar *join = g_hash_table_lookup(self->operators, "or_join");
+		g_autoptr(GString) items = g_string_new(NULL);
+		gboolean complete = TRUE;
+		guint j;
+
+		for (j = 0; j < query->constraints->len && complete; j++) {
+			const LrsConstraint *c = g_ptr_array_index(query->constraints, j);
+			g_autofree gchar *text = NULL;
+
+			if (lrs_constraint_get_group(c) != group)
+				continue;
+			text = render_constraint(self, c);
+			if (text == NULL) {
+				complete = FALSE;
+				break;
+			}
+			if (items->len > 0)
+				g_string_append(items, join != NULL ? join : " OR ");
+			g_string_append(items, text);
+		}
+		if (complete && items->len > 0) {
+			OperatorScope scope;
+			g_autofree gchar *rendered = NULL;
+
+			scope.constraint = NULL;
+			scope.items = items->str;
+			rendered = lrs_template_render(g_hash_table_lookup(self->operators, "or"), lookup_operator_var,
+			                               &scope, NULL);
+			g_string_append_printf(out, " %s", rendered);
+		}
+	}
+	return g_string_free(out, FALSE);
+}
+
+/**
+ * lrs_declarative_engine_approximates_time:
+ * @self: a #LrsDeclarativeEngine
+ * @query: a query
+ *
+ * Returns: %TRUE if the engine has no after: operator but narrows the
+ *   query's AFTER constraint with its time-range parameter (a window at
+ *   least as wide), so its dateless results may be kept
+ */
+gboolean
+lrs_declarative_engine_approximates_time(
+	LrsDeclarativeEngine  *self,
+	LrsQuery              *query
+){
+	g_return_val_if_fail(LRS_IS_DECLARATIVE_ENGINE(self), FALSE);
+	return time_range_for(self, query) != NULL;
+}
+
+/**
+ * lrs_declarative_engine_has_operators:
+ * @self: a #LrsDeclarativeEngine
+ *
+ * Returns: %TRUE if the engine defines any operator
+ */
+gboolean
+lrs_declarative_engine_has_operators(
+	LrsDeclarativeEngine  *self
+){
+	g_return_val_if_fail(LRS_IS_DECLARATIVE_ENGINE(self), FALSE);
+	return g_hash_table_size(self->operators) > 0 || g_hash_table_size(self->qualifiers) > 0;
+}
+
+/* ------------------------------------------------------------------------ */
 /* Request building                                                         */
 /* ------------------------------------------------------------------------ */
 
@@ -1179,10 +1504,14 @@ lookup_query_var(
 	const gchar *lang = query->language != NULL ? query->language : "en-US";
 	const gchar *value;
 
-	if (g_strcmp0(name, "query") == 0)
-		return g_uri_escape_string(query->text, NULL, FALSE);
+	/* the text plus the constraints this engine can express */
+	if (g_strcmp0(name, "query") == 0) {
+		g_autofree gchar *text = lrs_declarative_engine_render_query(self, query);
+
+		return g_uri_escape_string(text, NULL, FALSE);
+	}
 	if (g_strcmp0(name, "query_raw") == 0)
-		return g_strdup(query->text);
+		return lrs_declarative_engine_render_query(self, query);
 	if (g_strcmp0(name, "page") == 0)
 		return g_strdup_printf("%u", query->page);
 	if (g_strcmp0(name, "page0") == 0)
@@ -1211,6 +1540,11 @@ lookup_query_var(
 		return out;
 	}
 	if (g_strcmp0(name, "time_range") == 0) {
+		/* an AFTER constraint narrows by time range when there is no after: */
+		const gchar *approximate = time_range_for(self, query);
+
+		if (approximate != NULL)
+			return g_strdup(approximate);
 		value = g_hash_table_lookup(self->time_range_map,
 		                            lrs_time_range_to_string(query->time_range));
 		return g_strdup(value != NULL ? value : "");
@@ -1756,4 +2090,5 @@ lrs_declarative_engine_class_init(LrsDeclarativeEngineClass *klass)
 	engine_class->parse = lrs_declarative_engine_parse;
 	engine_class->classify = lrs_declarative_engine_classify;
 	engine_class->configure = lrs_declarative_engine_configure;
+	engine_class->applies_constraint = lrs_declarative_engine_applies_constraint;
 }
