@@ -4,7 +4,7 @@
 #+categories: libresearch documentation
 #+created: 2026-10-28T00:00:00-04:00
 #+updated: 2026-11-02T00:00:00-05:00
-#+version: 0.6.5
+#+version: 0.7.0
 
 * What libresearch is
 libresearch is a private metasearch engine written in C on GLib/GObject. It asks many search engines at once, merges and ranks their answers, adds instant answers (calculator, conversions, Wikipedia, dictionary), and serves the result three ways: a web interface, a REST API, and a command-line tool built to be driven by scripts and LLM agents. It runs on a laptop for one person or on a server for many.
@@ -17,7 +17,7 @@ It is in the spirit of omnisearch, rebuilt as a reusable library (=libresearch-1
 | =libresearch-1.0= | the library: config, engines, search service, infoboxes, modules | [[file:library-api.org][library-api.org]] |
 | =libresearch=     | the CLI, for people and agents (local or =--server=)              | [[file:cli.org][cli.org]]                 |
 | =libresearchd=    | the web UI and REST API server                                    | [[file:running.org][running.org]], [[file:api.org][api.org]] |
-| engines          | 27 YAML-defined engines across web, images, videos, news, code    | [[file:engines.org][engines.org]]             |
+| engines          | 35 YAML-defined engines across web, images, videos, news, code    | [[file:engines.org][engines.org]]             |
 | modules          | GModule =.so= modules and crispy C script plugins                 | [[file:plugins.org][plugins.org]]             |
 | AI assistant     | opt-in =ai= module (=make AI=1=): result summaries and follow-up chat via ai-glib | [[file:ai.org][ai.org]] |
 | AI decisions     | opt-in =decide= module (=make AI=1=): relevance filtering with TypeSafe Jev, Ollama or Laya decision models | [[file:decide.org][decide.org]] |

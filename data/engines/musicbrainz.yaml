@@ -1,0 +1,27 @@
+# Recordings (songs) through the MusicBrainz API: artist, length, first
+# release and the album it appeared on. MusicBrainz asks for an
+# identifying User-Agent and at most one request a second. Off in
+# ordinary searches: use !mb or engines: ["musicbrainz"].
+id: musicbrainz
+name: MusicBrainz
+description: Recordings in the MusicBrainz database
+homepage: https://musicbrainz.org
+categories: [web]
+format: json
+url: "https://musicbrainz.org/ws/2/recording?query={query}&fmt=json&limit=20&offset={offset}"
+paging: { start: 0, step: 20 }
+user_agent: "libresearch/{version} (metasearch; https://git.podbielniak.com/zachpodbielniak/libresearch)"
+enabled: false
+weight: 0.8
+results: "recordings"
+fields:
+  url: "https://musicbrainz.org/recording/{id}"
+  title: ["{artist-credit[0].name} — {title}", "title"]
+  snippet: ["{releases[0].title} · {disambiguation}", "releases[0].title", "disambiguation"]
+  author: "artist-credit[0].name"
+  published: "first-release-date"
+  extra:
+    artist: "artist-credit[0].name"
+    album: "releases[0].title"
+    length_ms: "length"
+    score: "score"

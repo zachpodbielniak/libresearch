@@ -4,7 +4,7 @@
 #+categories: libresearch documentation
 #+created: 2026-10-28T00:00:00-04:00
 #+updated: 2026-11-02T00:00:00-05:00
-#+version: 0.6.5
+#+version: 0.7.0
 
 * Overview
 An engine turns a query into one HTTP request and a response into results. Almost every engine is *declarative*: a YAML file naming a URL template and the XPath (HTML/XML) or JSON paths that find each result's fields. New engines need no C. Engines that need code are =LrsEngine= subclasses contributed by a module ([[file:plugins.org][plugins.org]]).
@@ -49,6 +49,41 @@ Engines are loaded, later replacing earlier ones with the same id, from:
 | =archlinux=         | code          | Arch Linux package search JSON            |                                        |
 | =fedora=            | code          | src.fedoraproject.org projects API        |                                        |
 | =stackoverflow=     | code          | Stack Exchange API                        |                                        |
+| =imdb=              | videos        | IMDb suggestion API (titles only)         | off in ordinary searches: =!imdb=, =!movie=; extras =year=, =type=, =cast=, =imdb_id= |
+| =tvmaze=            | videos        | TVmaze API                                | off in ordinary searches: =!tv=, =!movie=; extras =network=, =status=, =rating=, =genres=, =imdb= |
+| =reddit=            | web, news     | Reddit search Atom feed                   | off in ordinary searches: =!reddit=; Reddit operators (=subreddit:=, =author:=) work in the text; rate limits hard |
+| =genius=            | web           | Genius song search (JSON)                 | off in ordinary searches: =!lyrics=, =!genius=; links are lyrics pages |
+| =genius-lyrics=     | web           | Genius lyric-text search (JSON)           | off in ordinary searches: =!lyrics=, =!line=; the snippet is the matching passage |
+| =lrclib=            | web           | LRCLIB open lyrics database               | off in ordinary searches: =!lyrics=, =!lrc=; snippet = plain lyrics, =extra.synced= = timed .lrc |
+| =openlibrary=       | web           | Open Library search API                   | off in ordinary searches: =!books=, =!ol=; extras =year=, =editions=, =rating= |
+| =musicbrainz=       | web           | MusicBrainz recording search              | off in ordinary searches: =!mb=; one request a second, identifying User-Agent |
+
+* Films, TV, Reddit, lyrics, books and music
+These engines answer specific questions rather than general web searches, so they are off in ordinary searches. Ask for them with a bang or =engines: [...]=; turning one on for every search is =engines.<id>.enabled: true=.
+
+| Want                         | Bang                  | Engines                              |
+|------------------------------+-----------------------+--------------------------------------|
+| a film, series or game       | =!imdb blade runner=  | =imdb=                               |
+| a TV show                    | =!tv severance=       | =tvmaze=                             |
+| either                       | =!movie dune=         | =imdb=, =tvmaze=                     |
+| Reddit posts                 | =!reddit subreddit:emacs org babel= | =reddit=                |
+| a song's lyrics              | =!lyrics primo victoria= | =genius=, =genius-lyrics=, =lrclib= |
+| the song a line comes from   | =!line through the gates of hell= | =genius-lyrics=          |
+| books                        | =!books neuromancer=  | =openlibrary=                        |
+| a recording and its releases | =!mb primo victoria=  | =musicbrainz=                        |
+
+- *IMDb* uses the suggestion API behind imdb.com's search box (=v3.sg.media-imdb.com/suggestion/titles/=). It returns at most about eight titles, best match first; people and companies are left out. =!imdbs= still sends the query to IMDb's own search page.
+- *Reddit* is read through =search.rss=, not the =.json= listings: Reddit answers the JSON with "403 blocked by network security" from many networks while still serving the feed. The feed has no scores or comment counts. Reddit returns HTTP 429 after a few quick searches, which suspends the engine for a minute (see engine health). =!r= still redirects to old.reddit.com.
+- *Lyrics.* =genius= matches titles and artists; =genius-lyrics= matches the words of the song and its snippet is the passage that matched, so a half-remembered line finds the song. =lrclib= is an open database whose snippet is the start of the plain lyrics; its link returns the full record as JSON, with the synced (.lrc) lyrics in =extra.synced= when they exist. LRCLIB is slow when busy, so it has a 15 s timeout.
+- *MusicBrainz* asks for an identifying User-Agent and at most one request a second; the engine sends =libresearch/VERSION (metasearch; URL)=.
+
+#+begin_src sh
+libresearch search '!lyrics primo victoria'
+libresearch query 'search "through the gates of hell", engines: ["genius-lyrics"]
+  | fields song = link(title, url), artist = extra.artist, year = extra.year, line = snippet | limit 5'
+libresearch query 'search "blade runner", category: VIDEOS, engines: ["imdb"]
+  | filter to_int(extra.year) >= 2000 | fields title = link(title, url), year = extra.year, type = extra.type, cast = extra.cast'
+#+end_src
 
 * Overriding an engine
 #+begin_src yaml

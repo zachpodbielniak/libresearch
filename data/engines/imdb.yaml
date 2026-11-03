@@ -1,0 +1,27 @@
+# IMDb titles (films, series, episodes, games) through the suggestion API
+# that imdb.com's search box uses: no key, no page scraping. Names and
+# companies are left out (the "titles" index). Off in ordinary searches:
+# use !imdb or engines: ["imdb"].
+id: imdb
+name: IMDb
+description: Films, series and games on IMDb
+homepage: https://www.imdb.com
+categories: [videos]
+format: json
+url: "https://v3.sg.media-imdb.com/suggestion/titles/x/{query}.json"
+enabled: false
+paging: false
+weight: 0.9
+results: "d"
+fields:
+  url: "https://www.imdb.com/title/{id}/"
+  title: ["{l} ({y})", "l"]
+  snippet: ["{q} · {s}", "s", "q"]
+  thumbnail: "i.imageUrl"
+  extra:
+    imdb_id: "id"
+    year: "y"
+    years: "yr"
+    type: "q"
+    cast: "s"
+    rank: "rank"

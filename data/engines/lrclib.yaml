@@ -1,0 +1,30 @@
+# LRCLIB, the open lyrics database (synced .lrc and plain lyrics, no key).
+# The text searches titles, artists and albums ("sabaton primo victoria").
+# The snippet is the start of the plain lyrics; the link returns the whole
+# record as JSON, with extra.synced telling whether timed lyrics exist.
+# Off in ordinary searches: use !lyrics, !lrc or engines: ["lrclib"].
+id: lrclib
+name: LRCLIB
+description: Open lyrics database, plain and synced
+homepage: https://lrclib.net
+categories: [web]
+format: json
+url: "https://lrclib.net/api/search?q={query}"
+user_agent: "libresearch/{version} (metasearch; https://git.podbielniak.com/zachpodbielniak/libresearch)"
+enabled: false
+paging: false
+weight: 0.8
+timeout_ms: 15000
+results: ""
+fields:
+  url: "https://lrclib.net/api/get/{id}"
+  title: "{artistName} — {trackName}"
+  snippet: "plainLyrics"
+  author: "artistName"
+  extra:
+    artist: "artistName"
+    track: "trackName"
+    album: "albumName"
+    duration: "duration"
+    instrumental: "instrumental"
+    synced: "syncedLyrics"

@@ -149,6 +149,15 @@ curl -fsSG "$S/api/v1/query" --data-urlencode 'q=search "glib", category: CODE |
   ```
 - **Shell:** `lql --check --environment-command 'libresearch query --describe' 'search "x" | filter site("y")'` validates a query (exit 2 with a caret); `lql --highlight` colours one.
 
+## Films, TV, Reddit, lyrics, books, music
+
+Off in ordinary searches; name them with `engines: [...]` or a bang. `imdb` (videos; extras `year`, `type`, `cast`, `imdb_id`), `tvmaze` (videos; `network`, `status`, `rating`, `genres`, `imdb`), `reddit` (Atom feed; `subreddit:NAME` in the text; extras `subreddit`, `post_id`; 429s quickly), `genius` (title/artist), `genius-lyrics` (a line of lyrics; snippet = the matching passage), `lrclib` (open lyrics; snippet = plain lyrics, `extra.synced` = .lrc), `openlibrary` (`year`, `editions`, `rating`), `musicbrainz` (`artist`, `album`, `length_ms`). Bangs: `!imdb !tv !movie !reddit !lyrics !line !genius !lrc !books !ol !mb`.
+
+```
+search "through the gates of hell", engines: ["genius-lyrics"] | fields song = link(title, url), artist = extra.artist, line = snippet | limit 5
+search "blade runner", category: VIDEOS, engines: ["imdb"] | filter to_int(extra.year) >= 2000 | fields title = link(title, url), cast = extra.cast
+```
+
 ## GitHub trending
 
 `github-trending` scrapes github.com/trending (off in ordinary searches): `search "any", category: CODE, engines: ["github-trending"], time_range: "week"` (text = a language or `any`; day/week/month). Extras: `stars_period` (gained in the period), `stars`, `forks`, `language`; rows come in GitHub's trending order. Bang: `!trending rust`. The GitHub search API cannot reproduce this ranking.

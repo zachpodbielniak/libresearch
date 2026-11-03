@@ -1,0 +1,24 @@
+# Songs on Genius by a line of their lyrics ("through the gates of hell"):
+# the snippet is the matching passage. Off in ordinary searches: use
+# !lyrics, !line or engines: ["genius-lyrics"].
+id: genius-lyrics
+name: Genius lyrics
+description: Find a song from a line of its lyrics (Genius)
+homepage: https://genius.com
+categories: [web]
+format: json
+url: "https://genius.com/api/search/lyrics?q={query}&per_page=20&page={page}"
+enabled: false
+weight: 0.9
+results: "response.sections[0].hits"
+fields:
+  url: "result.url"
+  title: "result.full_title"
+  snippet: "highlights[0].value"
+  author: "result.primary_artist_names"
+  thumbnail: "result.song_art_image_thumbnail_url"
+  extra:
+    artist: "result.artist_names"
+    released: "result.release_date_for_display"
+    year: "result.release_date_components.year"
+expect_markers: ["\"sections\""]
