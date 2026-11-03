@@ -16,12 +16,20 @@
  *   /api/v1/query  ?q= &explain=1 &format=json|jsonl|yaml|csv|plain
  *                  &fields=a,b   -> the "libresearch.query/1" document
  *   /query         an editor, the plan or the rows: result cards while the
- *                  rows still have url and title, a table otherwise
+ *                  rows still have url and title, a table otherwise;
+ *                  &preview=N (or 1/on: PREVIEW_DEFAULT) folds table cells
+ *                  longer than N characters, or with several lines, behind
+ *                  a disclosure arrow that opens the whole text
  *
  * The search box sends LQL here: /search redirects to /query when
  * lrs_lql_detect() recognises its text. Both routes are rate limited by
  * rate_limit.query_per_minute (web-app.c).
  */
+
+/* characters shown before a folded cell's arrow when ?preview=1 */
+#define PREVIEW_DEFAULT (80)
+/* the longest preview ?preview=N may ask for */
+#define PREVIEW_MAX (10000)
 
 #define EXAMPLE_QUERY "search \"gtk4 list view\" | filter site(\"docs.gtk.org\") or site(\"blogs.gnome.org\") | fields url, title, snippet, published"
 
@@ -33,6 +41,7 @@ typedef struct
 	gchar              *text;      /* the normalised query */
 	gchar              *typed;     /* what was typed, for the editor */
 	gboolean            explain;
+	guint               preview;   /* the page only: 0 shows cells whole */
 	LrsOutputFormat     format;
 	gchar             **fields;
 } QueryJob;
@@ -57,6 +66,32 @@ param_true(
 	const gchar *v = htmx_request_get_query_param(request, name);
 
 	return g_strcmp0(v, "1") == 0 || g_strcmp0(v, "true") == 0 || g_strcmp0(v, "on") == 0;
+}
+
+/*
+ * query_preview:
+ * @request: the /query request
+ *
+ * Reads ?preview=: "1", "true" or "on" mean PREVIEW_DEFAULT characters, a
+ * number from 1 to PREVIEW_MAX is the length itself, and anything else
+ * (absent, "0", junk) turns folding off.
+ *
+ * Returns: the preview length, 0 when cells are shown whole
+ */
+static guint
+query_preview(
+	HtmxRequest  *request
+){
+	const gchar *v = htmx_request_get_query_param(request, "preview");
+	guint64 n;
+
+	if (v == NULL)
+		return 0;
+	if (param_true(request, "preview"))
+		return PREVIEW_DEFAULT;
+	if (!g_ascii_string_to_unsigned(v, 10, 0, PREVIEW_MAX, &n, NULL))
+		return 0;
+	return (guint)n;
 }
 
 /* An LQL error as the API's error document, with the position and a
@@ -233,7 +268,8 @@ render_editor(
 	GString      *out,
 	WebApp       *app,
 	const gchar  *typed,
-	gboolean      explain
+	gboolean      explain,
+	guint         preview
 ){
 	g_autofree gchar *escaped = web_escape(typed != NULL ? typed : "");
 	g_autofree gchar *example = web_escape(EXAMPLE_QUERY);
@@ -252,10 +288,15 @@ render_editor(
 		"<div class=\"lql-actions\">"
 		"<button type=\"submit\">Run</button>"
 		"<label><input type=\"checkbox\" name=\"explain\" value=\"1\"%s> Explain the plan instead</label>"
-		"<span class=\"lql-keys\"><kbd>Ctrl</kbd>+<kbd>Enter</kbd> runs, <kbd>Ctrl</kbd>+<kbd>Space</kbd> completes</span>"
+		"<label title=\"Show the first %u characters of long or multi-line cells; the arrow opens the whole text\">"
+		"<input type=\"checkbox\" name=\"preview\" value=\"%u\"%s> Fold long text</label>"
+		"<span class=\"lql-keys\"><kbd>Enter</kbd> runs, <kbd>Shift</kbd>+<kbd>Enter</kbd> adds a line, "
+		"<kbd>Ctrl</kbd>+<kbd>Space</kbd> completes</span>"
 		"<a href=\"/help#lql\">LQL help</a>"
 		"</div></form>\n",
-		example, escaped, highlighted, explain ? " checked" : "");
+		example, escaped, highlighted, explain ? " checked" : "",
+		preview > 0 ? preview : PREVIEW_DEFAULT, preview > 0 ? preview : PREVIEW_DEFAULT,
+		preview > 0 ? " checked" : "");
 }
 
 /* One cell's text: Timestamps as ISO 8601, Arrays joined, NULL empty. */
@@ -293,15 +334,32 @@ row_string(
 		? lql_value_get_string(value) : NULL;
 }
 
-/* A cell's HTML: a link() value ("[text](url)", http or https only) as an
- * anchor, anything else escaped. */
+/*
+ * cell_html:
+ * @raw: the cell's text (cell_text())
+ * @target: the anchor's target attribute, or ""
+ * @preview: fold text longer than this many characters; 0 never folds
+ *
+ * A cell's HTML: a link() value ("[text](url)", http or https only) as an
+ * anchor, anything else escaped. With @preview, text longer than @preview
+ * characters or with a line break becomes a <details>: the summary (its
+ * disclosure arrow, and the first @preview characters of the first line)
+ * while closed, the whole text with its line breaks once opened. The
+ * browser does the folding, so it works without JavaScript, and an opened
+ * cell grows its row and column like any other content.
+ *
+ * Returns: (transfer full): the HTML
+ */
 static gchar *
 cell_html(
 	const gchar  *raw,
-	const gchar  *target
+	const gchar  *target,
+	guint         preview
 ){
 	g_autofree gchar *text = NULL;
 	g_autofree gchar *url = NULL;
+	const gchar *newline;
+	glong length;
 
 	if (lql_link_parse(raw, &text, &url) && lrs_url_is_http(url)) {
 		g_autofree gchar *href = web_safe_url(url);
@@ -309,7 +367,26 @@ cell_html(
 
 		return g_strdup_printf("<a href=\"%s\" rel=\"noreferrer\"%s>%s</a>", href, target, shown);
 	}
-	return web_escape(raw);
+
+	/* short single-line text (or folding off): as it is */
+	newline = strchr(raw, '\n');
+	length = g_utf8_strlen(raw, -1);
+	if (preview == 0 || (newline == NULL && length <= (glong)preview))
+		return web_escape(raw);
+
+	/* the head: the first line with text, cut to @preview characters */
+	{
+		const gchar *start = raw + strspn(raw, " \t\r\n");
+		const gchar *end = strchr(start, '\n');
+		glong first_line = end != NULL ? g_utf8_strlen(start, end - start) : g_utf8_strlen(start, -1);
+		glong shown = MIN(first_line, (glong)preview);
+		g_autofree gchar *head = g_utf8_substring(start, 0, shown);
+		g_autofree gchar *head_html = web_escape(g_strchomp(head));
+		g_autofree gchar *body_html = web_escape(raw);
+
+		return g_strdup_printf("<details class=\"lql-fold\"><summary><span class=\"lql-fold-head\">%s…</span>"
+		                       "</summary><div class=\"lql-fold-body\">%s</div></details>", head_html, body_html);
+	}
 }
 
 /* Rows that are still results: a card each, the other columns as chips. */
@@ -352,7 +429,7 @@ render_cards(
 			raw = cell_text(lql_record_get(row, name));
 			if (raw[0] == '\0')
 				continue;
-			text = cell_html(raw, target);
+			text = cell_html(raw, target, 0);
 			escaped_name = web_escape(name);
 			g_string_append_printf(out, "<span><b>%s</b> %s</span>", escaped_name, text);
 		}
@@ -361,11 +438,13 @@ render_cards(
 }
 
 /* Any other table: a plain HTML table with the column types in the head;
- * the url column and link() values are anchors. */
+ * the url column and link() values are anchors, and with @preview long
+ * cells fold (cell_html()). */
 static void
 render_table(
 	GString   *out,
-	LqlTable  *table
+	LqlTable  *table,
+	guint      preview
 ){
 	guint i;
 	guint j;
@@ -387,7 +466,7 @@ render_table(
 			const gchar *name = lql_column_get_name(lql_table_get_column(table, j));
 			LqlValue *value = lql_record_get(row, name);
 			g_autofree gchar *raw = cell_text(value);
-			g_autofree gchar *text = cell_html(raw, "");
+			g_autofree gchar *text = cell_html(raw, "", preview);
 			gboolean numeric = value != NULL && (lql_value_get_value_type(value) == LQL_VALUE_TYPE_INT ||
 			                                     lql_value_get_value_type(value) == LQL_VALUE_TYPE_DOUBLE);
 
@@ -439,7 +518,7 @@ render_query_page(
 	web_page_open(out, job->app, job->prefs, job->typed != NULL && job->typed[0] != '\0' ? job->typed : "Query");
 	web_page_topbar(out, job->prefs, NULL, job->prefs->category);
 	g_string_append(out, "<main class=\"page lql-page\"><section class=\"results\">");
-	render_editor(out, job->app, job->typed, job->explain);
+	render_editor(out, job->app, job->typed, job->explain, job->preview);
 
 	if (error != NULL) {
 		g_autofree gchar *formatted = error->domain == LQL_ERROR ? lql_error_format(job->text, error)
@@ -465,7 +544,7 @@ render_query_page(
 		else if (lql_table_has_column(table, "url") && lql_table_has_column(table, "title"))
 			render_cards(out, table, job->prefs);
 		else
-			render_table(out, table);
+			render_table(out, table, job->preview);
 	}
 	g_string_append(out, "</section><aside>");
 	if (result != NULL)
@@ -540,6 +619,7 @@ handle_query_page(
 	job->prefs = web_prefs_from_request(app, request);
 	job->typed = g_strdup(q != NULL ? q : "");
 	job->explain = param_true(request, "explain");
+	job->preview = query_preview(request);
 
 	/* no query (or LQL disabled): the editor alone */
 	if (!lrs_config_get_bool(web_app_config(app), "lql.enabled")) {

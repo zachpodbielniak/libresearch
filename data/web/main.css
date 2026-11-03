@@ -639,6 +639,12 @@ footer a { color: var(--overlay1); }
 .lql-table th { position: sticky; top: 0; background: var(--mantle); color: var(--subtext0); font-weight: 600; white-space: nowrap; }
 .lql-table td.num { text-align: right; font-variant-numeric: tabular-nums; }
 .lql-table tbody tr:hover { background: var(--accent-soft); }
+/* ?preview: a long cell folds behind its disclosure arrow; opened, it shows
+ * the whole text with its line breaks and widens its column to fit */
+.lql-fold summary { cursor: pointer; }
+.lql-fold summary::marker { color: var(--accent); }
+.lql-fold[open] .lql-fold-head { display: none; }
+.lql-fold-body { white-space: pre-wrap; overflow-wrap: anywhere; min-width: 28ch; max-width: 80ch; margin-top: 0.2rem; }
 .lql-engines ul, .lql-cheats ul { margin: 0; padding-left: 1.1rem; font-size: 0.84rem; line-height: 1.7; }
 .lql-engines .state-ok, .lql-engines .state-empty { color: var(--subtext0); }
 .lql-engines li:not(.state-ok):not(.state-empty) { color: var(--peach); }

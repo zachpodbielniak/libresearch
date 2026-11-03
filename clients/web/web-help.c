@@ -144,10 +144,9 @@ section_searching(
 		"<div class=\"card\"><h3>Keyboard</h3><dl class=\"keys\">"
 		"<dt><kbd>/</kbd></dt><dd>focus the search box</dd>"
 		"<dt><kbd>Esc</kbd></dt><dd>leave it and close suggestions</dd>"
-		"<dt><kbd>Enter</kbd></dt><dd>search</dd>"
-		"<dt><kbd>Shift</kbd>+<kbd>Enter</kbd></dt><dd>a new line in the search box (multi-line LQL); "
-		"drag its corner to make it taller or shorter</dd>"
-		"<dt><kbd>Ctrl</kbd>+<kbd>Enter</kbd></dt><dd>run the query on the <a href=\"/query\">query page</a></dd>"
+		"<dt><kbd>Enter</kbd></dt><dd>search, or run the query on the <a href=\"/query\">query page</a></dd>"
+		"<dt><kbd>Shift</kbd>+<kbd>Enter</kbd></dt><dd>a new line in the search box or the query editor "
+		"(multi-line LQL); drag the search box's corner to make it taller or shorter</dd>"
 		"<dt><kbd>Tab</kbd></dt><dd>move through results and links</dd></dl></div>"
 		"</div>");
 	close_section(out);

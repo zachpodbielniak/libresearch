@@ -170,6 +170,8 @@ search "blade runner", category: VIDEOS, engines: ["imdb"] | filter to_int(extra
 
 `link(text, url)` makes `"[text](url)"`; the `/query` page shows it as text linking to url (tables and card chips; http/https only), other formats print the string: `| fields repo = link(title, url), stars = extra.stars`.
 
+On `/query`, `preview=1` (the editor's "Fold long text" box) or `preview=N` folds table cells longer than 80 (or N) characters, or multi-line, behind a disclosure arrow that opens the whole text with its line breaks; presentation only, every other format keeps the full value. In the `/query` editor and the search box `Enter` runs and `Shift+Enter` adds a line.
+
 ## Configuration
 
 `lql.enabled` (true), `lql.max_query_chars` (4096), `lql.max_stages` (32), `lql.max_rows` (10000), `lql.max_model_rows` (20), `lql.timeout_ms` (30000), `rate_limit.query_per_minute` (10). Engine operators: [engines-yaml.md](engines-yaml.md). Functions in modules: [plugins.md](plugins.md).

@@ -93,6 +93,7 @@
 		this.timer = 0;
 		this.data = null;
 		this.selected = 0;
+		this.picked = false;    /* moved through the list: Enter accepts */
 		this.wantPopup = false;
 
 		textarea.addEventListener("input", function (event) { self.onInput(event); });
@@ -221,6 +222,7 @@
 				data.text = text;
 				self.data = data;
 				self.selected = 0;
+				self.picked = false;
 				if (self.wantPopup || self.isOpen())
 					self.show();
 			})
@@ -250,6 +252,7 @@
 		if (active === this)
 			active = null;
 		this.wantPopup = false;
+		this.picked = false;
 	};
 
 	/* Where the caret is on the page: measured in the overlay, which lays
@@ -352,6 +355,7 @@
 			return;
 		items[this.selected].setAttribute("aria-selected", "false");
 		this.selected = (this.selected + step + items.length) % items.length;
+		this.picked = true;
 		items[this.selected].setAttribute("aria-selected", "true");
 		items[this.selected].scrollIntoView({ block: "nearest" });
 		this.showDoc();
@@ -410,9 +414,13 @@
 			event.preventDefault();
 			this.move(event.key === "n" ? 1 : -1);
 			return true;
+		/* Enter accepts only a candidate picked with the arrows (or Ctrl+N /
+		 * Ctrl+P): the popup opens while typing, and Enter must still run
+		 * the query. Tab always accepts. */
 		case "Enter":
 		case "Tab":
-			if (this.data.completions.length === 0 || event.shiftKey) {
+			if (this.data.completions.length === 0 || event.shiftKey ||
+			    (event.key === "Enter" && (!this.picked || event.ctrlKey || event.metaKey))) {
 				this.hide();
 				return false;
 			}
@@ -481,10 +489,12 @@
 				submit(t.form);
 			return;
 		}
-		/* the /query editor: Ctrl+Enter (or Cmd+Enter) runs */
-		if (t.id === "lql-q" && event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
+		/* the /query editor: Enter (or Ctrl+Enter, Cmd+Enter) runs,
+		 * Shift+Enter adds a line */
+		if (t.id === "lql-q" && event.key === "Enter" && !event.shiftKey && !event.isComposing) {
 			event.preventDefault();
-			submit(t.form);
+			if (t.value.trim() !== "")
+				submit(t.form);
 		}
 	});
 

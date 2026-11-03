@@ -1124,6 +1124,28 @@ test_query_routes(
 	g_assert_nonnull(strstr(body, "<table class=\"lql-table\">"));
 	g_assert_nonnull(strstr(body, "<td class=\"num\">2</td>"));
 	g_clear_pointer(&body, g_free);
+
+	/* ?preview folds long or multi-line cells behind <details>, keeps
+	 * short ones as they are, and leaves cells whole without it */
+	{
+		g_autofree gchar *q = g_uri_escape_string(
+			"data [{t: \"first <line> of the song\\nsecond line\", s: \"short\"}]", NULL, FALSE);
+		g_autofree gchar *path = g_strdup_printf("/query?preview=8&q=%s", q);
+		g_autofree gchar *whole = g_strdup_printf("/query?q=%s", q);
+
+		g_assert_cmpuint(get(f, path, NULL, &body, NULL), ==, 200);
+		g_assert_nonnull(strstr(body, "<details class=\"lql-fold\"><summary><span class=\"lql-fold-head\">"
+		                              "first &lt;l…</span></summary>"
+		                              "<div class=\"lql-fold-body\">first &lt;line&gt; of the song\nsecond line</div></details>"));
+		g_assert_nonnull(strstr(body, "<td>short</td>"));
+		g_assert_nonnull(strstr(body, "name=\"preview\" value=\"8\" checked"));
+		g_assert_null(strstr(body, "<line>"));
+		g_clear_pointer(&body, g_free);
+		g_assert_cmpuint(get(f, whole, NULL, &body, NULL), ==, 200);
+		g_assert_null(strstr(body, "lql-fold-body"));
+		g_assert_nonnull(strstr(body, "name=\"preview\" value=\"80\">"));
+		g_clear_pointer(&body, g_free);
+	}
 	g_assert_cmpuint(get(f, "/query?explain=1&q=search%20%22q%22", NULL, &body, NULL), ==, 200);
 	g_assert_nonnull(strstr(body, "class=\"lql-explain\""));
 	g_clear_pointer(&body, g_free);
