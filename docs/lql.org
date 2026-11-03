@@ -4,7 +4,7 @@
 #+categories: libresearch documentation
 #+created: 2026-11-01T00:00:00-04:00
 #+updated: 2026-11-02T00:00:00-05:00
-#+version: 0.7.0
+#+version: 0.7.1
 
 * Overview
 LQL (libre query language) is a pipeline query language: a source produces rows, and each =|= stage filters, reshapes, sorts or summarizes them. The language, its built-in commands and functions, and the =lql= program live in their own library, =deps/libre-query-language= (=liblql-1.0=), which knows nothing about search. Its documentation is in that repository's =docs/= tree; this file covers what libresearch adds:
@@ -357,6 +357,8 @@ libresearch query 'search "blade runner", category: VIDEOS, engines: ["imdb"]
 # who posts most about a topic in one subreddit this year
 libresearch query 'search "subreddit:linux immutable", engines: ["reddit"], time_range: "year"
   | summarize posts = count(), by: author | sort posts DESC | limit 5'
+# the columns a search yields (extra.* varies by engine)
+libresearch query 'search "glib main loop" | describe'
 # results several engines agree on
 libresearch query 'search "gobject introspection" | filter engine_count >= 2 | fields title, engines'
 # your own forge and business records (confidential: no model functions)

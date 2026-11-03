@@ -149,6 +149,10 @@ curl -fsSG "$S/api/v1/query" --data-urlencode 'q=search "glib", category: CODE |
   ```
 - **Shell:** `lql --check --environment-command 'libresearch query --describe' 'search "x" | filter site("y")'` validates a query (exit 2 with a caret); `lql --highlight` colours one.
 
+## Columns
+
+`... | describe` lists the columns at that point (column, type, non_null, nulls); `extra` is a record whose members depend on the engines.
+
 ## Films, TV, Reddit, lyrics, books, music
 
 Off in ordinary searches; name them with `engines: [...]` or a bang. `imdb` (videos; extras `year`, `type`, `cast`, `imdb_id`), `tvmaze` (videos; `network`, `status`, `rating`, `genres`, `imdb`), `reddit` (Atom feed; `subreddit:NAME` in the text; extras `subreddit`, `post_id`; 429s quickly), `genius` (title/artist), `genius-lyrics` (a line of lyrics; snippet = the matching passage), `lrclib` (open lyrics; snippet = plain lyrics, `extra.synced` = .lrc), `openlibrary` (`year`, `editions`, `rating`), `musicbrainz` (`artist`, `album`, `length_ms`). Bangs: `!imdb !tv !movie !reddit !lyrics !line !genius !lrc !books !ol !mb`.
