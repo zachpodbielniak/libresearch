@@ -45,6 +45,7 @@ libresearch is a private metasearch engine written in C on GLib/GObject. It quer
    - Pick the category: `-C code` (GitHub, GitLab, Codeberg, crates.io, npm, PyPI, Arch/Fedora packages, Stack Overflow), `-C news -t week` (current events), `-C images`, `-C videos`; default `web`.
    - Results several engines agree on rank first (`engines` lists them). Prefer primary sources (official docs, repositories) over aggregators.
    - Instant answers need no engines: `libresearch infobox '2^16'`, `'10 km to mi'`, `'100 usd to eur'`, `'define ephemeral'`.
+   - Films, TV, Reddit, lyrics, books and music have their own engines, off in ordinary searches: `!imdb`, `!tv`, `!reddit subreddit:NAME`, `!lyrics`, `!line WORDS OF A LYRIC`, `!books`, `!mb` (see [references/lql.md](references/lql.md)).
    - Use the exit code: 0 results, 1 none (rephrase), 2 usage (fix arguments), 3 every engine failed (engines are blocking this address: retry later or use `--server`), 4 configuration, 5 network/remote/fetch failure.
    - Cite the URLs you actually fetched. Never present unfetched snippets as quotes.
    - A dead link (exit 5, HTTP 404/410, timeout): retry with `libresearch fetch --archive URL` to read the Wayback Machine copy, and cite its `archive_url` (shown under the title in plain output).

@@ -1,0 +1,33 @@
+# Reddit posts through the search Atom feed. Reddit refuses the .json
+# listings from many networks (403 "blocked by network security") but
+# still serves the feeds. Reddit's own operators work in the text:
+# "subreddit:emacs org babel", "author:NAME", "self:yes". Off in ordinary
+# searches (Reddit rate limits hard): use !reddit or engines: ["reddit"].
+id: reddit
+name: Reddit
+description: Reddit posts
+homepage: https://www.reddit.com
+categories: [web, news]
+format: xml
+url: "https://www.reddit.com/search.rss?q={query}&type=link&sort=relevance&t={time_range}&limit=25"
+time_range: { day: day, week: week, month: month, year: year }
+user_agent: "Mozilla/5.0 (X11; Linux x86_64; rv:146.0) Gecko/20100101 Firefox/146.0"
+enabled: false
+paging: false
+weight: 0.8
+operators:
+  site: "site:{value}"
+  intitle: "title:{value|quote}"
+  phrase: "\"{value}\""
+results: "//atom:entry[starts-with(atom:id, 't3_')]"
+fields:
+  url: "atom:link/@href"
+  title: "atom:title"
+  snippet: "atom:content"
+  published: "atom:published"
+  author: "substring-after(atom:author/atom:name, '/u/')"
+  extra:
+    subreddit: "atom:category/@label"
+    post_id: "substring-after(atom:id, 't3_')"
+block_markers: ["blocked by network security", "whoa there, pardner"]
+expect_markers: ["<feed"]

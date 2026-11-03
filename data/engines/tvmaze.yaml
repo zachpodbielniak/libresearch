@@ -1,0 +1,28 @@
+# TV shows through the TVmaze API (no key): premiere date, network,
+# rating, genres and the IMDb id. Off in ordinary searches: use !tv or
+# engines: ["tvmaze"].
+id: tvmaze
+name: TVmaze
+description: TV shows on TVmaze
+homepage: https://www.tvmaze.com
+categories: [videos]
+format: json
+url: "https://api.tvmaze.com/search/shows?q={query}"
+enabled: false
+paging: false
+weight: 0.8
+results: ""
+fields:
+  url: "show.url"
+  title: "show.name"
+  snippet: "show.summary"
+  published: "show.premiered"
+  thumbnail: "show.image.medium"
+  extra:
+    status: "show.status"
+    ended: "show.ended"
+    network: ["show.network.name", "show.webChannel.name"]
+    rating: "show.rating.average"
+    genres: "show.genres"
+    language: "show.language"
+    imdb: "https://www.imdb.com/title/{show.externals.imdb}/"

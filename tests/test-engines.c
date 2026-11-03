@@ -81,6 +81,22 @@ static const ParseCase parse_cases[] = {
 	  NULL, FALSE, FALSE },
 	{ "stackoverflow", "engines/stackoverflow.json", "https://api.stackexchange.com/2.3/search/advanced",
 	  LRS_CATEGORY_CODE, 3, NULL, FALSE, FALSE },
+	{ "imdb", "engines/imdb.json", "https://v3.sg.media-imdb.com/suggestion/titles/x/the%20matrix.json",
+	  LRS_CATEGORY_VIDEOS, 5, "https://www.imdb.com/title/tt0133093/", TRUE, TRUE },
+	{ "tvmaze", "engines/tvmaze.json", "https://api.tvmaze.com/search/shows", LRS_CATEGORY_VIDEOS, 5,
+	  "https://www.tvmaze.com/shows/1825/the-expanse", FALSE, TRUE },
+	{ "reddit", "engines/reddit.xml", "https://www.reddit.com/search.rss", LRS_CATEGORY_WEB, 10,
+	  NULL, FALSE, FALSE },
+	{ "genius", "engines/genius.json", "https://genius.com/api/search/song", LRS_CATEGORY_WEB, 5,
+	  "https://genius.com/Sabaton-primo-victoria-lyrics", TRUE, TRUE },
+	{ "genius-lyrics", "engines/genius-lyrics.json", "https://genius.com/api/search/lyrics", LRS_CATEGORY_WEB, 5,
+	  NULL, TRUE, TRUE },
+	{ "lrclib", "engines/lrclib.json", "https://lrclib.net/api/search", LRS_CATEGORY_WEB, 3,
+	  "https://lrclib.net/api/get/34693064", TRUE, FALSE },
+	{ "openlibrary", "engines/openlibrary.json", "https://openlibrary.org/search.json", LRS_CATEGORY_WEB, 5,
+	  "https://openlibrary.org/works/OL893414W", TRUE, TRUE },
+	{ "musicbrainz", "engines/musicbrainz.json", "https://musicbrainz.org/ws/2/recording", LRS_CATEGORY_WEB, 3,
+	  "https://musicbrainz.org/recording/ffd23545-efa7-4470-9279-46101271dc78", TRUE, FALSE },
 };
 
 /* Every built-in definition is valid and has a parse case. */
@@ -469,6 +485,139 @@ test_github_trending(void)
 	}
 }
 
+/* Parses @fixture with the built-in @id and returns result @index. */
+static LrsResult *
+media_result(
+	const gchar  *id,
+	const gchar  *fixture,
+	const gchar  *url,
+	LrsCategory   category,
+	guint         index
+){
+	g_autoptr(LrsEngine) engine = lrs_test_builtin_engine(id);
+	g_autoptr(GBytes) body = lrs_test_fixture_bytes(fixture);
+	g_autoptr(LrsQuery) query = lrs_query_new("sample");
+	g_autoptr(GPtrArray) results = NULL;
+	g_autoptr(GError) error = NULL;
+
+	/* media engines answer only when asked for: bangs or engines: [...] */
+	g_assert_false(lrs_engine_get_enabled(engine));
+	query->category = category;
+	results = lrs_engine_parse(engine, query, url, body, &error);
+	g_assert_no_error(error);
+	g_assert_cmpuint(results->len, >, index);
+	return lrs_result_ref(g_ptr_array_index(results, index));
+}
+
+/* Builds the request URL @id makes for @text in @time_range. */
+static gchar *
+media_request_url(
+	const gchar   *id,
+	const gchar   *text,
+	LrsTimeRange   time_range
+){
+	g_autoptr(LrsEngine) engine = lrs_test_builtin_engine(id);
+	g_autoptr(LrsQuery) query = lrs_query_new(text);
+	g_autoptr(SoupMessage) message = NULL;
+
+	query->time_range = time_range;
+	message = lrs_engine_build_message(engine, query, NULL);
+	g_assert_nonnull(message);
+	return g_uri_to_string(soup_message_get_uri(message));
+}
+
+/* Media, social and lyrics engines: the fields each one fills from its
+ * fixture, and the requests they make. */
+static void
+test_media_engines(void)
+{
+	g_autoptr(LrsResult) imdb = NULL;
+	g_autoptr(LrsResult) tv = NULL;
+	g_autoptr(LrsResult) post = NULL;
+	g_autoptr(LrsResult) song = NULL;
+	g_autoptr(LrsResult) line = NULL;
+	g_autoptr(LrsResult) lrc = NULL;
+	g_autoptr(LrsResult) book = NULL;
+	g_autoptr(LrsResult) recording = NULL;
+	g_autofree gchar *imdb_url = NULL;
+	g_autofree gchar *reddit_url = NULL;
+	g_autofree gchar *reddit_all_url = NULL;
+	g_autofree gchar *mb_url = NULL;
+
+	/* IMDb: "title (year)", type and cast, the poster */
+	imdb = media_result("imdb", "engines/imdb.json", "https://v3.sg.media-imdb.com/suggestion/titles/x/m.json",
+	                    LRS_CATEGORY_VIDEOS, 0);
+	g_assert_cmpstr(imdb->url, ==, "https://www.imdb.com/title/tt0133093/");
+	g_assert_cmpstr(imdb->title, ==, "The Matrix (1999)");
+	g_assert_cmpstr(imdb->snippet, ==, "feature · Keanu Reeves, Laurence Fishburne");
+	g_assert_true(g_str_has_prefix(imdb->thumbnail, "https://m.media-amazon.com/"));
+	g_assert_cmpstr(lrs_result_get_extra(imdb, "imdb_id"), ==, "tt0133093");
+	g_assert_cmpstr(lrs_result_get_extra(imdb, "year"), ==, "1999");
+
+	/* TVmaze: a streaming show's network falls back to its web channel */
+	tv = media_result("tvmaze", "engines/tvmaze.json", "https://api.tvmaze.com/search/shows", LRS_CATEGORY_VIDEOS, 0);
+	g_assert_cmpstr(tv->title, ==, "The Expanse");
+	g_assert_true(g_str_has_prefix(tv->snippet, "A thriller set two hundred years in the future"));
+	g_assert_cmpstr(lrs_result_get_extra(tv, "network"), ==, "Prime Video");
+	g_assert_cmpstr(lrs_result_get_extra(tv, "imdb"), ==, "https://www.imdb.com/title/tt3230854/");
+	g_assert_cmpstr(lrs_result_get_extra(tv, "status"), ==, "Ended");
+
+	/* Reddit: only posts (t3_), the author without "/u/", the subreddit */
+	post = media_result("reddit", "engines/reddit.xml", "https://www.reddit.com/search.rss", LRS_CATEGORY_WEB, 0);
+	g_assert_cmpstr(post->url, ==,
+	                "https://www.reddit.com/r/emacs/comments/1xizk5m/why_is_there_a_difference_between_the_orgbabel/");
+	g_assert_cmpstr(post->title, ==,
+	                "Why is there a difference between the org-babel and in file version of this function?");
+	g_assert_cmpstr(post->author, ==, "vfclists");
+	g_assert_nonnull(post->published);
+	g_assert_cmpstr(lrs_result_get_extra(post, "subreddit"), ==, "r/emacs");
+	g_assert_cmpstr(lrs_result_get_extra(post, "post_id"), ==, "1xizk5m");
+
+	/* Genius by title, and by a line of the lyrics */
+	song = media_result("genius", "engines/genius.json", "https://genius.com/api/search/song", LRS_CATEGORY_WEB, 0);
+	g_assert_cmpstr(song->url, ==, "https://genius.com/Sabaton-primo-victoria-lyrics");
+	g_assert_cmpstr(song->author, ==, "Sabaton");
+	g_assert_cmpstr(lrs_result_get_extra(song, "year"), ==, "2005");
+	line = media_result("genius-lyrics", "engines/genius-lyrics.json", "https://genius.com/api/search/lyrics",
+	                    LRS_CATEGORY_WEB, 0);
+	g_assert_nonnull(strstr(line->snippet, "gates of hell"));
+	g_assert_true(g_str_has_prefix(line->url, "https://genius.com/"));
+
+	/* LRCLIB: the plain lyrics, the record link, whether it is synced */
+	lrc = media_result("lrclib", "engines/lrclib.json", "https://lrclib.net/api/search", LRS_CATEGORY_WEB, 0);
+	g_assert_cmpstr(lrc->url, ==, "https://lrclib.net/api/get/34693064");
+	g_assert_cmpstr(lrc->title, ==, "Sabaton — Primo Victoria");
+	g_assert_true(g_str_has_prefix(lrc->snippet, "Through the gates of Hell"));
+	g_assert_cmpstr(lrs_result_get_extra(lrc, "album"), ==, "Primo Victoria");
+
+	/* Open Library: the work, its author, cover and first year */
+	book = media_result("openlibrary", "engines/openlibrary.json", "https://openlibrary.org/search.json",
+	                    LRS_CATEGORY_WEB, 0);
+	g_assert_cmpstr(book->url, ==, "https://openlibrary.org/works/OL893414W");
+	g_assert_cmpstr(book->title, ==, "Dune");
+	g_assert_cmpstr(book->author, ==, "Frank Herbert");
+	g_assert_cmpstr(book->thumbnail, ==, "https://covers.openlibrary.org/b/id/11481354-M.jpg");
+	g_assert_cmpstr(lrs_result_get_extra(book, "year"), ==, "1965");
+
+	/* MusicBrainz: "artist — title" and the release it is on */
+	recording = media_result("musicbrainz", "engines/musicbrainz.json", "https://musicbrainz.org/ws/2/recording",
+	                         LRS_CATEGORY_WEB, 0);
+	g_assert_cmpstr(recording->title, ==, "Sabaton — Primo Victoria");
+	g_assert_cmpstr(lrs_result_get_extra(recording, "album"), ==, "2007-10-27: FMM Arena, Mora, Sweden");
+
+	/* requests: the IMDb text is a path segment; Reddit maps time ranges */
+	imdb_url = media_request_url("imdb", "the matrix", LRS_TIME_RANGE_ANY);
+	g_assert_cmpstr(imdb_url, ==, "https://v3.sg.media-imdb.com/suggestion/titles/x/the%20matrix.json");
+	reddit_url = media_request_url("reddit", "subreddit:emacs org babel", LRS_TIME_RANGE_WEEK);
+	g_assert_cmpstr(reddit_url, ==,
+	                "https://www.reddit.com/search.rss?q=subreddit%3Aemacs%20org%20babel&type=link&sort=relevance&t=week&limit=25");
+	reddit_all_url = media_request_url("reddit", "gnome", LRS_TIME_RANGE_ANY);
+	g_assert_nonnull(strstr(reddit_all_url, "&t=&"));
+	mb_url = media_request_url("musicbrainz", "primo victoria", LRS_TIME_RANGE_ANY);
+	g_assert_cmpstr(mb_url, ==,
+	                "https://musicbrainz.org/ws/2/recording?query=primo%20victoria&fmt=json&limit=20&offset=0");
+}
+
 int
 main(
 	int     argc,
@@ -489,6 +638,7 @@ main(
 	g_test_add_func("/engines/definition-errors", test_definition_errors);
 	g_test_add_func("/engines/request-building", test_request_building);
 	g_test_add_func("/engines/github-trending", test_github_trending);
+	g_test_add_func("/engines/media", test_media_engines);
 	g_test_add_func("/engines/overrides-instances", test_overrides_and_instances);
 	g_test_add_func("/engines/live", test_live);
 	return g_test_run();

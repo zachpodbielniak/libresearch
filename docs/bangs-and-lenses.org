@@ -4,7 +4,7 @@
 #+categories: libresearch documentation
 #+created: 2026-10-28T00:00:00-04:00
 #+updated: 2026-11-02T00:00:00-05:00
-#+version: 0.6.5
+#+version: 0.7.0
 
 * Bangs
 A bang is a =!trigger= anywhere in the query (=!w Tor= or =Tor !w=). The first known bang is removed from the query; unknown =!words= are left alone as ordinary text.
@@ -29,6 +29,11 @@ A lone =!= in the query means "lucky": the search runs and the redirect is the f
 | =!venture= | records in your configured VENTURE instances (needs =engines.venture.instance= and a token); see engines.org |
 | =!ghr=, =!rs=, =!py=, =!js=, =!pkg= | GitHub repos, crates, PyPI, npm, Arch+Fedora packages, inside libresearch |
 | =!wiki=                 | Wikipedia articles inside libresearch     |
+| =!imdb=, =!tv=, =!movie= | IMDb titles, TVmaze shows, or both, inside libresearch (=!imdbs= redirects to IMDb's search page) |
+| =!reddit=               | Reddit posts inside libresearch; =subreddit:NAME= narrows (=!r= redirects to old.reddit.com) |
+| =!lyrics=, =!line=      | lyrics by title or artist (Genius, LRCLIB), or the song a line of lyrics comes from |
+| =!genius=, =!lrc=, =!mb= | Genius songs, LRCLIB lyrics, MusicBrainz recordings |
+| =!books=, =!ol=         | Open Library books                        |
 | =!ddg=, =!sp=, =!b=, =!g= | hand the query to another engine        |
 
 ** Your own

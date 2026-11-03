@@ -1,0 +1,25 @@
+# Songs on Genius by title or artist, through the JSON API behind
+# genius.com's search box (no key). The link is the song's lyrics page.
+# Off in ordinary searches: use !lyrics, !genius or engines: ["genius"].
+id: genius
+name: Genius
+description: Songs and their lyrics pages on Genius
+homepage: https://genius.com
+categories: [web]
+format: json
+url: "https://genius.com/api/search/song?q={query}&per_page=20&page={page}"
+enabled: false
+weight: 0.9
+results: "response.sections[0].hits"
+fields:
+  url: "result.url"
+  title: "result.full_title"
+  snippet: ["{result.artist_names} · {result.release_date_for_display}", "result.artist_names"]
+  author: "result.primary_artist_names"
+  thumbnail: "result.song_art_image_thumbnail_url"
+  extra:
+    artist: "result.artist_names"
+    released: "result.release_date_for_display"
+    year: "result.release_date_components.year"
+    lyrics_state: "result.lyrics_state"
+expect_markers: ["\"sections\""]

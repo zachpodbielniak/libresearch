@@ -1,0 +1,24 @@
+# Books through the Open Library search API (no key): authors, first
+# publication year, edition count and covers. Off in ordinary searches:
+# use !books or engines: ["openlibrary"].
+id: openlibrary
+name: Open Library
+description: Books on Open Library
+homepage: https://openlibrary.org
+categories: [web]
+format: json
+url: "https://openlibrary.org/search.json?q={query}&page={page}&limit=20&fields=key,title,subtitle,author_name,first_publish_year,cover_i,edition_count,ratings_average,first_sentence"
+user_agent: "libresearch/{version} (metasearch; https://git.podbielniak.com/zachpodbielniak/libresearch)"
+enabled: false
+weight: 0.8
+results: "docs"
+fields:
+  url: "https://openlibrary.org{key}"
+  title: ["{title}: {subtitle}", "title"]
+  snippet: "first_sentence[0]"
+  author: "author_name"
+  thumbnail: "https://covers.openlibrary.org/b/id/{cover_i}-M.jpg"
+  extra:
+    year: "first_publish_year"
+    editions: "edition_count"
+    rating: "ratings_average"

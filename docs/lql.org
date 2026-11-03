@@ -4,7 +4,7 @@
 #+categories: libresearch documentation
 #+created: 2026-11-01T00:00:00-04:00
 #+updated: 2026-11-02T00:00:00-05:00
-#+version: 0.6.5
+#+version: 0.7.0
 
 * Overview
 LQL (libre query language) is a pipeline query language: a source produces rows, and each =|= stage filters, reshapes, sorts or summarizes them. The language, its built-in commands and functions, and the =lql= program live in their own library, =deps/libre-query-language= (=liblql-1.0=), which knows nothing about search. Its documentation is in that repository's =docs/= tree; this file covers what libresearch adds:
@@ -348,6 +348,15 @@ libresearch query 'search "glib main loop" | filter filetype("pdf") and not host
 # GitHub's trending repositories this week, as github.com/trending ranks them
 libresearch query 'search "any", category: CODE, engines: ["github-trending"], time_range: "week"
   | limit 10 | fields repo = link(title, url), this_week = extra.stars_period, stars = extra.stars, lang = extra.language'
+# the song a half-remembered line comes from
+libresearch query 'search "through the gates of hell", engines: ["genius-lyrics"]
+  | fields song = link(title, url), artist = extra.artist, year = extra.year, line = snippet | limit 5'
+# IMDb titles since 2000, with type and cast
+libresearch query 'search "blade runner", category: VIDEOS, engines: ["imdb"]
+  | filter to_int(extra.year) >= 2000 | fields title = link(title, url), year = extra.year, type = extra.type, cast = extra.cast'
+# who posts most about a topic in one subreddit this year
+libresearch query 'search "subreddit:linux immutable", engines: ["reddit"], time_range: "year"
+  | summarize posts = count(), by: author | sort posts DESC | limit 5'
 # results several engines agree on
 libresearch query 'search "gobject introspection" | filter engine_count >= 2 | fields title, engines'
 # your own forge and business records (confidential: no model functions)

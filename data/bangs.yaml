@@ -25,7 +25,7 @@ bangs:
   - { trigger: flathub, name: Flathub, url: "https://flathub.org/apps/search?q={query}" }
   - { trigger: hn, name: Hacker News, url: "https://hn.algolia.com/?q={query}" }
   - { trigger: r, name: Reddit, url: "https://old.reddit.com/search?q={query}" }
-  - { trigger: imdb, name: IMDb, url: "https://www.imdb.com/find/?q={query}" }
+  - { trigger: imdbs, name: IMDb site search, url: "https://www.imdb.com/find/?q={query}" }
   - { trigger: arxiv, name: arXiv, url: "https://arxiv.org/search/?query={query}&searchtype=all" }
   - { trigger: ddg, name: DuckDuckGo, url: "https://duckduckgo.com/?q={query}" }
   - { trigger: sp, name: Startpage, url: "https://www.startpage.com/do/search?q={query}" }
@@ -58,3 +58,16 @@ bangs:
   - { trigger: js, name: npm packages, category: code, engines: [npm] }
   - { trigger: pkg, name: Linux packages, category: code, engines: [archlinux, fedora] }
   - { trigger: wiki, name: Wikipedia articles, category: web, engines: [wikipedia] }
+  # films, TV, music, lyrics, books and Reddit inside libresearch (!r redirects)
+  - { trigger: imdb, name: IMDb titles, category: videos, engines: [imdb] }
+  - { trigger: tv, name: TV shows, category: videos, engines: [tvmaze] }
+  - { trigger: movie, name: Films and TV, category: videos, engines: [imdb, tvmaze] }
+  - { trigger: reddit, name: Reddit posts, category: web, engines: [reddit] }
+  # lyrics: by title or artist (genius, lrclib) and by a line (genius-lyrics)
+  - { trigger: lyrics, name: Lyrics, category: web, engines: [genius, genius-lyrics, lrclib] }
+  - { trigger: line, name: Song from a lyric line, category: web, engines: [genius-lyrics] }
+  - { trigger: genius, name: Genius songs, category: web, engines: [genius] }
+  - { trigger: lrc, name: LRCLIB lyrics, category: web, engines: [lrclib] }
+  - { trigger: mb, name: MusicBrainz recordings, category: web, engines: [musicbrainz] }
+  - { trigger: books, name: Books, category: web, engines: [openlibrary] }
+  - { trigger: ol, name: Open Library, category: web, engines: [openlibrary] }
