@@ -3,8 +3,8 @@
 #+authors: Zach Podbielniak
 #+categories: libresearch documentation
 #+created: 2026-10-28T00:00:00-04:00
-#+updated: 2026-11-01T00:00:00-04:00
-#+version: 0.6.0
+#+updated: 2026-11-03T00:00:00-05:00
+#+version: 0.8.0
 
 * Overview
 Configuration is YAML, validated against one schema (=src/config/lrs-config.c=). The schema also generates the commented example (=data/default-config.yaml=) and the full key table ([[file:config-reference.org][config-reference.org]]); a test fails if either drifts from the schema. Run =make generate= after changing the schema.
@@ -57,6 +57,7 @@ The authoritative list with types, ranges and defaults is [[file:config-referenc
 | =archive=     | archive links on results (Wayback Machine, archive.today), and where =fetch --archive= reads snapshots |
 | =privacy=     | whether query text is logged (off)                                               |
 | =lql=         | LQL on or off (=enabled=) and its limits: =max_query_chars=, =max_stages=, =max_rows=, =max_model_rows=, =timeout_ms= ([[file:lql.org][lql.org]]) |
+| =saved=       | saved LQL queries and their RSS feeds: on/off, the file, =max_queries=, =max_seen=, =allow_public= ([[file:saved-queries.org][saved-queries.org]]) |
 | =plugins=     | modules on/off, extra module and engine directories, the =config.c= script       |
 | =engines=     | per-engine overrides and inline engine definitions ([[file:engines.org][engines.org]]) |
 | =lenses=      | block, boost and rewrite domains ([[file:bangs-and-lenses.org][bangs-and-lenses.org]]) |

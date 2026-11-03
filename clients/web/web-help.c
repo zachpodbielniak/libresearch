@@ -449,7 +449,13 @@ section_lql(
 		"</div>"
 		"<p>The <a href=\"/query\">query page</a> has an editor and can explain a query: which "
 		"operators each engine receives and what is checked here. Machines use "
-		"<code>/api/v1/query?q=...</code>.</p>");
+		"<code>/api/v1/query?q=...</code> (add <code>&amp;format=rss</code> for a feed).</p>");
+	if (web_saved_available(app))
+		g_string_append(out,
+			"<p><strong>Saved queries.</strong> <em>Save</em> next to a query's row count keeps it on the "
+			"<a href=\"/saved\">saved queries</a> page with its own RSS feed. Each time a feed reader polls "
+			"the feed the query runs again, and rows it has not seen before arrive as new items, so the feed "
+			"monitors the query.</p>");
 	close_section(out);
 }
 

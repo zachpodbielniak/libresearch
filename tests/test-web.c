@@ -644,6 +644,212 @@ set_cookie_value(
 	return g_strndup(p, strcspn(p, ";,"));
 }
 
+/* The feed key in a /saved page for @name: the 32 hex digits after
+ * "/feeds/NAME?key=". */
+static gchar *
+feed_key_in(
+	const gchar  *page,
+	const gchar  *name
+){
+	g_autofree gchar *needle = g_strdup_printf("/feeds/%s?key=", name);
+	const gchar *p = strstr(page, needle);
+
+	if (p == NULL)
+		return NULL;
+	return g_strndup(p + strlen(needle), 32);
+}
+
+/* /saved, /feeds/NAME and /api/v1/saved: CSRF, keys, the feed history */
+static void
+test_saved_routes(
+	Fixture        *f,
+	gconstpointer   data
+){
+	g_autoptr(SoupMessageHeaders) first = NULL;
+	g_autoptr(SoupMessageHeaders) after = NULL;
+	g_autoptr(JsonParser) parser = json_parser_new();
+	g_autofree gchar *page = NULL;
+	g_autofree gchar *csrf = NULL;
+	g_autofree gchar *cookie = NULL;
+	g_autofree gchar *key = NULL;
+	g_autofree gchar *url = g_strconcat(f->base, "/saved", NULL);
+	g_autofree gchar *api = g_strconcat(f->base, "/api/v1/saved", NULL);
+	g_autofree gchar *form = NULL;
+	g_autofree gchar *feed = NULL;
+	g_autofree gchar *body = NULL;
+	g_autofree gchar *q = g_uri_escape_string("data [{t: \"first <row>\", n: 1}]", NULL, FALSE);
+
+	(void)data;
+	/* the empty page sets the CSRF cookie */
+	g_assert_cmpuint(get(f, "/saved", NULL, &page, &first), ==, 200);
+	g_assert_nonnull(strstr(page, "Nothing saved yet"));
+	csrf = set_cookie_value(first, "lrs_csrf");
+	g_assert_nonnull(csrf);
+	g_assert_nonnull(strstr(page, csrf));
+	g_clear_pointer(&page, g_free);
+	cookie = g_strconcat("lrs_csrf=", csrf, NULL);
+
+	{
+		const gchar *no_cookie[] = { NULL };
+		const gchar *with_cookie[] = { "Cookie", cookie, NULL };
+		const gchar *cross_site[] = { "Cookie", cookie, "Origin", "https://evil.example", NULL };
+		g_autofree gchar *bad = g_strconcat("csrf=", csrf, "&name=broken&q=data%20%5B%5D%20%7C%20filter%20(", NULL);
+		g_autofree gchar *bad_name = g_strconcat("csrf=", csrf, "&name=..%2Fx&q=", q, NULL);
+
+		form = g_strconcat("csrf=", csrf, "&name=demo&description=a%20note&q=", q, NULL);
+
+		/* no token, or another site: refused */
+		g_assert_cmpuint(lrs_test_http("POST", url, no_cookie, form, "application/x-www-form-urlencoded",
+		                               NULL, NULL), ==, 403);
+		g_assert_cmpuint(lrs_test_http("POST", url, cross_site, form, "application/x-www-form-urlencoded",
+		                               NULL, NULL), ==, 403);
+		/* a query that does not parse, and a bad name, are reported on the page */
+		g_assert_cmpuint(lrs_test_http("POST", url, with_cookie, bad, "application/x-www-form-urlencoded",
+		                               &page, NULL), ==, 400);
+		g_assert_nonnull(strstr(page, "class=\"lql-error\""));
+		g_assert_nonnull(strstr(page, "value=\"broken\""));
+		g_clear_pointer(&page, g_free);
+		g_assert_cmpuint(lrs_test_http("POST", url, with_cookie, bad_name, "application/x-www-form-urlencoded",
+		                               &page, NULL), ==, 400);
+		g_assert_nonnull(strstr(page, "not a valid name"));
+		g_clear_pointer(&page, g_free);
+		/* saved: back to the list */
+		g_assert_cmpuint(lrs_test_http("POST", url, with_cookie, form, "application/x-www-form-urlencoded",
+		                               NULL, &after), ==, 303);
+		g_assert_cmpstr(header(after, "Location"), ==, "/saved#saved-demo");
+		/* twice without replace: refused */
+		g_assert_cmpuint(lrs_test_http("POST", url, with_cookie, form, "application/x-www-form-urlencoded",
+		                               &page, NULL), ==, 400);
+		g_assert_nonnull(strstr(page, "already exists"));
+		g_clear_pointer(&page, g_free);
+	}
+
+	/* the list shows it, escaped, with its feed link */
+	g_assert_cmpuint(get(f, "/saved", NULL, &page, NULL), ==, 200);
+	g_assert_nonnull(strstr(page, "id=\"saved-demo\""));
+	g_assert_nonnull(strstr(page, "a note"));
+	g_assert_null(strstr(page, "<row>"));
+	key = feed_key_in(page, "demo");
+	g_assert_nonnull(key);
+	g_assert_cmpuint(strspn(key, "0123456789abcdef"), ==, 32);
+	g_clear_pointer(&page, g_free);
+	/* ?edit= fills the form to replace it; ?q= to save a new one */
+	g_assert_cmpuint(get(f, "/saved?edit=demo", NULL, &page, NULL), ==, 200);
+	g_assert_nonnull(strstr(page, "name=\"replace\" value=\"1\" checked"));
+	g_clear_pointer(&page, g_free);
+	g_assert_cmpuint(get(f, "/saved?q=data%20%5B%5D", NULL, &page, NULL), ==, 200);
+	g_assert_nonnull(strstr(page, ">data []</textarea>"));
+	g_clear_pointer(&page, g_free);
+
+	/* the feed: a wrong key, no key and an unknown name are the same 404 */
+	g_assert_cmpuint(get(f, "/feeds/demo?key=00000000000000000000000000000000", NULL, NULL, NULL), ==, 404);
+	g_assert_cmpuint(get(f, "/feeds/demo", NULL, NULL, NULL), ==, 404);
+	feed = g_strdup_printf("/feeds/nope?key=%s", key);
+	g_assert_cmpuint(get(f, feed, NULL, NULL, NULL), ==, 404);
+	g_clear_pointer(&feed, g_free);
+	feed = g_strdup_printf("/feeds/demo?key=%s", key);
+	{
+		g_autoptr(SoupMessageHeaders) feed_headers = NULL;
+
+		g_assert_cmpuint(get(f, feed, NULL, &body, &feed_headers), ==, 200);
+		g_assert_true(g_str_has_prefix(header(feed_headers, "Content-Type"), "application/rss+xml"));
+	}
+	g_assert_nonnull(strstr(body, "<title>libresearch: demo</title>"));
+	g_assert_nonnull(strstr(body, "<description>a note</description>"));
+	g_assert_nonnull(strstr(body, "<title>first &lt;row&gt;</title>"));
+	g_assert_nonnull(strstr(body, "<pubDate>"));
+	g_assert_nonnull(strstr(body, "/saved#saved-demo</link>"));
+	g_clear_pointer(&body, g_free);
+	/* the page now counts the row */
+	g_assert_cmpuint(get(f, "/saved", NULL, &page, NULL), ==, 200);
+	g_assert_nonnull(strstr(page, "1 row seen"));
+	g_clear_pointer(&page, g_free);
+
+	/* the API: list, create, get, delete; cross-site refused */
+	g_assert_cmpuint(get(f, "/api/v1/saved", NULL, &body, NULL), ==, 200);
+	{
+		JsonObject *root = parse_object(parser, body);
+		JsonArray *queries = json_object_get_array_member(root, "queries");
+		JsonObject *one = json_array_get_object_element(queries, 0);
+
+		g_assert_cmpstr(json_object_get_string_member(root, "schema"), ==, "libresearch.saved-list/1");
+		g_assert_cmpuint(json_array_get_length(queries), ==, 1);
+		g_assert_cmpstr(json_object_get_string_member(one, "name"), ==, "demo");
+		g_assert_cmpint(json_object_get_int_member(one, "seen"), ==, 1);
+		g_assert_true(g_str_has_suffix(json_object_get_string_member(one, "feed_url"), feed));
+		g_assert_false(json_object_has_member(one, "key"));
+	}
+	g_clear_pointer(&body, g_free);
+	{
+		const gchar *none[] = { NULL };
+		const gchar *cross[] = { "Sec-Fetch-Site", "cross-site", NULL };
+		g_autofree gchar *create = g_strconcat("name=from-api&q=", q, NULL);
+		g_autofree gchar *one = g_strconcat(f->base, "/api/v1/saved/from-api", NULL);
+
+		g_assert_cmpuint(lrs_test_http("POST", api, cross, create, "application/x-www-form-urlencoded",
+		                               NULL, NULL), ==, 403);
+		g_assert_cmpuint(lrs_test_http("POST", api, none, "name=Bad&q=x", "application/x-www-form-urlencoded",
+		                               NULL, NULL), ==, 400);
+		g_assert_cmpuint(lrs_test_http("POST", api, none, "name=nothing", "application/x-www-form-urlencoded",
+		                               NULL, NULL), ==, 400);
+		g_assert_cmpuint(lrs_test_http("POST", api, none, create, "application/x-www-form-urlencoded",
+		                               &body, NULL), ==, 201);
+		g_assert_cmpstr(json_object_get_string_member(parse_object(parser, body), "name"), ==, "from-api");
+		g_clear_pointer(&body, g_free);
+		g_assert_cmpuint(get(f, "/api/v1/saved/from-api", NULL, NULL, NULL), ==, 200);
+		g_assert_cmpuint(lrs_test_http("DELETE", one, cross, NULL, NULL, NULL, NULL), ==, 403);
+		g_assert_cmpuint(lrs_test_http("DELETE", one, none, NULL, NULL, NULL, NULL), ==, 200);
+		g_assert_cmpuint(get(f, "/api/v1/saved/from-api", NULL, NULL, NULL), ==, 404);
+		g_assert_cmpuint(lrs_test_http("DELETE", one, none, NULL, NULL, NULL, NULL), ==, 404);
+	}
+
+	/* /query offers to save what ran */
+	g_assert_cmpuint(get(f, "/query?q=data%20%5B%7Ba%3A%201%7D%5D", NULL, &page, NULL), ==, 200);
+	g_assert_nonnull(strstr(page, "class=\"lql-save\" href=\"/saved?q=data%20%5B%7Ba%3A%201%7D%5D#new\""));
+	g_clear_pointer(&page, g_free);
+
+	/* delete from the page: the feed is gone with it */
+	{
+		const gchar *with_cookie[] = { "Cookie", cookie, NULL };
+		const gchar *no_cookie[] = { NULL };
+		g_autofree gchar *del_url = g_strconcat(f->base, "/saved/demo/delete", NULL);
+		g_autofree gchar *del = g_strconcat("csrf=", csrf, NULL);
+
+		g_assert_cmpuint(lrs_test_http("POST", del_url, no_cookie, del, "application/x-www-form-urlencoded",
+		                               NULL, NULL), ==, 403);
+		g_assert_cmpuint(lrs_test_http("POST", del_url, with_cookie, del, "application/x-www-form-urlencoded",
+		                               NULL, NULL), ==, 303);
+	}
+	g_assert_cmpuint(get(f, feed, NULL, NULL, NULL), ==, 404);
+}
+
+/* off: saved.enabled false, or a public instance without allow_public */
+static void
+test_saved_off(
+	Fixture        *f,
+	gconstpointer   data
+){
+	g_autofree gchar *page = NULL;
+
+	(void)data;
+	g_assert_cmpuint(get(f, "/saved", NULL, NULL, NULL), ==, 404);
+	g_assert_cmpuint(get(f, "/feeds/x?key=00000000000000000000000000000000", NULL, NULL, NULL), ==, 404);
+	g_assert_cmpuint(get(f, "/api/v1/saved", NULL, NULL, NULL), ==, 404);
+	g_assert_cmpuint(get(f, "/query?q=data%20%5B%7Ba%3A%201%7D%5D", NULL, &page, NULL), ==, 200);
+	g_assert_null(strstr(page, "lql-save"));
+}
+
+/* a public instance that opts in serves them */
+static void
+test_saved_public_opt_in(
+	Fixture        *f,
+	gconstpointer   data
+){
+	(void)data;
+	g_assert_cmpuint(get(f, "/saved", NULL, NULL, NULL), ==, 200);
+	g_assert_cmpuint(get(f, "/api/v1/saved", NULL, NULL, NULL), ==, 200);
+}
+
 static void
 test_settings_csrf_and_cookies(
 	Fixture        *f,
@@ -1106,7 +1312,18 @@ test_query_routes(
 	g_assert_nonnull(strstr(json_object_get_string_member(err, "detail"), "^"));
 	g_clear_pointer(&body, g_free);
 	g_assert_cmpuint(get(f, "/api/v1/query", NULL, NULL, NULL), ==, 400);
-	g_assert_cmpuint(get(f, "/api/v1/query?format=rss&q=data%20%5B%7Ba%3A%201%7D%5D", NULL, NULL, NULL), ==, 400);
+	{
+		g_autoptr(SoupMessageHeaders) rss_headers = NULL;
+
+		/* RSS of any query: one item per row, the channel links to /query */
+		g_assert_cmpuint(get(f, "/api/v1/query?format=rss&q=data%20%5B%7Ba%3A%201%7D%5D", NULL, &body, &rss_headers),
+		                 ==, 200);
+		g_assert_true(g_str_has_prefix(header(rss_headers, "Content-Type"), "application/rss+xml"));
+		g_assert_nonnull(strstr(body, "<description>a: 1</description>"));
+		g_assert_nonnull(strstr(body, "/query?q=data%20%5B%7Ba%3A%201%7D%5D</link>"));
+		g_clear_pointer(&body, g_free);
+	}
+	g_assert_cmpuint(get(f, "/api/v1/query?format=atom&q=data%20%5B%7Ba%3A%201%7D%5D", NULL, NULL, NULL), ==, 400);
 	g_assert_cmpuint(get(f, "/api/v1/query?fields=b&q=data%20%5B%7Ba%3A%201%7D%5D", NULL, NULL, NULL), ==, 400);
 
 	/* the page: the editor alone, cards, a table, the plan, an error */
@@ -1353,6 +1570,13 @@ main(
 	g_test_add("/web/rate-limit", Fixture, "rate_limit:\n  enabled: true\n  api_per_minute: 2\n", fixture_setup,
 	           test_rate_limit, fixture_teardown);
 	g_test_add("/web/settings", Fixture, NULL, fixture_setup, test_settings_csrf_and_cookies, fixture_teardown);
+	g_test_add("/web/saved", Fixture, NULL, fixture_setup, test_saved_routes, fixture_teardown);
+	g_test_add("/web/saved-disabled", Fixture, "saved:\n  enabled: false\n", fixture_setup, test_saved_off,
+	           fixture_teardown);
+	g_test_add("/web/saved-public", Fixture, "server:\n  public: true\n", fixture_setup, test_saved_off,
+	           fixture_teardown);
+	g_test_add("/web/saved-public-opt-in", Fixture, "server:\n  public: true\nsaved:\n  allow_public: true\n",
+	           fixture_setup, test_saved_public_opt_in, fixture_teardown);
 	g_test_add("/web/proxy-static", Fixture, NULL, fixture_setup, test_proxy_and_static, fixture_teardown);
 	g_test_add("/web/media-result-layout", Fixture,
 	           "  fake-news:\n    categories: [news]\n    format: json\n    url: \"@BASE@/news?q={query}\"\n"

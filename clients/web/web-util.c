@@ -272,12 +272,58 @@ parse_uint_param(
  *
  * Returns: (transfer full) (nullable): the query
  */
+static LrsQuery *
+query_from_request(
+	WebApp        *app,
+	HtmxRequest   *request,
+	WebPrefs      *prefs,
+	gboolean       html,
+	gboolean       require_q,
+	GError       **error
+);
+
 LrsQuery *
 web_query_from_request(
 	WebApp        *app,
 	HtmxRequest   *request,
 	WebPrefs      *prefs,
 	gboolean       html,
+	GError       **error
+){
+	return query_from_request(app, request, prefs, html, TRUE, error);
+}
+
+/**
+ * web_query_defaults_from_request:
+ * @app: the application
+ * @request: the request
+ * @prefs: the visitor's preferences
+ * @error: return location for a #GError
+ *
+ * Like web_query_from_request() without a query text: the search
+ * parameters of a request that carries its LQL elsewhere (a saved query's
+ * feed), as the defaults of every search the query runs.
+ *
+ * Returns: (transfer full) (nullable): the query; its text is a
+ *   placeholder that no search uses
+ */
+LrsQuery *
+web_query_defaults_from_request(
+	WebApp        *app,
+	HtmxRequest   *request,
+	WebPrefs      *prefs,
+	GError       **error
+){
+	return query_from_request(app, request, prefs, FALSE, FALSE, error);
+}
+
+static LrsQuery *
+query_from_request(
+	WebApp        *app,
+	HtmxRequest   *request,
+	WebPrefs      *prefs,
+	gboolean       html,
+	gboolean       require_q,
 	GError       **error
 ){
 	g_autoptr(LrsQuery) query = NULL;
@@ -287,12 +333,14 @@ web_query_from_request(
 	guint limit = 0;
 
 	(void)app;
-	if (q == NULL || q[0] == '\0') {
+	if (require_q && (q == NULL || q[0] == '\0')) {
 		g_set_error_literal(error, LRS_ERROR, LRS_ERROR_INVALID_ARGUMENT,
 		                    "missing query parameter 'q'");
 		return NULL;
 	}
-	query = lrs_query_new(q);
+	/* the defaults' own text is never searched (every search of an LQL
+	 * query names its text), but it must pass lrs_query_validate() */
+	query = lrs_query_new(q != NULL && q[0] != '\0' ? q : "lql");
 	query->category = prefs->category;
 	query->safesearch = prefs->safesearch;
 	lrs_query_set_language(query, prefs->language);

@@ -937,14 +937,31 @@ test_serialize(
 	g_assert_true(g_str_has_prefix(projected, "stars,url\r\n90,"));
 	g_assert_no_error(error);
 
-	/* unknown fields and RSS are refused */
+	/* unknown fields are refused */
 	g_assert_null(lrs_serialize_table(result, text, LRS_OUTPUT_FORMAT_CSV, bad, &error));
 	g_assert_error(error, LRS_ERROR, LRS_ERROR_INVALID_ARGUMENT);
 	g_assert_nonnull(strstr(error->message, "url, published, stars, engines"));
 	g_clear_error(&error);
-	g_assert_null(lrs_serialize_table(result, text, LRS_OUTPUT_FORMAT_RSS, NULL, &error));
-	g_assert_error(error, LRS_ERROR, LRS_ERROR_INVALID_ARGUMENT);
-	g_clear_error(&error);
+
+	/* RSS: one item per row, the url its link and guid, published its date */
+	{
+		g_autofree gchar *rss = lrs_serialize_table(result, text, LRS_OUTPUT_FORMAT_RSS, NULL, &error);
+		g_autofree gchar *narrowed = lrs_serialize_table(result, text, LRS_OUTPUT_FORMAT_RSS, fields, &error);
+		const gchar *p;
+		guint items = 0;
+
+		g_assert_no_error(error);
+		g_assert_true(g_str_has_prefix(rss, "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<rss version=\"2.0\">"));
+		for (p = rss; (p = strstr(p, "<item>")) != NULL; p++)
+			items++;
+		g_assert_cmpuint(items, ==, 3);
+		g_assert_nonnull(strstr(rss, "<guid isPermaLink=\"true\">https://blogs.gnome.org/gtk/list-views</guid>"));
+		g_assert_nonnull(strstr(rss, "<pubDate>Tue, 01 Sep 2026 10:00:00 +0000</pubDate>"));
+		g_assert_nonnull(narrowed);
+		g_assert_null(lrs_serialize_table(result, text, LRS_OUTPUT_FORMAT_RSS, bad, &error));
+		g_assert_error(error, LRS_ERROR, LRS_ERROR_INVALID_ARGUMENT);
+		g_clear_error(&error);
+	}
 
 	/* an explain prints the plan, and an empty table says so */
 	{

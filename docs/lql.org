@@ -4,7 +4,7 @@
 #+categories: libresearch documentation
 #+created: 2026-11-01T00:00:00-04:00
 #+updated: 2026-11-03T00:00:00-05:00
-#+version: 0.7.2
+#+version: 0.8.0
 
 * Overview
 LQL (libre query language) is a pipeline query language: a source produces rows, and each =|= stage filters, reshapes, sorts or summarizes them. The language, its built-in commands and functions, and the =lql= program live in their own library, =deps/libre-query-language= (=liblql-1.0=), which knows nothing about search. Its documentation is in that repository's =docs/= tree; this file covers what libresearch adds:
@@ -13,7 +13,8 @@ LQL (libre query language) is a pipeline query language: a source produces rows,
 - search predicates (=site()=, =filetype()=, ...) and the filters that become *constraints*: each engine receives them written in its own search operators (=site:=, =filetype:=, =intitle:=, quotes, =-term=, =OR=, GitHub's =stars:>100=, ...);
 - the *local fallback*: whatever an engine cannot express is checked by libresearch on the results, so every engine supports every query;
 - functions and sources contributed by modules: =ai_summarize()=, =ai_ask()=, =decide_relevance()=, =decide_ask()=, =decide_classify()= (=jev_*= with TypeSafe), =fetch personal_index= and =in_personal_index()=;
-- the surfaces: =libresearch query=, the pipe shorthand in =search= and the search box, =GET /api/v1/query= and the =/query= page.
+- the surfaces: =libresearch query=, the pipe shorthand in =search= and the search box, =GET /api/v1/query= and the =/query= page;
+- RSS output for any query, and saved queries with monitored feeds ([[file:saved-queries.org][saved-queries.org]]).
 
 #+begin_src sh
 libresearch query 'search "gtk4 list view" | filter site("docs.gtk.org") | fields url, title'
@@ -211,6 +212,8 @@ search "yaml", category: CODE, engines: ["github"]
 search "primo victoria sabaton", engines: ["lrclib"]
 | fields song = link(title, url), artist = extra.artist, lyrics = snippet
 #+end_src
+
+*RSS.* =format=rss= (=-f rss= on the CLI) prints any query as an RSS 2.0 channel, one item per row: the =url= column (or the first =link()= value) is the link and guid, =title= (or the =link()= text, or the first string) the title, =snippet= (or every non-NULL column as =name: value= lines) the description, and a =published= Timestamp the date. Rows without a link get a stable =urn:sha256:= guid from their values. To follow a query over time, *save* it (the *Save* link on =/query=, =libresearch saved add=): its feed at =/feeds/NAME?key=...= remembers when each row first appeared and dates it so, which makes a feed reader show new rows as new items. See [[file:saved-queries.org][saved-queries.org]].
 
 * Module functions
 Modules add functions (=LqlFunctionProvider=) and sources (=LqlSource=) to the environment; =libresearch modules= shows which are active. Model-backed functions are *batch* functions: a stage sends all its rows in one request.

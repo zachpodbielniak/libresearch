@@ -564,6 +564,81 @@ test_query(
 	web_app_free(app);
 }
 
+/* libresearch saved: add, list, show, run, feed (with history), remove */
+static void
+test_saved(
+	Fixture        *f,
+	gconstpointer   data
+){
+	g_autofree gchar *out = NULL;
+	g_autofree gchar *err = NULL;
+	/* the CLI child does not share this process's isolated XDG dirs: name
+	 * the file in the test's own data directory */
+	g_autofree gchar *path = g_build_filename(g_get_user_data_dir(), "libresearch", "saved.yaml", NULL);
+	g_autofree gchar *set = g_strconcat("saved.path=", path, NULL);
+	g_autofree gchar *file = NULL;
+
+	(void)data;
+	/* nothing yet: exit 1 */
+	g_assert_cmpint(run(&out, NULL, "-c", f->config, "-s", set, "saved", "list", NULL), ==, 1);
+	g_clear_pointer(&out, g_free);
+
+	/* add: planned first (a broken query is a usage error), then stored */
+	g_assert_cmpint(run(NULL, &err, "-c", f->config, "-s", set, "saved", "add", "broken", "data [] | filter (", NULL), ==, 2);
+	g_assert_nonnull(strstr(err, "^"));
+	g_clear_pointer(&err, g_free);
+	g_assert_cmpint(run(NULL, &err, "-c", f->config, "-s", set, "saved", "add", "Bad", "data [{a: 1}]", NULL), ==, 2);
+	g_clear_pointer(&err, g_free);
+	g_assert_cmpint(run(&out, NULL, "-c", f->config, "-s", set, "saved", "add", "-D", "fake results", "fake",
+	                    "search \"q\", engines: [\"fake\"] | fields title, url", NULL), ==, 0);
+	g_assert_true(g_str_has_prefix(out, "saved fake\nfeed: http://127.0.0.1:8087/feeds/fake?key="));
+	g_clear_pointer(&out, g_free);
+	g_assert_cmpint(run(NULL, &err, "-c", f->config, "-s", set, "saved", "add", "fake", "data [{a: 1}]", NULL), ==, 2);
+	g_assert_nonnull(strstr(err, "already exists"));
+	g_clear_pointer(&err, g_free);
+	g_assert_true(g_file_get_contents(path, &file, NULL, NULL));
+	g_assert_nonnull(strstr(file, "schema: libresearch.saved/1"));
+
+	/* list and show */
+	g_assert_cmpint(run(&out, NULL, "-c", f->config, "-s", set, "--color", "never", "saved", "list", NULL), ==, 0);
+	g_assert_true(g_str_has_prefix(out, "fake  0 rows seen"));
+	g_assert_nonnull(strstr(out, "  fake results\n"));
+	g_clear_pointer(&out, g_free);
+	g_assert_cmpint(run(&out, NULL, "-c", f->config, "-s", set, "saved", "show", "--json", "fake", NULL), ==, 0);
+	g_assert_nonnull(strstr(out, "\"feed_url\" : \"http://127.0.0.1:8087/feeds/fake?key="));
+	g_clear_pointer(&out, g_free);
+
+	/* run: like query, history untouched */
+	g_assert_cmpint(run(&out, NULL, "-c", f->config, "-s", set, "saved", "run", "-f", "csv", "fake", NULL), ==, 0);
+	g_assert_true(g_str_has_prefix(out, "title,url\r\n"));
+	g_clear_pointer(&out, g_free);
+	g_assert_cmpint(run(&out, NULL, "-c", f->config, "-s", set, "--color", "never", "saved", "list", NULL), ==, 0);
+	g_assert_true(g_str_has_prefix(out, "fake  0 rows seen"));
+	g_clear_pointer(&out, g_free);
+
+	/* feed: RSS, and the rows are recorded */
+	g_assert_cmpint(run(&out, NULL, "-c", f->config, "-s", set, "saved", "feed", "fake", NULL), ==, 0);
+	g_assert_nonnull(strstr(out, "<title>libresearch: fake</title>"));
+	g_assert_nonnull(strstr(out, "<guid isPermaLink=\"true\">https://a.example/</guid>"));
+	g_assert_nonnull(strstr(out, "<link>http://127.0.0.1:8087/saved#saved-fake</link>"));
+	g_clear_pointer(&out, g_free);
+	g_assert_cmpint(run(&out, NULL, "-c", f->config, "-s", set, "--color", "never", "saved", "list", NULL), ==, 0);
+	g_assert_true(g_str_has_prefix(out, "fake  2 rows seen"));
+	g_clear_pointer(&out, g_free);
+
+	/* query -f rss works for any query too */
+	g_assert_cmpint(run(&out, NULL, "-c", f->config, "query", "-f", "rss", "data [{a: 1}]", NULL), ==, 0);
+	g_assert_nonnull(strstr(out, "<description>a: 1</description>"));
+	g_clear_pointer(&out, g_free);
+
+	/* remove; then it is gone; --server is refused */
+	g_assert_cmpint(run(&out, NULL, "-c", f->config, "-s", set, "saved", "remove", "fake", NULL), ==, 0);
+	g_clear_pointer(&out, g_free);
+	g_assert_cmpint(run(NULL, &err, "-c", f->config, "-s", set, "saved", "show", "fake", NULL), ==, 1);
+	g_clear_pointer(&err, g_free);
+	g_assert_cmpint(run(NULL, &err, "-c", f->config, "-s", set, "--server", "http://127.0.0.1:1", "saved", "list", NULL), ==, 2);
+}
+
 int
 main(
 	int     argc,
@@ -579,5 +654,6 @@ main(
 	g_test_add("/cli/listing", Fixture, NULL, fixture_setup, test_listing_commands, fixture_teardown);
 	g_test_add("/cli/server-mode", Fixture, NULL, fixture_setup, test_server_mode, fixture_teardown);
 	g_test_add("/cli/query", Fixture, NULL, fixture_setup, test_query, fixture_teardown);
+	g_test_add("/cli/saved", Fixture, NULL, fixture_setup, test_saved, fixture_teardown);
 	return g_test_run();
 }

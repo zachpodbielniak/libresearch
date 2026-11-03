@@ -13,7 +13,7 @@
  * safesearch, time_range, nocache) and the visitor's preferences become the defaults
  * of every search the query runs.
  *
- *   /api/v1/query  ?q= &explain=1 &format=json|jsonl|yaml|csv|plain
+ *   /api/v1/query  ?q= &explain=1 &format=json|jsonl|yaml|csv|rss|plain
  *                  &fields=a,b   -> the "libresearch.query/1" document
  *   /query         an editor, the plan or the rows: result cards while the
  *                  rows still have url and title, a table otherwise;
@@ -44,6 +44,7 @@ typedef struct
 	guint               preview;   /* the page only: 0 shows cells whole */
 	LrsOutputFormat     format;
 	gchar             **fields;
+	gchar              *self_url;  /* the API: the RSS channel's link */
 } QueryJob;
 
 static void
@@ -54,6 +55,7 @@ query_job_free(
 	g_clear_pointer(&job->prefs, web_prefs_free);
 	g_free(job->text);
 	g_free(job->typed);
+	g_free(job->self_url);
 	g_strfreev(job->fields);
 	g_free(job);
 }
@@ -156,6 +158,7 @@ content_type_for(
 	case LRS_OUTPUT_FORMAT_CSV:   return "text/csv; charset=utf-8";
 	case LRS_OUTPUT_FORMAT_JSONL: return "application/jsonl; charset=utf-8";
 	case LRS_OUTPUT_FORMAT_PLAIN: return "text/plain; charset=utf-8";
+	case LRS_OUTPUT_FORMAT_RSS:   return "application/rss+xml; charset=utf-8";
 	case LRS_OUTPUT_FORMAT_JSON:
 	default:                      return "application/json; charset=utf-8";
 	}
@@ -173,8 +176,14 @@ on_api_query_done(
 	g_autofree gchar *text = NULL;
 
 	out = lrs_lql_run_finish(LRS_CONTEXT(source), result, &error);
-	if (out != NULL)
+	if (out != NULL && job->format == LRS_OUTPUT_FORMAT_RSS && job->fields == NULL) {
+		/* a feed of the query, its channel linking to the /query page */
+		g_autofree gchar *title = g_strdup_printf("libresearch: %s", job->text);
+
+		text = lrs_lql_result_to_rss(out, title, job->self_url, NULL, NULL);
+	} else if (out != NULL) {
 		text = lrs_serialize_table(out, job->text, job->format, (const gchar * const *)job->fields, &error);
+	}
 	if (text == NULL)
 		finish_api_error(job, error);
 	else
@@ -241,10 +250,15 @@ handle_api_query(
 	job->explain = param_true(request, "explain");
 	job->text = lrs_lql_normalize(lrs_context_get_lql_environment(app->context),
 	                              htmx_request_get_query_param(request, "q"));
-	if (format != NULL && format[0] != '\0' &&
-	    (!lrs_output_format_from_string(format, &job->format) || job->format == LRS_OUTPUT_FORMAT_RSS)) {
+	if (format != NULL && format[0] != '\0' && !lrs_output_format_from_string(format, &job->format)) {
 		query_job_free(job);
-		return web_json_error(400, "invalid_argument", "format must be json, jsonl, yaml, csv or plain");
+		return web_json_error(400, "invalid_argument", "format must be json, jsonl, yaml, csv, rss or plain");
+	}
+	if (job->format == LRS_OUTPUT_FORMAT_RSS) {
+		g_autofree gchar *base_url = web_base_url(app, request);
+		g_autofree gchar *escaped = g_uri_escape_string(htmx_request_get_query_param(request, "q"), NULL, FALSE);
+
+		job->self_url = g_strdup_printf("%s/query?q=%s", base_url, escaped);
 	}
 	if (fields != NULL && fields[0] != '\0') {
 		guint i;
@@ -535,10 +549,20 @@ render_query_page(
 		LqlTable *table = result->table;
 		guint n = lql_table_get_n_rows(table);
 
+		g_autofree gchar *save = NULL;
+
+		/* a query that ran can be saved, and so becomes an RSS feed */
+		if (web_saved_available(job->app)) {
+			g_autofree gchar *escaped = g_uri_escape_string(job->text, NULL, FALSE);
+
+			save = g_strdup_printf("<a class=\"lql-save\" href=\"/saved?q=%s#new\" "
+			                       "title=\"Save this query and get an RSS feed of it\">Save</a>", escaped);
+		}
 		g_string_append_printf(out, "<p class=\"meta\"><span><strong>%u</strong> row%s</span>"
-		                       "<span>%" G_GINT64_FORMAT " ms</span>%s</p>",
+		                       "<span>%" G_GINT64_FORMAT " ms</span>%s%s</p>",
 		                       n, n == 1 ? "" : "s", result->elapsed_ms,
-		                       result->confidential ? "<span>confidential</span>" : "");
+		                       result->confidential ? "<span>confidential</span>" : "",
+		                       save != NULL ? save : "");
 		if (n == 0)
 			g_string_append(out, "<div class=\"notice\">No rows.</div>");
 		else if (lql_table_has_column(table, "url") && lql_table_has_column(table, "title"))
