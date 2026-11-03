@@ -3,8 +3,8 @@
 #+authors: Zach Podbielniak
 #+categories: libresearch documentation
 #+created: 2026-11-01T00:00:00-04:00
-#+updated: 2026-11-02T00:00:00-05:00
-#+version: 0.7.1
+#+updated: 2026-11-03T00:00:00-05:00
+#+version: 0.7.2
 
 * Overview
 LQL (libre query language) is a pipeline query language: a source produces rows, and each =|= stage filters, reshapes, sorts or summarizes them. The language, its built-in commands and functions, and the =lql= program live in their own library, =deps/libre-query-language= (=liblql-1.0=), which knows nothing about search. Its documentation is in that repository's =docs/= tree; this file covers what libresearch adds:
@@ -167,7 +167,7 @@ Each engine line is the ={query}= it would receive; =[checked locally: ...]= lis
 | REST               | =GET /api/v1/query?q=LQL[&explain=1][&format=...][&fields=a,b]=                            |
 | web                | the =/query= page; the search box sends =lql: ...= and the shorthand there                 |
 
-*Multi-line queries in the browser.* The search box (home and results pages) is a one-row text area: =Enter= searches, =Shift+Enter= adds a line, it grows with the text, and its bottom-right corner drags it taller or shorter (it then keeps that height). Text that looks like LQL switches to a monospace face. On =/query=, =Ctrl+Enter= runs the editor. Without JavaScript the box still submits with the Search button.
+*Multi-line queries in the browser.* The search box (home and results pages) is a one-row text area: =Enter= searches, =Shift+Enter= adds a line, it grows with the text, and its bottom-right corner drags it taller or shorter (it then keeps that height). Text that looks like LQL switches to a monospace face. The =/query= editor works the same way: =Enter= runs the query (so does =Ctrl+Enter=) and =Shift+Enter= adds a line. Without JavaScript the box still submits with the Search button, and the editor with Run.
 
 *The pipe shorthand.* =TEXT | COMMAND ...= becomes =search "TEXT" | COMMAND ...= when =COMMAND= is a known, non-source command (=filter=, =fields=, =sort=, =limit=, =summarize=, ...). =rock | roll= and =a|b= stay plain searches. Bangs work in TEXT: =!gh yaml | filter extra.stars > 10=.
 
@@ -204,6 +204,12 @@ On the =/query= page, rows that still have =url= and =title= are shown as result
 search "yaml", category: CODE, engines: ["github"]
 | filter extra.stars > 500 | sort extra.stars DESC | limit 5
 | fields repo = link(title, url), stars = extra.stars, lang = extra.language
+#+end_src
+
+*Folding long text.* The editor's *Fold long text* box (=preview=1= in the URL, or =preview=N= for N characters, up to 10000) folds table cells longer than 80 (or N) characters, or with more than one line, behind a disclosure arrow: closed, a cell shows the arrow and the start of its first line; opened, the whole text with its line breaks, and the row and column grow to fit. It is the browser's own =<details>=, so it needs no JavaScript. Folding is presentation only: the API, the CLI and the other formats always carry the whole value. It applies to tables, not to result cards, so drop =url= or =title= from the rows (as with =fields=) to get a table:
+#+begin_src
+search "primo victoria sabaton", engines: ["lrclib"]
+| fields song = link(title, url), artist = extra.artist, lyrics = snippet
 #+end_src
 
 * Module functions
@@ -288,7 +294,7 @@ The search box (home and results pages) and the editor on =/query= highlight LQL
 
 - *Highlighting.* A =<pre>= over the text area shows the text highlighted with liblql's classes (=lql-command=, =lql-function=, =lql-string=, ...); the text area's own text is transparent, so editing, selection and undo are the browser's. Each keystroke shows the plain text at once and the colours arrive a moment later.
 - *Completion.* A popup under the caret lists candidates with a kind badge (=cmd=, =fn=, =fld=, =param=, =const=, =kw=, =type=, =src=), their signature or type, and the selected one's documentation: commands at a stage's start (sources first), the =search= parameters after a comma, fields of the rows, functions (in a =filter=, Boolean predicates such as =site()= first), constants. It opens while a word is typed and after =|=, =(=, =,=, =.= or a stage's command; =Ctrl+Space= opens it anywhere.
-- *Keys.* =Up= / =Down= (or =Ctrl+P= / =Ctrl+N=) move, =Enter= or =Tab= accept, =Esc= closes; with the popup closed =Enter= searches (=Shift+Enter= adds a line) and on =/query= =Ctrl+Enter= runs.
+- *Keys.* =Up= / =Down= (or =Ctrl+P= / =Ctrl+N=) move, =Tab= accepts, =Esc= closes. =Enter= accepts only a candidate picked with those keys; otherwise (and always with the popup closed) =Enter= searches or runs the query, and =Shift+Enter= adds a line.
 - *Signature help.* Inside a call the popup's first line is the function's signature with the current argument in bold.
 - *Problems.* The query's first problem is underlined in the text (and, on =/query=, explained in the line under the editor); "expected ..., found end of query" while typing is not shown.
 - Without JavaScript all of this is absent and the text areas work as plain inputs.
