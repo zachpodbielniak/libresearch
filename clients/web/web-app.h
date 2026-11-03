@@ -140,6 +140,14 @@ web_query_from_request(
 	GError       **error
 );
 
+LrsQuery *
+web_query_defaults_from_request(
+	WebApp        *app,
+	HtmxRequest   *request,
+	WebPrefs      *prefs,
+	GError       **error
+);
+
 LrsLens *
 web_lens_for(
 	WebApp    *app,
@@ -279,6 +287,19 @@ web_page_topbar(
 	LrsCategory   category
 );
 
+gchar *
+web_csrf_token(
+	WebApp       *app,
+	HtmxRequest  *request,
+	gchar       **out_set_cookie
+);
+
+gboolean
+web_form_trusted(
+	WebApp       *app,
+	HtmxRequest  *request
+);
+
 HtmxResponse *
 web_html_response(
 	GString  *out,
@@ -358,6 +379,18 @@ web_theme_exists(
 GPtrArray *
 web_theme_names(
 	WebApp  *app
+);
+
+/* web-saved.c */
+gboolean
+web_saved_available(
+	WebApp  *app
+);
+
+void
+web_saved_register(
+	WebApp      *app,
+	HtmxRouter  *router
 );
 
 /* web-query.c */

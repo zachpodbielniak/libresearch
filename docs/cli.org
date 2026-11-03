@@ -3,8 +3,8 @@
 #+authors: Zach Podbielniak
 #+categories: libresearch documentation
 #+created: 2026-10-28T00:00:00-04:00
-#+updated: 2026-11-01T00:00:00-04:00
-#+version: 0.6.3
+#+updated: 2026-11-03T00:00:00-05:00
+#+version: 0.8.0
 
 * Overview
 =libresearch COMMAND [OPTIONS] [ARGS]=. Every command runs in-process by default, building the same engine stack =libresearchd= uses from the same configuration. With =--server URL= (or =LIBRESEARCH_SERVER=) it calls a running =libresearchd= instead and prints exactly what the local run would.
@@ -95,11 +95,12 @@ libresearch query -f csv 'search "fedora 44", category: NEWS | filter published 
 libresearch query 'search "glib" | summarize n = count(), by: {host} | sort n DESC | limit 10'
 libresearch query -C news -t week 'search "wayland" | fields published, title, url'   # options as defaults
 libresearch query 'gtk docs | filter intitle("list")'      # the pipe shorthand and lql: work here too
+libresearch query -f rss 'search "sabaton", engines: ["genius"] | fields title, url'   # as a feed
 #+end_src
 | Option                | Meaning                                                                  |
 |-----------------------+--------------------------------------------------------------------------|
 | =-x, --explain=       | print the plan instead of running it: what was pushed down, each engine's translated query and what it leaves to the local check |
-| =-f, --format F=      | =plain= (default: an aligned table, the plan, or =(no rows)=), =json= / =yaml= (the =libresearch.query/1= document), =jsonl= (one row object per line), =csv= (RFC 4180 with a header row). =rss= is refused |
+| =-f, --format F=      | =plain= (default: an aligned table, the plan, or =(no rows)=), =json= / =yaml= (the =libresearch.query/1= document), =jsonl= (one row object per line), =csv= (RFC 4180 with a header row), =rss= (an RSS 2.0 channel, one item per row; see [[file:saved-queries.org][saved-queries.org]]) |
 | =--fields LIST=       | the query's columns to print, by name and in order; an unknown name is an error that lists the query's columns |
 | =-C=, =-e=, =-p=, =-n=, =-t=, =-l=, =--safesearch=, =--no-cache= | the defaults of every =search= in the query; a parameter written in the query wins |
 - The text is all remaining arguments joined by spaces; quote it once for the shell. A query starting with a source runs as written; the pipe shorthand and =lql:= are recognised as in =search=.
@@ -165,6 +166,27 @@ libresearch index purge                      # everything
 libresearch search -e index QUERY            # search only the index
 #+end_src
 Exit 4 when the module is not loaded or active, 2 for an unknown action.
+
+** saved list|add|show|run|feed|remove
+Saved LQL queries and their RSS feeds, in this machine's saved-queries file (=saved.path=, shared with libresearchd). The full description, including the feed format and the history, is in [[file:saved-queries.org][saved-queries.org]]. Not available with =--server= (use the server's =/api/v1/saved=).
+#+begin_src sh
+libresearch saved add -D 'Sabaton songs on Genius' sabaton \
+  'search "sabaton", engines: ["genius"] | fields song = link(title, url), artist = extra.artist'
+libresearch saved add --replace sabaton 'search "sabaton", engines: ["genius-lyrics"]'   # keeps the feed URL
+libresearch saved list                       # names, rows seen, the queries (--json: with feed URLs)
+libresearch saved show sabaton               # the query and its feed URL
+libresearch saved run sabaton -f csv         # run it like query; the history is untouched
+libresearch saved feed sabaton > feed.xml    # RSS; records the rows not seen before
+libresearch saved remove sabaton
+#+end_src
+| Option | Meaning |
+|--------+---------|
+| =-D, --description TEXT= | =add=: a note, shown on =/saved= and as the feed's description |
+| =--replace= | =add=: replace a query of the same name; it keeps its feed key, and its history unless the LQL changed |
+- =add= plans the query first: one that does not parse or type-check is refused with a caret (exit 2). The name is 1 to 64 of =a-z=, =0-9=, =-= and =_=.
+- The feed URL printed by =add= and =show= uses =server.base_url=, else =http://server.host:server.port=.
+- =run= takes every option of =query=; =feed= prints exactly what =/feeds/NAME= serves.
+- Exit 1 when nothing is saved (=list=) or the name is unknown, 2 for usage errors, 4 when saved queries are off (=saved.enabled=, =lql.enabled=) or the file cannot be read.
 
 ** config check|dump|defaults|reference|paths
 #+begin_src sh

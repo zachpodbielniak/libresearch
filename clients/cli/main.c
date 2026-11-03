@@ -85,6 +85,9 @@ typedef struct
 	gint        max_chars;
 	gboolean    archive;
 	gboolean    archive_only;
+	/* saved */
+	gchar      *description;
+	gboolean    replace;
 } Options;
 
 static Options opt = { 0 };
@@ -151,6 +154,14 @@ static GOptionEntry fetch_entries[] = {
 	{ NULL }
 };
 
+static GOptionEntry saved_entries[] = {
+	{ "description", 'D', 0, G_OPTION_ARG_STRING, &opt.description,
+	  "saved add: a note about the query (shown on /saved and in its feed)", "TEXT" },
+	{ "replace", 0, 0, G_OPTION_ARG_NONE, &opt.replace,
+	  "saved add: replace a query of the same name, keeping its feed key", NULL },
+	{ NULL }
+};
+
 typedef struct
 {
 	const gchar  *name;
@@ -201,6 +212,15 @@ static const Command commands[] = {
 	  "  libresearch index forget example.org          # every page on the site\n"
 	  "  libresearch index purge\n"
 	  "  libresearch search -e index gobject signals   # search only the index\n" },
+	{ "saved", "list|add NAME LQL|show NAME|run NAME|feed NAME|remove NAME",
+	  "Save LQL queries, run them, and print them as RSS feeds", TRUE, FALSE,
+	  "  libresearch saved add sabaton 'search \"sabaton\", engines: [\"genius\"] | fields song = link(title, url), artist = extra.artist'\n"
+	  "  libresearch saved add -D 'new GTK posts' --replace gtk 'gtk4 | filter published >= now() - 7d'\n"
+	  "  libresearch saved list\n"
+	  "  libresearch saved show sabaton                 # the query and its feed URL\n"
+	  "  libresearch saved run sabaton -f csv           # run it (history untouched)\n"
+	  "  libresearch saved feed sabaton > sabaton.xml   # RSS; records rows not seen before\n"
+	  "  libresearch saved remove sabaton\n" },
 	{ "health", "", "Show engine health (meaningful with --server)", FALSE, FALSE,
 	  "  libresearch --server http://127.0.0.1:8087 health --json\n" },
 	{ "config", "check|dump|defaults|reference|paths", "Validate or print the configuration", FALSE, FALSE,
@@ -1529,6 +1549,229 @@ cmd_index(
 	return EXIT_USAGE;
 }
 
+/* The feed URL of @query as libresearchd serves it: server.base_url, or
+ * the address the daemon listens on (a wildcard as 127.0.0.1). */
+static gchar *
+saved_feed_url(
+	LrsConfig            *config,
+	const LrsSavedQuery  *query
+){
+	const gchar *base = lrs_config_get_string(config, "server.base_url");
+	const gchar *host = lrs_config_get_string(config, "server.host");
+	g_autofree gchar *root = NULL;
+
+	if (base != NULL && base[0] != '\0') {
+		gsize len = strlen(base);
+
+		root = g_strndup(base, base[len - 1] == '/' ? len - 1 : len);
+	} else {
+		if (g_strcmp0(host, "0.0.0.0") == 0 || host == NULL || host[0] == '\0')
+			host = "127.0.0.1";
+		else if (g_strcmp0(host, "::") == 0)
+			host = "[::1]";
+		root = g_strdup_printf(strchr(host, ':') != NULL && host[0] != '[' ? "http://[%s]:%" G_GINT64_FORMAT
+		                                                                    : "http://%s:%" G_GINT64_FORMAT,
+		                       host, lrs_config_get_int(config, "server.port"));
+	}
+	return g_strdup_printf("%s/feeds/%s?key=%s", root, query->name, query->key);
+}
+
+/* Prints saved queries: the document for json/yaml, else a list. */
+static gint
+print_saved(
+	LrsConfig  *config,
+	GPtrArray  *queries
+){
+	guint i;
+
+	if (output_format == LRS_OUTPUT_FORMAT_JSON || output_format == LRS_OUTPUT_FORMAT_YAML ||
+	    output_format == LRS_OUTPUT_FORMAT_JSONL) {
+		g_autoptr(JsonBuilder) b = json_builder_new();
+		g_autoptr(JsonNode) root = NULL;
+
+		if (output_format == LRS_OUTPUT_FORMAT_JSONL) {
+			for (i = 0; i < queries->len; i++) {
+				LrsSavedQuery *query = g_ptr_array_index(queries, i);
+				g_autofree gchar *url = saved_feed_url(config, query);
+				g_autoptr(JsonNode) node = lrs_saved_query_to_json(query, url);
+				g_autofree gchar *line = lrs_json_to_string(node, FALSE);
+
+				g_print("%s\n", line);
+			}
+			return queries->len > 0 ? EXIT_OK : EXIT_NO_RESULTS;
+		}
+		json_builder_begin_object(b);
+		json_builder_set_member_name(b, "schema");
+		json_builder_add_string_value(b, "libresearch.saved-list/1");
+		json_builder_set_member_name(b, "queries");
+		json_builder_begin_array(b);
+		for (i = 0; i < queries->len; i++) {
+			LrsSavedQuery *query = g_ptr_array_index(queries, i);
+			g_autofree gchar *url = saved_feed_url(config, query);
+
+			json_builder_add_value(b, lrs_saved_query_to_json(query, url));
+		}
+		json_builder_end_array(b);
+		json_builder_end_object(b);
+		root = json_builder_get_root(b);
+		print_document(root);
+		return queries->len > 0 ? EXIT_OK : EXIT_NO_RESULTS;
+	}
+	if (queries->len == 0) {
+		if (!opt.quiet)
+			g_print("(no saved queries)\n");
+		return EXIT_NO_RESULTS;
+	}
+	for (i = 0; i < queries->len; i++) {
+		LrsSavedQuery *query = g_ptr_array_index(queries, i);
+		g_autofree gchar *updated = lql_timestamp_format_iso8601(query->updated);
+		guint seen = g_hash_table_size(query->seen);
+
+		g_print("%s%s%s  %s%u row%s seen, updated %s%s\n", paint(SGR_BOLD), query->name, paint(SGR_RESET),
+		        paint(SGR_DIM), seen, seen == 1 ? "" : "s", updated, paint(SGR_RESET));
+		if (query->description != NULL)
+			g_print("  %s\n", query->description);
+		g_print("  %s\n", query->query);
+	}
+	return EXIT_OK;
+}
+
+/* libresearch saved ACTION [NAME] [LQL]: the saved-queries file of this
+ * machine (saved.path), as libresearchd uses it. */
+static gint
+cmd_saved(
+	const gchar  *action,
+	const gchar  *name,
+	const gchar  *text
+){
+	g_autoptr(LrsContext) context = NULL;
+	g_autoptr(GError) error = NULL;
+	g_autofree gchar *path = NULL;
+	LrsConfig *config;
+	gint code = 0;
+
+	if (remote_server() != NULL) {
+		g_printerr("libresearch: saved works on this machine's saved queries; drop --server "
+		           "(or use the server's /api/v1/saved)\n");
+		return EXIT_USAGE;
+	}
+	context = build_context(&code);
+	if (context == NULL)
+		return code;
+	config = lrs_context_get_config(context);
+	if (!lrs_config_get_bool(config, "saved.enabled") || !lrs_config_get_bool(config, "lql.enabled")) {
+		g_printerr("libresearch: saved queries are off (saved.enabled, lql.enabled)\n");
+		return EXIT_CONFIG;
+	}
+	path = lrs_saved_default_path(config);
+
+	/* list */
+	if (g_strcmp0(action, "list") == 0) {
+		g_autoptr(GPtrArray) queries = lrs_saved_list(path, &error);
+
+		if (queries == NULL)
+			return report_error(error, EXIT_CONFIG);
+		return print_saved(config, queries);
+	}
+
+	if (name == NULL) {
+		g_printerr("libresearch: saved %s needs a NAME (try `libresearch help saved`)\n", action);
+		return EXIT_USAGE;
+	}
+
+	/* add: the query must plan before it is stored */
+	if (g_strcmp0(action, "add") == 0) {
+		g_autoptr(LrsSavedQuery) saved = NULL;
+		g_autoptr(LrsQuery) base = NULL;
+		g_autofree gchar *normalized = NULL;
+		g_autofree gchar *plan = NULL;
+		g_autofree gchar *url = NULL;
+
+		if (text == NULL || text[0] == '\0') {
+			g_printerr("libresearch: saved add needs a NAME and an LQL query\n");
+			return EXIT_USAGE;
+		}
+		if (!lrs_saved_name_is_valid(name)) {
+			g_printerr("libresearch: '%s' is not a valid name: 1 to %d of a-z, 0-9, '-' and '_', "
+			           "starting with a letter or digit\n", name, LRS_SAVED_NAME_MAX);
+			return EXIT_USAGE;
+		}
+		normalized = lrs_lql_normalize(lrs_context_get_lql_environment(context), text);
+		base = lrs_query_new("");
+		code = fill_query(base, context);
+		if (code != EXIT_OK)
+			return code;
+		plan = lrs_lql_explain(context, normalized, base, &error);
+		if (plan == NULL)
+			return report_query_error(normalized, error);
+		saved = lrs_saved_add(path, name, normalized, opt.description, opt.replace,
+		                      (guint)lrs_config_get_int(config, "saved.max_queries"), &error);
+		if (saved == NULL)
+			return report_error(error, EXIT_USAGE);
+		url = saved_feed_url(config, saved);
+		if (!opt.quiet)
+			g_print("saved %s\nfeed: %s\n", saved->name, url);
+		return EXIT_OK;
+	}
+
+	/* remove */
+	if (g_strcmp0(action, "remove") == 0 || g_strcmp0(action, "rm") == 0) {
+		if (!lrs_saved_remove(path, name, &error))
+			return report_error(error, error->domain == LRS_ERROR && error->code == LRS_ERROR_NOT_FOUND
+			                           ? EXIT_NO_RESULTS : EXIT_CONFIG);
+		if (!opt.quiet)
+			g_print("removed %s\n", name);
+		return EXIT_OK;
+	}
+
+	/* show, run and feed need the query */
+	{
+		g_autoptr(LrsSavedQuery) saved = lrs_saved_lookup(path, name, &error);
+
+		if (saved == NULL)
+			return report_error(error, error->domain == LRS_ERROR && error->code == LRS_ERROR_NOT_FOUND
+			                           ? EXIT_NO_RESULTS : EXIT_CONFIG);
+		if (g_strcmp0(action, "show") == 0) {
+			g_autoptr(GPtrArray) one = g_ptr_array_new_with_free_func((GDestroyNotify)lrs_saved_query_unref);
+			g_autofree gchar *url = saved_feed_url(config, saved);
+
+			g_ptr_array_add(one, lrs_saved_query_ref(saved));
+			if (output_format != LRS_OUTPUT_FORMAT_PLAIN)
+				return print_saved(config, one);
+			print_saved(config, one);
+			g_print("  feed: %s\n", url);
+			return EXIT_OK;
+		}
+		if (g_strcmp0(action, "run") == 0)
+			return cmd_query(saved->query, context);
+		if (g_strcmp0(action, "feed") == 0) {
+			g_autoptr(LrsLqlResult) result = NULL;
+			g_autoptr(LrsSavedQuery) recorded = NULL;
+			g_autoptr(LrsQuery) base = lrs_query_new("");
+			g_autofree gchar *rss = NULL;
+			g_autofree gchar *url = saved_feed_url(config, saved);
+			g_autofree gchar *link = g_strndup(url, strstr(url, "/feeds/") - url);
+			g_autofree gchar *page = g_strdup_printf("%s/saved#saved-%s", link, saved->name);
+
+			code = fill_query(base, context);
+			if (code != EXIT_OK)
+				return code;
+			result = lrs_lql_run_sync(context, saved->query, base, NULL, FALSE, NULL, &error);
+			if (result == NULL)
+				return report_query_error(saved->query, error);
+			recorded = lrs_saved_record(path, saved->name, result,
+			                            (guint)lrs_config_get_int(config, "saved.max_seen"), &error);
+			if (recorded == NULL)
+				return report_error(error, EXIT_CONFIG);
+			rss = lrs_saved_feed(recorded, result, page);
+			print_text(rss);
+			return EXIT_OK;
+		}
+	}
+	g_printerr("libresearch: unknown saved action '%s' (list, add, show, run, feed, remove)\n", action);
+	return EXIT_USAGE;
+}
+
 static gint
 cmd_health(void)
 {
@@ -1705,6 +1948,11 @@ command_help(
 		g_option_group_add_entries(group, fetch_entries);
 		g_option_context_add_group(ctx, group);
 	}
+	if (g_strcmp0(command->name, "saved") == 0) {
+		group = g_option_group_new("saved", "Saved query options:", "Show saved query options", NULL, NULL);
+		g_option_group_add_entries(group, saved_entries);
+		g_option_context_add_group(ctx, group);
+	}
 	return g_option_context_get_help(ctx, FALSE, NULL);
 }
 
@@ -1741,6 +1989,9 @@ main(
 	g_option_context_add_group(ctx, group);
 	group = g_option_group_new("fetch", "Fetch options:", "Show fetch options", NULL, NULL);
 	g_option_group_add_entries(group, fetch_entries);
+	g_option_context_add_group(ctx, group);
+	group = g_option_group_new("saved", "Saved query options:", "Show saved query options", NULL, NULL);
+	g_option_group_add_entries(group, saved_entries);
 	g_option_context_add_group(ctx, group);
 
 	/* --help / -h are handled by us so every command gets examples */
@@ -1833,6 +2084,11 @@ main(
 		return cmd_health();
 	if (g_strcmp0(command->name, "index") == 0)
 		return cmd_index(argc > 2 ? argv[2] : "stats", argc > 3 ? argv[3] : NULL);
+	if (g_strcmp0(command->name, "saved") == 0) {
+		g_autofree gchar *text = join_args(argc, argv, 4);
+
+		return cmd_saved(argc > 2 ? argv[2] : "list", argc > 3 ? argv[3] : NULL, text);
+	}
 	if (g_strcmp0(command->name, "config") == 0)
 		return cmd_config(argc > 2 ? argv[2] : "check");
 	if (g_strcmp0(command->name, "schema") == 0)

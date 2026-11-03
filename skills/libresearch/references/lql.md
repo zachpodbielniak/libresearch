@@ -94,7 +94,7 @@ After merging and the lens, before result filters (decide), every result is chec
 
 ## Output
 
-`json`/`yaml`: the `libresearch.query/1` document: `schema`, `query`, `columns` (`[{name, type}]`), `rows`, `engines`, `confidential`, `explain`, `elapsed_ms`. Timestamps ISO 8601, Durations `"1h30m"`. `jsonl`: one row per line. `csv`: header row, NULL empty. `plain`: aligned table, the plan, or `(no rows)`. RSS is refused. `--fields`/`fields=` picks columns in order; an unknown name lists the query's columns.
+`json`/`yaml`: the `libresearch.query/1` document: `schema`, `query`, `columns` (`[{name, type}]`), `rows`, `engines`, `confidential`, `explain`, `elapsed_ms`. Timestamps ISO 8601, Durations `"1h30m"`. `jsonl`: one row per line. `csv`: header row, NULL empty. `plain`: aligned table, the plan, or `(no rows)`. `rss`: one RSS 2.0 item per row (link/guid from `url` or the first `link()`, title from `title`, description from `snippet` or `name: value` lines, `pubDate` from `published`; see [saved-queries.md](saved-queries.md)). `--fields`/`fields=` picks columns in order; an unknown name lists the query's columns.
 
 API errors: `{"error":{"code":"invalid_query"|"search_failed","message","detail","line","column"}}`; 400 query error, 422 limit, 502 search failed, 403 `lql.enabled: false`, 429 `rate_limit.query_per_minute` (10).
 

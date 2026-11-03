@@ -1,0 +1,191 @@
+#+title: Saved queries and RSS feeds
+#+description: Saving LQL queries, monitoring them as RSS feeds, RSS output for any LQL query, the saved-queries file, the routes, the CLI and the security model
+#+authors: Zach Podbielniak
+#+categories: libresearch documentation
+#+created: 2026-11-03T00:00:00-05:00
+#+updated: 2026-11-03T00:00:00-05:00
+#+version: 0.8.0
+
+* Overview
+An LQL query ([[file:lql.org][lql.org]]) can be *saved* under a name. A saved query gets an *RSS feed*: every time a feed reader polls it, libresearch runs the query again and answers RSS 2.0, one item per row. libresearch remembers which rows it has already seen, so rows that appear later come with the date they first appeared, and the feed reader shows them as new items. That turns any query into a monitor: new Sabaton lyrics on Genius, new GTK posts this week, GitHub repositories crossing a star count, Reddit posts in one subreddit.
+
+Separately, *any* LQL query now prints as RSS (=libresearch query -f rss=, =/api/v1/query?format=rss=), with the same row-to-item mapping but no history.
+
+| Surface | What it does |
+|---------+--------------|
+| =/saved= | the list of saved queries, each with Run, RSS feed, Edit and Delete, and a form to save one |
+| the *Save* link on =/query= | opens =/saved= with the query that just ran filled in |
+| =/feeds/NAME?key=KEY= | the feed: runs the query, records new rows, answers RSS |
+| =/api/v1/saved= | list, create, read and delete saved queries as JSON |
+| =libresearch saved= | the same on this machine: =list=, =add=, =show=, =run=, =feed=, =remove= |
+| =-f rss= / =format=rss= | any LQL query as RSS |
+
+* Quick start
+#+begin_src sh
+# save a query (it is planned first: a query that does not parse is refused)
+libresearch saved add -D 'Sabaton songs on Genius' sabaton \
+  'search "sabaton", engines: ["genius"] | fields song = link(title, url), artist = extra.artist'
+# saved sabaton
+# feed: http://127.0.0.1:8087/feeds/sabaton?key=4f0c9e...
+
+libresearch saved list
+libresearch saved show sabaton            # the query and its feed URL
+libresearch saved run sabaton -f csv      # run it now (history untouched)
+libresearch saved feed sabaton            # RSS on stdout; records rows not seen before
+libresearch saved remove sabaton
+#+end_src
+Subscribe to the =feed:= URL in any feed reader (elfeed in Emacs, newsboat, ...). The daemon must be running for the URL to answer; =libresearch saved feed NAME= produces the same document without it, for cron jobs or a reader that reads files.
+
+In the browser: run a query on =/query=, choose *Save* next to the row count, give it a name and save. The =/saved= page then shows its *RSS feed* link and the full URL in a read-only box to copy.
+
+* What a feed contains
+** The channel
+| Element | Value |
+|---------+-------|
+| =title= | =libresearch: NAME= |
+| =link= | =BASE/saved#saved-NAME= (the query on the =/saved= page) |
+| =description= | the query's description, or its LQL text |
+| =generator= | =libresearch VERSION= |
+
+=BASE= is =server.base_url= when set, otherwise derived from the request (the daemon) or from =server.host= and =server.port= (the CLI; a wildcard host becomes =127.0.0.1=). Set =server.base_url= when the daemon is behind a reverse proxy so the links and feed URLs are the public ones.
+
+** Items: one per row
+Rows do not have to be search results; any table works. Each row is read from its columns:
+
+| Element | Taken from |
+|---------+------------|
+| =link= | the =url= column when it is an http(s) URL, else the first =link(text, url)= value with an http(s) URL; none otherwise |
+| =title= | the =title= column (its text when it is a =link()= value), else that =link()= value's text, else the first other non-empty String column, else =Row N= |
+| =description= | the =snippet= column, else every non-NULL column as =name: value= lines (Timestamps in ISO 8601, =link()= values as their text) |
+| =guid= | the link (=isPermaLink="true"=), else =urn:sha256:= and the SHA-256 of the row's non-NULL values as compact JSON with sorted keys (=isPermaLink="false"=) |
+| =pubDate= | the =published= column when it is a Timestamp, else (saved queries only) when the row was first seen, else none |
+
+Dates are RFC 822 in UTC with English day and month names (=Tue, 03 Nov 2026 14:05:09 +0000=), whatever the locale. All text is XML-escaped; nothing from a result is ever markup in the feed.
+
+The guid is what a feed reader uses to decide what is new, so it must stay the same for the same row. A row with a link is identified by it. A row without one is identified by its values: the hash leaves NULL cells out and sorts the column names, so the guid does not change when other rows add columns or a =fields= stage reorders them. It *does* change when any of the row's own values changes (a star count, a score): such a row then counts as new. Keep volatile columns out of a monitored query (or give the row a =url=) if that is not what you want.
+
+** The history ("seen")
+Each saved query keeps a map of guid to first-seen time:
+1. A poll runs the query. Rows whose guid is not in the map are added with the current time.
+2. Rows already in the map keep their time, so their =pubDate= never moves.
+3. When the map holds more than =saved.max_seen= guids (default 1000), the oldest ones that are *not* in the current result are forgotten. A row in the current result is never forgotten, so its date stays put however long it stays in the result.
+4. The file is written only when something changed.
+
+A failed run (an engine error that fails the query, a timeout) records nothing and answers an error, so a reader keeps its old items.
+
+Replacing a saved query (=--replace=, or *Replace* on the form) keeps its name, feed key and position. If the LQL text changes, the history is cleared: the new query's rows are all new. If only the description changes, the history stays.
+
+=libresearch saved run NAME= and the *Run* link never touch the history; only feed polls (=/feeds/NAME=, =libresearch saved feed NAME=) do.
+
+* RSS for any query
+#+begin_src sh
+libresearch query -f rss 'search "fedora 44", category: NEWS | filter published >= now() - 7d'
+curl -G 'http://127.0.0.1:8087/api/v1/query' --data-urlencode 'format=rss' \
+  --data-urlencode 'q=search "gtk4" | filter site("blogs.gnome.org")'
+#+end_src
+The mapping is the one above, without first-seen dates. The channel's title is =libresearch: QUERY=; from the API its link is the =/query= page for the query. =--fields= / =fields== narrows the columns before the rows become items. An =explain= gives an empty channel. Subscribing to such a URL works too, but without the history every row that has no =published= date has no =pubDate= at all.
+
+* The saved-queries file
+** Where
+=saved.path=, by default =$XDG_DATA_HOME/libresearch/saved.yaml= (=~/.local/share/libresearch/saved.yaml=); =~/= is expanded. The daemon and the CLI read the same file: a query added with =libresearch saved add= shows on =/saved= at once, and both record the same history.
+
+** Format
+#+begin_src yaml
+# libresearch saved queries: written by libresearch; the keys are secrets.
+schema: libresearch.saved/1
+queries:
+- name: sabaton
+  query: 'search "sabaton", engines: ["genius"] | fields song = link(title, url), artist = extra.artist'
+  description: Sabaton songs on Genius
+  created: 2026-11-03T14:05:09.057810Z
+  updated: 2026-11-03T14:05:09.057810Z
+  key: 4f0c9e2a7d31b8c05e6f1a9d2c4b7e30
+  seen:
+    https://genius.com/Sabaton-primo-victoria-lyrics: 2026-11-03T14:05:12.077244Z
+#+end_src
+| Key | Meaning |
+|-----+---------|
+| =schema= | =libresearch.saved/1=; a file with another schema is refused and never rewritten |
+| =name= | 1 to 64 of =a-z=, =0-9=, =-=, =_=, starting with a letter or digit (it is a URL path segment) |
+| =query= | the LQL text, normalised as it runs (=lql:= and the pipe shorthand become a full query) |
+| =description= | optional note |
+| =created=, =updated= | ISO 8601, UTC |
+| =key= | the feed key: 128 random bits from the kernel's CSPRNG, as 32 hex digits |
+| =seen= | guid to first-seen time; =seen= in the API and =N rows seen= on the page count it |
+
+Editing by hand works while nothing else writes it: keep the schema line, valid names and a key of at least 16 characters, or the whole file is refused with an error naming the entry (=queries[N]=).
+
+** Safety
+- Every operation takes an exclusive =flock()= on =saved.yaml.lock=, reads the file, changes it and replaces it atomically (a temporary file renamed over it). Concurrent writers (the daemon serving two feeds, the CLI adding a query) never lose each other's changes, and a crash never leaves half a file.
+- The file is created mode =0600= in a =0700= directory: it holds the feed keys, and its queries can name confidential engines.
+
+* Security model
+- *The feed key is the feed's password.* Feed readers cannot send a bearer token or a cookie, so =/feeds/NAME= is protected by the =key= in its URL alone. Anyone with the URL can read the feed (and so run the query). Keep it out of public places; to revoke a URL, remove the query and save it again (it gets a new key).
+- A wrong key, a missing key and an unknown name all answer the same =404 no such feed=, so names cannot be probed. Keys are compared in constant time.
+- *Confidential queries.* A query that searches a confidential engine (a token-bearing forge, =venture=) produces a feed with those records. That is the point of the key; it also means the key must be treated like the engine's token. The rules of [[file:lql.org][lql.org]] still apply when it runs: model functions refuse confidential rows.
+- *The page and the API show the keys.* =/saved= and =/api/v1/saved= list every feed URL, so they are as sensitive as the file. On an instance others can reach, set =api.require_token= (the API) and keep the instance private.
+- *Public instances.* With =server.public: true= saved queries are off: =/saved=, =/feeds/...= and =/api/v1/saved= answer 404 and =/query= shows no Save link, because one file shared by every visitor would let each of them read, run and delete the others' queries. =saved.allow_public: true= turns them on anyway, for an instance that is public but has one owner.
+- *Forms.* The =/saved= forms carry the same CSRF token as the settings page (a =SameSite=Strict= =HttpOnly= cookie matched by a hidden field) and refuse a foreign =Origin=. =POST= and =DELETE= on =/api/v1/saved= refuse =Sec-Fetch-Site: cross-site=, and sit behind the API gate (=api.require_token=, =api.tokens=).
+- *Rate limits.* Feed polls and saves count against =rate_limit.query_per_minute= like =/query= (when rate limiting is on: =rate_limit.enabled= or =server.public=). A reader that polls many feeds from one address may need a higher limit.
+- *Cost.* Every poll runs the query: its searches (cached for =cache.ttl_search=) and any model functions. Poll at a sensible interval (an hour is plenty for most monitors), and leave =ai_*= and =decide_*= out of monitored queries unless you want to pay for them on every poll.
+
+* HTTP routes
+| Route | Method | Answers |
+|-------+--------+---------|
+| =/saved= | GET | the page; =?q=LQL= fills the form, =?edit=NAME= fills it with that query and ticks Replace |
+| =/saved= | POST | form fields =csrf=, =name=, =q=, =description=, =replace=1=: =303= to =/saved#saved-NAME=; =400= with the problem on the page (a query that does not plan, a bad or taken name), =403= without a valid CSRF token, =413= over =saved.max_queries= or =lql.max_query_chars= |
+| =/saved/NAME/delete= | POST | =csrf=: =303= to =/saved=; =403= without the token |
+| =/feeds/NAME= | GET | =?key=KEY=: =200= RSS (=application/rss+xml=); =404= for an unknown name or a wrong key; =502= when the query's searches failed, =500= for another query error |
+| =/api/v1/saved= | GET | ={schema: "libresearch.saved-list/1", queries: [...]}= |
+| =/api/v1/saved= | POST | =name=, =q=, =description=, =replace= (form or query string): =201= with the query; =400= invalid, =403= cross-site |
+| =/api/v1/saved/NAME= | GET | the query, =404= if unknown |
+| =/api/v1/saved/NAME= | DELETE | ={"deleted": NAME}=; =404= if unknown, =403= cross-site |
+
+A feed URL can also carry the ordinary search parameters (=category=, =engines=, =lang=, =safesearch=, =time_range=, =limit=, =nocache=). As with =/query=, they are the defaults of every search the query runs, and anything written in the query wins. Without them a feed uses the instance's defaults: a feed reader has no preferences cookie.
+
+The machine form of one query, from the API and =libresearch saved list --json=:
+#+begin_src json
+{
+  "name" : "sabaton",
+  "query" : "search \"sabaton\", engines: [\"genius\"] | fields song = link(title, url), artist = extra.artist",
+  "description" : "Sabaton songs on Genius",
+  "created" : "2026-11-03T14:05:09.05781Z",
+  "updated" : "2026-11-03T14:05:09.05781Z",
+  "seen" : 3,
+  "feed_url" : "https://search.example.org/feeds/sabaton?key=4f0c9e2a7d31b8c05e6f1a9d2c4b7e30"
+}
+#+end_src
+The key appears only inside =feed_url=.
+
+* The command line
+#+begin_src sh
+libresearch saved list [--json|--jsonl|--yaml]
+libresearch saved add [-D TEXT] [--replace] NAME LQL...
+libresearch saved show NAME [--json]
+libresearch saved run NAME [output and search options, as for query]
+libresearch saved feed NAME [search options]
+libresearch saved remove NAME              # also: rm
+#+end_src
+- =add= plans the query before saving it, so a typo is a usage error (exit 2) with the caret under it. The search options (=-C=, =-e=, =-t=, ...) are the planning defaults only; they are not stored. Put lasting options into the query itself (=search "x", engines: [...], time_range: "week"=).
+- =run= is =libresearch query= on the saved text, with every output format; it does not touch the history.
+- =feed= runs the query, records new rows and prints RSS, exactly as a poll of =/feeds/NAME= would.
+- =saved= works on this machine's file; with =--server= it is refused (use the server's =/api/v1/saved=).
+- Exit codes: =0= done, =1= nothing saved (=list=) or no such name, =2= usage (bad name, taken name, query that does not plan), =4= configuration (saved queries off, the file unreadable or refused), and for =run= / =feed= those of =query=.
+
+* Configuration (saved)
+| Key | Default | Meaning |
+|-----+---------+---------|
+| =saved.enabled= | =true= | serve and accept saved queries (also needs =lql.enabled=) |
+| =saved.path= | =""= | the file; empty: =$XDG_DATA_HOME/libresearch/saved.yaml= |
+| =saved.max_queries= | =100= | most saved queries (1 to 10000) |
+| =saved.max_seen= | =1000= | guids remembered per query (0 to 100000; 0 keeps every one) |
+| =saved.allow_public= | =false= | serve saved queries on a =server.public= instance |
+
+* How it works
+1. *Feeds* (=src/lql/lrs-lql-feed.c=): =lrs_lql_result_to_rss()= maps rows to items, =lrs_lql_row_guid()= gives a row's identity. =lrs_serialize_table()= uses it for =LRS_OUTPUT_FORMAT_RSS=.
+2. *Store* (=src/core/lrs-saved.c=): =lrs_saved_list()=, =lrs_saved_lookup()=, =lrs_saved_add()=, =lrs_saved_remove()= and =lrs_saved_record()= each lock, read, change and write the YAML file; =lrs_saved_feed()= renders a saved query's feed with its history; =LrsSavedQuery= is a boxed, reference-counted copy of one entry.
+3. *Web* (=clients/web/web-saved.c=): the page, the feed and the API. Saving runs the query with =explain= (asynchronously) to prove it plans, then stores it. A feed runs the query on the daemon's main loop, then records and renders.
+4. *CLI* (=clients/cli/main.c=, =cmd_saved=): the same library calls in-process.
+
+* Testing
+=tests/test-saved.c= covers names, the store (keys, modes, replace, limits, removal), refusal of foreign files, the history (stable first-seen times, pruning that keeps current rows, reset on a changed query) and the row-to-item mapping (links, =link()= titles, descriptions, hash guids that ignore other rows' columns, RFC 822 dates). =tests/test-web.c= (=/web/saved*=) covers the page, CSRF, the feed's key check, the API and the public-instance gate; =tests/test-cli.c= (=/cli/saved=) the command. Everything runs offline on the =data= source and the fake engines.

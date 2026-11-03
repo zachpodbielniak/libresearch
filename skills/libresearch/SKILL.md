@@ -16,6 +16,7 @@ libresearch is a private metasearch engine written in C on GLib/GObject. It quer
 - You need to search the web, code hosts, package registries or news, or read a page's text, and `libresearch` or a libresearchd instance is available.
 - The user mentions libresearch, `libresearch`, `libresearchd`, `/api/v1/search`, "my metasearch", or a SearXNG-compatible endpoint they host.
 - Research that needs structure: only certain sites or file types, recent results only, repositories above a star count, counts per host, a reshaped table, per-result summaries or relevance scores. That is LQL: `libresearch query`, `lql: ...`, `TEXT | filter ...`, `/api/v1/query`, the `/query` page.
+- Monitoring a query over time as an RSS feed: saved queries (`libresearch saved`, `/saved`, `/feeds/NAME`, `/api/v1/saved`).
 - Configuring, hosting, securing or troubleshooting a libresearch instance.
 - Adding or fixing an engine (YAML), a module or crispy script plugin, a theme, a bang or a lens.
 - Building, testing or changing the libresearch source tree.
@@ -59,6 +60,7 @@ libresearch is a private metasearch engine written in C on GLib/GObject. It quer
    - Model functions (`ai_summarize`, `ai_ask`, `decide_relevance`, ...) take at most `lql.max_model_rows` rows: put `limit` first. They refuse confidential searches; never route those rows to a model another way.
    - For the language itself (commands, functions, syntax, NULL, errors) use the `/lql` skill; this skill covers only libresearch's additions.
    - Check a query before running it: `lql --check --environment-command 'libresearch query --describe' 'LQL'` (exit 2 with a caret under the problem). Editors: `lql-language-server --environment-command 'libresearch query --describe'` (references/lql.md, "Editing").
+   - To monitor a query over time, save it and subscribe to its RSS feed: `libresearch saved add NAME 'LQL'` prints the feed URL; new rows arrive as new items. Read [references/saved-queries.md](references/saved-queries.md). Any query also prints as RSS with `-f rss`.
 
 3. **Over HTTP**, use the REST API ([references/api.md](references/api.md)):
    ```bash

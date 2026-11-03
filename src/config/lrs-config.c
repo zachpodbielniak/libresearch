@@ -113,6 +113,18 @@ static const LrsConfigKey schema[] = {
 	{ "lql.timeout_ms", LRS_CONFIG_TYPE_INT, "30000", 1000, 600000, NULL,
 	  "Wall-clock limit for one LQL query", LRS_CONFIG_KEY_NONE },
 
+	/* saved */
+	{ "saved.enabled", LRS_CONFIG_TYPE_BOOL, "true", 0, 0, NULL,
+	  "Saved LQL queries and their RSS feeds (/saved, /feeds/NAME, /api/v1/saved, libresearch saved)", LRS_CONFIG_KEY_NONE },
+	{ "saved.path", LRS_CONFIG_TYPE_STRING, "", 0, 0, NULL,
+	  "The saved-queries file; empty uses $XDG_DATA_HOME/libresearch/saved.yaml", LRS_CONFIG_KEY_NONE },
+	{ "saved.max_queries", LRS_CONFIG_TYPE_INT, "100", 1, 10000, NULL,
+	  "Most saved queries", LRS_CONFIG_KEY_NONE },
+	{ "saved.max_seen", LRS_CONFIG_TYPE_INT, "1000", 0, 100000, NULL,
+	  "Rows remembered per saved query for its feed (first-seen dates); 0 keeps every row", LRS_CONFIG_KEY_NONE },
+	{ "saved.allow_public", LRS_CONFIG_TYPE_BOOL, "false", 0, 0, NULL,
+	  "Serve saved queries on a server.public instance (one list shared by every visitor)", LRS_CONFIG_KEY_NONE },
+
 	/* rate_limit */
 	{ "rate_limit.enabled", LRS_CONFIG_TYPE_BOOL, "false", 0, 0, NULL,
 	  "Per-client rate limiting (always on when server.public is true)", LRS_CONFIG_KEY_NONE },

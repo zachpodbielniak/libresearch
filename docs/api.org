@@ -3,8 +3,8 @@
 #+authors: Zach Podbielniak
 #+categories: libresearch documentation
 #+created: 2026-10-28T00:00:00-04:00
-#+updated: 2026-11-01T00:00:00-04:00
-#+version: 0.6.3
+#+updated: 2026-11-03T00:00:00-05:00
+#+version: 0.8.0
 
 * Overview
 =libresearchd= serves a versioned REST API under =/api/v1=, a SearXNG-compatible endpoint at =/search?format=json=, and the HTML interface. The machine-readable description is =GET /api/v1/openapi.yaml= (OpenAPI 3.1).
@@ -113,7 +113,7 @@ Runs an LQL query ([[file:lql.org][lql.org]]) and answers its rows. The query is
 |----------------+------------------------------------------------------------------------|
 | =q= (required) | the LQL text, at most =lql.max_query_chars= (4096)                     |
 | =explain=      | =1= (also =true=, =on=): plan the query without running it; the document's =explain= holds the plan and =rows= is empty |
-| =format=       | =json= (default), =jsonl=, =yaml=, =csv=, =plain=; =rss= is refused (=400=) |
+| =format=       | =json= (default), =jsonl=, =yaml=, =csv=, =rss=, =plain=              |
 | =fields=       | comma-separated column names to keep, in order; an unknown name is a =400= that lists the query's columns |
 | =category=, =engines=, =lang=, =safesearch=, =time_range=, =nocache= | as for =/api/v1/search=: the *defaults* of every =search= in the query; a parameter written in the query wins. =page= and =limit= are accepted the same way |
 The visitor's settings cookie (language, safe search, disabled engines) also supplies defaults, and the instance's lens applies to every search.
@@ -146,7 +146,7 @@ The document (=libresearch.query/1=):
 | =confidential= | =true= when any search touched a confidential engine; model functions refused to run then    |
 | =explain=      | the plan as text with =explain=1=, else =null=                                               |
 | =elapsed_ms=   | the query's wall time                                                                        |
-=jsonl= prints one row object per line, =csv= a header row and the rows (NULL empty, Arrays and Records as LQL text), =plain= an aligned table (or the plan, or =(no rows)=), =yaml= the document.
+=jsonl= prints one row object per line, =csv= a header row and the rows (NULL empty, Arrays and Records as LQL text), =plain= an aligned table (or the plan, or =(no rows)=), =yaml= the document, and =rss= an RSS 2.0 channel with one item per row (=application/rss+xml=; the channel links to the =/query= page; the row-to-item mapping is in [[file:saved-queries.org][saved-queries.org]]). To monitor a query over time, save it: a saved query's feed remembers when each row first appeared.
 
 Errors carry the position and a caret excerpt:
 #+begin_src json
@@ -163,6 +163,21 @@ Errors carry the position and a caret excerpt:
 | 403  | =forbidden=       | =lql.enabled= is =false=                                                     |
 | 429  | =rate_limited=    | over =rate_limit.query_per_minute=                                           |
 =line= and =column= are =null= when the error has no position. Partial engine failure is still =200=: inspect =engines[].state=.
+
+** /api/v1/saved: saved queries
+Saved LQL queries and their RSS feeds; the whole feature is described in [[file:saved-queries.org][saved-queries.org]]. Off (=404 not_found=) when =saved.enabled= or =lql.enabled= is false, and on a =server.public= instance without =saved.allow_public=.
+| Method and path | Parameters | Answers |
+|-----------------+------------+---------|
+| =GET /api/v1/saved= | | =200= ={schema: "libresearch.saved-list/1", queries: [...]}= |
+| =POST /api/v1/saved= | =name=, =q=, =description=, =replace=1= (form or query string) | =201= the query; =400= a bad name, a taken name or a query that does not plan; =413= over =saved.max_queries= or =lql.max_query_chars=; =403= with =Sec-Fetch-Site: cross-site= |
+| =GET /api/v1/saved/NAME= | | =200= the query; =404= unknown |
+| =DELETE /api/v1/saved/NAME= | | =200= ={"deleted": NAME}=; =404= unknown; =403= cross-site |
+Each query is ={name, query, description, created, updated, seen, feed_url}=: =seen= counts the rows in its history and =feed_url= is the absolute =/feeds/NAME?key=KEY= URL (the key appears nowhere else). These endpoints show every feed key, so on an instance others can reach set =api.require_token=.
+#+begin_src sh
+curl -d name=gtk-week --data-urlencode 'q=gtk4 | filter published >= now() - 7d' "$S/api/v1/saved"
+curl "$S/api/v1/saved" | jq -r '.queries[] | "\(.name) \(.feed_url)"'
+curl -X DELETE "$S/api/v1/saved/gtk-week"
+#+end_src
 
 ** GET /api/v1/infobox?q=
 Instant answers only; the same document with empty =results= and =engines=.
@@ -212,6 +227,8 @@ Another libresearch (or SearXNG) instance can also be used as an engine; see the
 | =/autocomplete=   | suggestion list fragment (htmx)                               |
 | =/help=           | how to use and configure the instance: bangs, engines per category, instant answers, themes, API/CLI examples, all rendered live from this instance; linked from the top bar and footer |
 | =/settings=       | preferences (GET form, POST save with CSRF token)              |
+| =/saved=          | saved LQL queries with their RSS feed links; POST saves one, =/saved/NAME/delete= removes one (CSRF token); off on =server.public= without =saved.allow_public= ([[file:saved-queries.org][saved-queries.org]]) |
+| =/feeds/NAME?key=KEY= | a saved query's RSS feed: runs it, records rows not seen before; =404= for an unknown name or a wrong key; rate limited by =rate_limit.query_per_minute= |
 | =/proxy?url== | image proxy (SSRF-guarded, =image/*= only; images cached for =cache.ttl_media=, failures for =cache.ttl_media_miss= with a matching =Cache-Control=) |
 | =/opensearch.xml= | browser search-engine description                              |
 | =/static/…=       | stylesheet, themes, scripts; pages link them as =?v=TOKEN= (cached for a year, =immutable=), other URLs are =no-cache= |

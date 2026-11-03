@@ -767,3 +767,15 @@ code.lql-code { background: var(--mantle); padding: 0.1rem 0.4rem; border-radius
 .lql-keys kbd { font-family: var(--lql-font); font-size: 0.75rem; padding: 0 0.3rem; border: 1px solid var(--surface1); border-radius: 0.25rem; }
 .help .examples .example code.lql-code { background: transparent; padding: 0; }
 .lql-cheats code.lql-code { background: transparent; padding: 0; }
+
+/* saved queries (/saved) and the Save link on /query */
+.lql-save { margin-left: auto; }
+.saved-query { padding: 0.9rem 1rem; margin-bottom: 0.9rem; border: 1px solid var(--surface0); border-radius: 0.6rem; }
+.saved-query h3 { margin: 0 0 0.3rem; font-family: var(--lql-font); }
+.saved-query pre.lql-code { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0.4rem 0; }
+.saved-actions { display: flex; flex-wrap: wrap; gap: 0.4rem; align-items: center; margin: 0.5rem 0; }
+.saved-actions form { display: inline; margin: 0; }
+.saved-feed-url { width: 100%; font-family: var(--lql-font); font-size: 0.78rem; color: var(--subtext0); }
+.saved-form { display: grid; gap: 0.35rem; max-width: 48rem; }
+.saved-form textarea { font-family: var(--lql-font); }
+.saved-form small { color: var(--overlay1); }

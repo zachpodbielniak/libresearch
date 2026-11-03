@@ -22,7 +22,8 @@
  *   elapsed_ms    wall time
  *
  * JSON Lines prints one row object per line, YAML the document, CSV the
- * rows (lql_table_to_csv) and plain text an aligned table.
+ * rows (lql_table_to_csv), RSS one item per row (lrs-lql-feed.c) and plain
+ * text an aligned table.
  */
 
 /**
@@ -376,13 +377,14 @@ lrs_lql_result_from_json(
  * lrs_serialize_table:
  * @self: a result
  * @text: (nullable): the query text that ran
- * @format: the output format; RSS is refused
+ * @format: the output format
  * @fields: (nullable) (array zero-terminated=1): columns to print, in order
  * @error: return location for a #GError
  *
  * Renders an LQL result. Plain text is an aligned table (or the plan, for
  * an explain), CSV is RFC 4180 with a header row, JSON Lines one row object
- * per line, and JSON/YAML the "libresearch.query/1" document.
+ * per line, JSON/YAML the "libresearch.query/1" document, and RSS a
+ * channel with one item per row (lrs_lql_result_to_rss()).
  *
  * Returns: (transfer full) (nullable): the text
  */
@@ -412,10 +414,19 @@ lrs_serialize_table(
 		out = lrs_json_to_string(node, TRUE);
 		return g_strconcat(out, "\n", NULL);
 	}
-	case LRS_OUTPUT_FORMAT_RSS:
-		g_set_error_literal(error, LRS_ERROR, LRS_ERROR_INVALID_ARGUMENT,
-		                    "RSS is for searches; a query prints json, jsonl, yaml, csv or plain");
-		return NULL;
+	case LRS_OUTPUT_FORMAT_RSS: {
+		/* every row an item (lrs-lql-feed.c); @fields narrows the rows first */
+		g_autoptr(LrsLqlResult) narrowed = NULL;
+		g_autofree gchar *title = g_strdup_printf("libresearch: %s", text != NULL ? text : "query");
+
+		if (self->table == NULL || fields == NULL || fields[0] == NULL)
+			return lrs_lql_result_to_rss(self, title, NULL, NULL, NULL);
+		narrowed = lrs_lql_result_new();
+		narrowed->table = project_table(self->table, fields, error);
+		if (narrowed->table == NULL)
+			return NULL;
+		return lrs_lql_result_to_rss(narrowed, title, NULL, NULL, NULL);
+	}
 	default:
 		break;
 	}

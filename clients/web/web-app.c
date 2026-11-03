@@ -252,8 +252,11 @@ rate_middleware(
 		next(context, next_data);
 		return;
 	}
-	if (g_strcmp0(path, "/query") == 0 || g_strcmp0(path, "/api/v1/query") == 0)
-		limiter = app->limit_query; /* a query may run several searches and model calls */
+	if (g_strcmp0(path, "/query") == 0 || g_strcmp0(path, "/api/v1/query") == 0 ||
+	    g_str_has_prefix(path, "/feeds/") ||
+	    ((g_strcmp0(path, "/saved") == 0 || g_strcmp0(path, "/api/v1/saved") == 0) &&
+	     htmx_request_get_method(request) == HTMX_METHOD_POST))
+		limiter = app->limit_query; /* a query (or a feed, or a save) may run searches and model calls */
 	else if (is_api_request(request))
 		limiter = app->limit_api;
 	else if (g_strcmp0(path, "/search") == 0 || g_strcmp0(path, "/autocomplete") == 0)
@@ -358,6 +361,7 @@ web_app_new(
 	router = htmx_server_get_router(app->server);
 	web_static_register(app, router);
 	web_query_register(app, router);   /* before the API's catch-all */
+	web_saved_register(app, router);   /* so is /api/v1/saved */
 	web_api_register(app, router);
 	web_proxy_register(app, router);
 	web_pages_register(app, router);

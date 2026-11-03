@@ -157,7 +157,7 @@ web_page_topbar(
 	g_string_append_printf(out, "<header class=\"topbar\"><a class=\"brand\" href=\"/\">%s"
 	                       "<span>libre<span class=\"dot\">search</span></span></a>", logo_svg);
 	search_form(out, prefs, value, category, FALSE);
-	g_string_append(out, "<nav class=\"toplinks\"><a href=\"/help\">Help</a><a href=\"/settings\">Settings</a></nav></header>\n");
+	g_string_append(out, "<nav class=\"toplinks\"><a href=\"/saved\">Saved</a><a href=\"/help\">Help</a><a href=\"/settings\">Settings</a></nav></header>\n");
 }
 
 static void
@@ -997,6 +997,57 @@ origin_allowed(
 	origin_host = lrs_url_get_host(origin);
 	base_host = lrs_url_get_host(base);
 	return origin_host != NULL && g_strcmp0(origin_host, base_host) == 0;
+}
+
+/**
+ * web_csrf_token:
+ * @app: the application
+ * @request: the request rendering a form
+ * @out_set_cookie: (out) (transfer full) (nullable): a Set-Cookie header
+ *   to send with the page, or %NULL when the visitor's cookie is current
+ *
+ * The CSRF token for a form that POSTs back here: the visitor's
+ * "lrs_csrf" cookie when it holds one, else a new random token (and the
+ * cookie that carries it, SameSite=Strict, HttpOnly). Put it in a hidden
+ * "csrf" field and check the POST with web_form_trusted().
+ *
+ * Returns: (transfer full): the token, 48 hex digits
+ */
+gchar *
+web_csrf_token(
+	WebApp       *app,
+	HtmxRequest  *request,
+	gchar       **out_set_cookie
+){
+	const gchar *existing = web_cookie(request, CSRF_COOKIE);
+
+	*out_set_cookie = NULL;
+	if (existing != NULL && strlen(existing) == 48)
+		return g_strdup(existing);
+	{
+		gchar *csrf = random_token();
+
+		*out_set_cookie = cookie_header(app, CSRF_COOKIE, csrf, 86400 * 7, HTMX_COOKIE_SAME_SITE_STRICT);
+		return csrf;
+	}
+}
+
+/**
+ * web_form_trusted:
+ * @app: the application
+ * @request: a POST from one of our forms
+ *
+ * Returns: whether the POST carries the visitor's CSRF token (the "csrf"
+ *   field equals the "lrs_csrf" cookie) and, when the browser sent an
+ *   Origin, comes from this site
+ */
+gboolean
+web_form_trusted(
+	WebApp       *app,
+	HtmxRequest  *request
+){
+	return tokens_equal(htmx_request_get_form_value(request, "csrf"), web_cookie(request, CSRF_COOKIE)) &&
+	       origin_allowed(app, request);
 }
 
 static HtmxResponse *

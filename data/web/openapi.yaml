@@ -131,6 +131,18 @@ components:
         confidential: { type: boolean, description: A search touched a confidential engine }
         explain: { type: [string, "null"], description: The plan when explain=1 }
         elapsed_ms: { type: integer }
+    SavedQuery:
+      description: A saved LQL query; the feed key appears only inside feed_url
+      type: object
+      required: [name, query, description, created, updated, seen, feed_url]
+      properties:
+        name: { type: string }
+        query: { type: string, description: The LQL text, normalised }
+        description: { type: [string, "null"] }
+        created: { type: string, format: date-time }
+        updated: { type: string, format: date-time }
+        seen: { type: integer, description: Rows in the feed history }
+        feed_url: { type: [string, "null"], description: "BASE/feeds/NAME?key=KEY" }
     FetchResponse:
       description: The libresearch.fetch/1 document
       type: object
@@ -209,7 +221,7 @@ paths:
           description: The LQL query (at most lql.max_query_chars)
           schema: { type: string }
         - { name: explain, in: query, description: Plan the query without running it, schema: { type: string, enum: ["1", "true", "on"] } }
-        - { name: format, in: query, schema: { type: string, enum: [json, jsonl, yaml, csv, plain], default: json } }
+        - { name: format, in: query, description: "rss: one RSS 2.0 item per row (docs/saved-queries.org)", schema: { type: string, enum: [json, jsonl, yaml, csv, rss, plain], default: json } }
         - { name: fields, in: query, description: Comma-separated column names to keep, in order, schema: { type: string, example: "url,title" } }
         - { name: category, in: query, schema: { type: string, enum: [web, images, videos, news, code] } }
         - { name: engines, in: query, description: Comma-separated engine ids, schema: { type: string } }
@@ -225,6 +237,8 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/QueryResponse" }
+            application/rss+xml:
+              schema: { type: string }
         "400":
           description: invalid_query (with position), or invalid_argument (missing q, bad format or field)
           content:
@@ -247,6 +261,72 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/QueryError" }
+  /api/v1/saved:
+    get:
+      summary: Saved LQL queries with their feed URLs (docs/saved-queries.org)
+      responses:
+        "200":
+          description: The libresearch.saved-list/1 document
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  schema: { const: libresearch.saved-list/1 }
+                  queries: { type: array, items: { $ref: "#/components/schemas/SavedQuery" } }
+        "404": { $ref: "#/components/responses/Error" }
+    post:
+      summary: Save an LQL query (planned first; it must parse)
+      parameters:
+        - { name: name, in: query, required: true, description: "1 to 64 of a-z, 0-9, - and _ (also as a form field)", schema: { type: string, pattern: "^[a-z0-9][a-z0-9_-]{0,63}$" } }
+        - { name: q, in: query, required: true, description: The LQL query (also as a form field), schema: { type: string } }
+        - { name: description, in: query, schema: { type: string } }
+        - { name: replace, in: query, description: Replace a query of the same name (keeps its feed key), schema: { type: string, enum: ["1", "true", "on"] } }
+      responses:
+        "201":
+          description: The saved query
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SavedQuery" }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "413": { $ref: "#/components/responses/Error" }
+  /api/v1/saved/{name}:
+    parameters:
+      - { name: name, in: path, required: true, schema: { type: string } }
+    get:
+      summary: One saved query
+      responses:
+        "200":
+          description: The saved query
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SavedQuery" }
+        "404": { $ref: "#/components/responses/Error" }
+    delete:
+      summary: Remove a saved query and its feed
+      responses:
+        "200":
+          description: Removed
+          content:
+            application/json:
+              schema: { type: object, properties: { deleted: { type: string } } }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /feeds/{name}:
+    get:
+      summary: A saved query's RSS feed (runs it; rows not seen before are dated now)
+      parameters:
+        - { name: name, in: path, required: true, schema: { type: string } }
+        - { name: key, in: query, required: true, description: The feed key from feed_url, schema: { type: string } }
+      responses:
+        "200":
+          description: RSS 2.0
+          content:
+            application/rss+xml:
+              schema: { type: string }
+        "404": { description: Unknown name or wrong key (the same answer) }
+        "502": { description: The query's searches failed }
   /api/v1/infobox:
     get:
       summary: Instant answers only (calculator, conversions, Wikipedia, ...)

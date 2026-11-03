@@ -95,6 +95,18 @@ lql:
   # Wall-clock limit for one LQL query
   timeout_ms: 30000
 
+saved:
+  # Saved LQL queries and their RSS feeds (/saved, /feeds/NAME, /api/v1/saved, libresearch saved)
+  enabled: true
+  # The saved-queries file; empty uses $XDG_DATA_HOME/libresearch/saved.yaml
+  path: ""
+  # Most saved queries
+  max_queries: 100
+  # Rows remembered per saved query for its feed (first-seen dates); 0 keeps every row
+  max_seen: 1000
+  # Serve saved queries on a server.public instance (one list shared by every visitor)
+  allow_public: false
+
 rate_limit:
   # Per-client rate limiting (always on when server.public is true)
   enabled: false

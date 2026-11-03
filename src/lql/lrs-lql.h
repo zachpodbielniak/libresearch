@@ -215,6 +215,21 @@ lrs_serialize_table(
 	GError              **error
 );
 
+gchar *
+lrs_lql_row_guid(
+	LqlTable   *table,
+	LqlRecord  *row
+);
+
+gchar *
+lrs_lql_result_to_rss(
+	const LrsLqlResult  *self,
+	const gchar         *title,
+	const gchar         *link,
+	const gchar         *description,
+	GHashTable          *first_seen
+);
+
 G_DEFINE_AUTOPTR_CLEANUP_FUNC(LrsLqlResult, lrs_lql_result_unref)
 
 G_END_DECLS

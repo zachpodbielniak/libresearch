@@ -46,7 +46,9 @@ Base: `http://127.0.0.1:8087` by default. OpenAPI 3.1: `GET /api/v1/openapi.yaml
 
 ### /api/v1/query parameters
 
-`q` (required, ≤ `lql.max_query_chars`; shorthand and `lql:` accepted), `explain=1` (plan only, in `explain`), `format` (`json` `jsonl` `yaml` `csv` `plain`; no `rss`), `fields` (column names, in order). `category`, `engines`, `lang`, `safesearch`, `time_range`, `nocache` (and `page`, `limit`) are defaults for every `search` in the query. Document: `schema`, `query`, `columns` `[{name,type}]`, `rows`, `engines`, `confidential`, `explain`, `elapsed_ms`. Errors: `{"error":{"code":"invalid_query"|"search_failed","message","detail","line","column"}}` — 400 query error, 422 over a limit, 502 a search failed; 403 when `lql.enabled` is false; 429 over `rate_limit.query_per_minute` (10). `/query` is the HTML page.
+`q` (required, ≤ `lql.max_query_chars`; shorthand and `lql:` accepted), `explain=1` (plan only, in `explain`), `format` (`json` `jsonl` `yaml` `csv` `rss` `plain`), `fields` (column names, in order). `category`, `engines`, `lang`, `safesearch`, `time_range`, `nocache` (and `page`, `limit`) are defaults for every `search` in the query. Document: `schema`, `query`, `columns` `[{name,type}]`, `rows`, `engines`, `confidential`, `explain`, `elapsed_ms`. Errors: `{"error":{"code":"invalid_query"|"search_failed","message","detail","line","column"}}` — 400 query error, 422 over a limit, 502 a search failed; 403 when `lql.enabled` is false; 429 over `rate_limit.query_per_minute` (10). `/query` is the HTML page.
+
+Saved queries ([saved-queries.md](saved-queries.md)): `GET /api/v1/saved` (`{schema: "libresearch.saved-list/1", queries: [{name, query, description, created, updated, seen, feed_url}]}`), `POST /api/v1/saved` (`name`, `q`, `description`, `replace=1`; 201, the query is planned first), `GET`/`DELETE /api/v1/saved/NAME`. The feed is `GET /feeds/NAME?key=KEY` (RSS; 404 for a wrong key or name). Off on `server.public` without `saved.allow_public`.
 
 ## Error codes
 

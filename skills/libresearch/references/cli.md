@@ -17,7 +17,7 @@
 
 | Option | Meaning |
 |---|---|
-| `-f, --format` | `plain` (default), `json`, `jsonl`, `yaml`, `csv`, `rss` |
+| `-f, --format` | `plain` (default), `json`, `jsonl`, `yaml`, `csv`, `rss` (also for `query`: one item per row) |
 | `-j`/`--json`, `--jsonl`, `-y`/`--yaml`, `--plain` | shorthands |
 | `--fields LIST` | `url,title,snippet,engines,score,position,category,thumbnail,image,published,author,extra` |
 
@@ -113,3 +113,18 @@ libresearch query --explain 'search "rust async" | filter not site("reddit.com")
 libresearch query -f jsonl 'search "yaml parser", category: CODE | filter extra.stars > 100 | fields title, url'
 libresearch search 'gobject signals | filter site("docs.gtk.org")'
 ```
+
+## saved
+
+Saved LQL queries and their RSS feeds, in this machine's `saved.path` (shared with libresearchd); see [saved-queries.md](saved-queries.md).
+
+```bash
+libresearch saved add [-D TEXT] [--replace] NAME 'LQL'   # planned first; prints the feed URL
+libresearch saved list [--json]                          # names, rows seen, queries (json: feed_url)
+libresearch saved show NAME                              # the query and its feed URL
+libresearch saved run NAME [-f csv|json|...]             # like query; history untouched
+libresearch saved feed NAME                              # RSS; records rows not seen before
+libresearch saved remove NAME
+```
+
+Exit 1 nothing saved / unknown name, 2 usage (bad or taken name, query that does not plan), 4 saved queries off or file unreadable. Refused with `--server` (use `/api/v1/saved`).
