@@ -4,7 +4,7 @@
 #+categories: libresearch documentation
 #+created: 2026-11-04T00:00:00-05:00
 #+updated: 2026-11-04T00:00:00-05:00
-#+version: 0.9.0
+#+version: 0.9.1
 
 * Overview
 Research mode answers a question from the web with every statement cited, like a hosted answer engine but running on your own machine with your own model. One /run/:
@@ -64,7 +64,7 @@ From the ranked results the run takes =pages= sources (=modules.research.pages=,
 A deep run then gives the follow-up searches up to =pages= more sources, shared among the searches that answered, under the same caps.
 
 ** Reading
-Sources are read =concurrency= at a time (4). For each, the personal index is asked first (when the =index= module is active and =cache_max_age= is not -1): a copy saved within =cache_max_age= seconds (a week) is used as is and marked /from index/. Otherwise the page is fetched through the SSRF guard ([[file:security.org][security.org]]): public addresses only, every redirect checked, =safe_fetch.max_bytes= and =timeout_ms= enforced, and the readable text extracted. Pages read this way are saved to the index as usual (its =auto_save=). A page that cannot be read (an error, a block, not HTML or text) keeps its search snippet and is marked /snippet only/. At most =page_chars= characters (12 000) of each page are kept.
+Sources are read =concurrency= at a time (4). For each, the personal index is asked first (when the =index= module is active and =cache_max_age= is not -1): a copy saved within =cache_max_age= seconds (a week) is used as is and marked /from index/. Otherwise the page is fetched through the SSRF guard ([[file:security.org][security.org]]): public addresses only, every redirect checked, =safe_fetch.max_bytes= and =timeout_ms= enforced, and the readable text extracted. Pages read this way are saved to the index as usual (its =auto_save=). A page that is gone or unreachable (an error status, a timeout, a refused connection) is read from its newest Wayback Machine copy when =archive_fallback= is on (the default; =archive.wayback_url= and =archive.availability_url= say where), exactly as =libresearch fetch --archive= does: such a source is marked /Wayback copy/, keeps its original URL for citations, and carries the copy's address in =archive_url=. A page that cannot be read at all (an error, a block, not HTML or text) keeps its search snippet and is marked /snippet only/. At most =page_chars= characters (12 000) of each page are kept.
 
 ** Planning (deep runs)
 The model gets the question and the first eight results (title, URL, snippet) and answers with a JSON array of search queries, of which the first =deep_queries= (3) new ones run. A planning failure only makes the run shallow; it is logged.
@@ -106,12 +106,40 @@ The check makes no claim about whether a cited page supports the sentence; it gu
 | =max_busy=       | 2              | runs at once, every surface together                              |
 | =ttl=            | 3600           | seconds a web run is kept for its page                            |
 | =max_runs=       | 50             | web runs kept (the least recently used goes first)                |
+| =max_turns=      | 20             | follow-up questions per web run (0 to 200; 0: none)               |
+| =archive_fallback= | true         | read a dead page from its newest Wayback Machine copy             |
+| =local_only=     | false          | refuse providers that would send anything off this network ([[*Local only][Local only]]) |
 Unknown keys are refused when the module is configured, as are =pages= above =max_pages= and out-of-range values; =libresearch modules= shows the error. The commented block in =data/default-config.yaml= lists every key and is tested to be accepted.
 
 Elsewhere: =saved.research_min_interval= (21600 seconds) is how long a saved research query's feed serves its last answer before it researches again (see [[*Saved queries and feeds][Saved queries and feeds]]).
 
+* Follow-up questions
+Once an answer is written, the web page offers a question box under it: *Ask a follow-up about these sources*. A follow-up does not search again. The model gets the whole conversation, which is the numbered sources with their text, the answer, any earlier follow-ups and then the new question, under the same instructions. It therefore answers from the same pages and cites them the same way. Its answer streams into the page under the question, and the citation check runs on it too: a citation of a source that does not exist is removed.
+- One follow-up at a time; up to =max_turns= (20) per run, then the box gives way to a note. =max_turns: 0= turns follow-ups off.
+- Each counts against =per_minute= (per client) and =max_busy= (in total), like a run.
+- Follow-ups live with the web run (=ttl=, =max_runs=). Exports include them: org and Markdown as =Follow-up: QUESTION= sections after the sources, JSON and YAML in =followups[]= (=question=, =answer=, =dropped_citations=), and LQL-shaped exports as rows of =kind= ="followup"= (the question in =title=, the answer in =text=).
+- They are a web-page feature: the CLI, the API, LQL and feeds produce one answer per run.
+| Action               | Method | Parameters        | Answers                                                      |
+|----------------------+--------+-------------------+--------------------------------------------------------------|
+| =/x/research/ask=    | POST   | =r=, =message=    | the run's fragment, polling until the follow-up is written; 400 empty or over 2000 characters, 404 unknown run, 405 not POST, 409 the answer or a follow-up is still being written, 429 =max_turns= or =per_minute=, 503 =max_busy= |
+
+* Local only
+=local_only: true= (in =modules.research=, and the same key in =modules.ai=) is a promise that nothing the model is sent leaves your machine or your own network. The module refuses to activate, with the reason in =libresearch modules=, unless all of these hold:
+- the provider is an HTTP client libresearch can check: =ollama=, =openai-compatible= or =openai= pointed somewhere else. Hosted APIs (Claude, Gemini, Grok) and every agent CLI (claude-code, opencode, codex, ...) are refused;
+- its base URL (ai-glib's, including =OLLAMA_HOST=) is =localhost=, =*.localhost=, or a host whose every address is loopback or private (RFC 1918, ULA, link-local, CGNAT such as Tailscale). A name is resolved once, at activation;
+- the model is not an Ollama cloud model (=...:cloud=, =...-cloud=), which Ollama forwards to its hosted service.
+#+begin_src yaml
+modules:
+  research:
+    enabled: true
+    provider: ollama
+    model: gemma4:12b
+    local_only: true        # refuse anything that would send page text off this network
+#+end_src
+It does not cover the searches and page fetches themselves: those go to the engines and sites as for any search. It is checked at activation, so it also holds after a config reload.
+
 * The web page: /research
-=/research= shows a question box (=?q== prefills it, and the results page links here) and a /deep/ switch. Nothing runs until the visitor presses *Research*: the form posts to the module's =/x/research/start=, and the fragment it returns polls =/x/research/poll= every 900 ms while the run works, showing the phase ("Reading pages: 3 of 6"), the follow-up searches of a deep run, the answer as it streams in, and the sources with their marks (page read, read from the personal index, snippet only, not cited). When done it shows the model, the time, the number of citations removed, and downloads as org, Markdown and JSON (=/x/research/export?r=ID&format=org|markdown|json|yaml|text=).
+=/research= shows a question box (=?q== prefills it, and the results page links here) and a /deep/ switch. Nothing runs until the visitor presses *Research*: the form posts to the module's =/x/research/start=, and the fragment it returns polls =/x/research/poll= every 900 ms while the run works, showing the phase ("Reading pages: 3 of 6"), the follow-up searches of a deep run, the answer as it streams in, and the sources with their marks (page read, read from the personal index, snippet only, not cited). When done it shows the model, the time, the number of citations removed, the follow-up box ([[*Follow-up questions][Follow-up questions]]), and downloads as org, Markdown and JSON (=/x/research/export?r=ID&format=org|markdown|json|yaml|text=).
 
 The answer is rendered from the model's Markdown with a small, escaping renderer (the ai module's): no HTML from the model or the pages reaches the page, citations link to their source (http(s) only), and Markdown links are allowed to http(s) URLs only.
 
@@ -133,15 +161,16 @@ libresearch --server http://127.0.0.1:8087 research 'what is LQL'
 | =-d=, =--deep=    | run follow-up searches the model writes                           |
 | =-P=, =--pages N= | pages to read (default =pages=, up to =max_pages=)                |
 | =-f FORMAT=       | =text= (default), =markdown=, =org=, =json= or =yaml= (=--json=, =--yaml= too) |
+| =--progress=      | progress lines on stderr even when it is not a terminal (editors, pipes) |
 | search options    | =-C=, =-e=, =-t=, =-l=, ... shape the searches as for =search=     |
-Progress goes to stderr ("research: reading pages 2/6") when stderr is a terminal and =--quiet= is not given; the answer goes to stdout when it is complete. With =--server= (or =LIBRESEARCH_SERVER=) the server researches and the answer is written out locally, so every format works remotely too. =org=, =markdown= and =text= are research formats only; other commands refuse them.
+Progress goes to stderr ("research: reading pages 2/6") when stderr is a terminal or =--progress= is given, and =--quiet= is not; the answer goes to stdout when it is complete. With =--server= (or =LIBRESEARCH_SERVER=) the server researches and the answer is written out locally, so every format works remotely too. =org=, =markdown= and =text= are research formats only; other commands refuse them.
 
 Exit codes: 0 an answer, 2 usage, 4 the module is not loaded or active, 5 the search, a fetch or the model failed.
 
 ** Formats
-- =text=: the question, the answer, then =[n] title= and its URL per source, "(not cited)" where so.
+- =text=: the question, the answer, then =[n] title= and its URL per source, "(not cited)" where so and "read from ARCHIVE_URL" for a Wayback copy.
 - =markdown=: =# question=, the answer with =[n]= linked (=[[1]](url)=), =## Sources= as a numbered list.
-- =org=: a file that drops straight into a notes repository: a header with =#+title:=, =#+description:=, =#+authors:= (libresearch and the model), =#+categories: research=, =#+created:= and =#+updated:= (ISO 8601 with the offset) and =#+version:=; =* Answer= with the Markdown turned into org (headings from =**= down, =*bold*=, =~code~=, source blocks, rules), citations as =[[url][n]]=; =* Sources= with =[[url][title]]= links; and =* Searches= for a deep run.
+- =org=: a file that drops straight into a notes repository: a header with =#+title:=, =#+description:=, =#+authors:= (libresearch and the model), =#+categories: research=, =#+created:= and =#+updated:= (ISO 8601 with the offset) and =#+version:=; =* Answer= with the Markdown turned into org (headings from =**= down, =*bold*=, =~code~=, source blocks, rules), citations as =[[url][n]]=; =* Sources= with =[[url][title]]= links (and =[[archive_url][archived copy]]= for a Wayback copy); =* Searches= for a deep run; and =* Follow-up: QUESTION= sections for follow-ups asked on the web page.
 - =json= / =yaml=: the =libresearch.research/1= document (below).
 
 * Emacs and cmacs
@@ -329,8 +358,9 @@ The JSON document:
   "sources": [
     { "n": 1, "title": "GObject.Object.add_toggle_ref", "url": "https://docs.gtk.org/gobject/method.Object.add_toggle_ref.html",
       "host": "docs.gtk.org", "excerpt": "...", "query": "what are GObject toggle references used for",
-      "read": true, "from_index": false, "cited": true, "engines": ["duckduckgo"] }
-  ]
+      "read": true, "from_index": false, "archive_url": null, "cited": true, "engines": ["duckduckgo"] }
+  ],
+  "followups": []
 }
 #+end_src
 Errors use the API's error document: 400 =invalid_argument= (missing =q=, bad =pages= or =format=), 403 =research_failed= for a confidential search, 404 =not_found= when the module is not active, 502 =research_failed= when the search or the model failed, 503 when =max_busy= runs are already going, 504 =timeout= when the LQL time limit ran out. The route is rate limited like =/api/v1/query= (=rate_limit.query_per_minute=), and needs the API token when one is configured.
@@ -359,6 +389,7 @@ It produces one table: an /answer/ row first, then one row per numbered source.
 | =excerpt=           | String    | NULL                             | the start of the text read, or the snippet |
 | =read=              | Boolean   | NULL                             | the page's text was read            |
 | =from_index=        | Boolean   | NULL                             | read from the personal index        |
+| =archive_url=       | String    | NULL                             | the Wayback copy read, when the page was gone |
 | =cited=             | Boolean   | NULL                             | the answer cites it                 |
 | =query=             | String    | NULL                             | the search that found it            |
 | =engines=           | Array     | NULL                             | the engines that returned it        |
@@ -383,7 +414,7 @@ libresearch saved show io-uring        # the feed URL to subscribe to
 #+end_src
 
 * Privacy and cost
-- What leaves the machine: the searches (to the engines, as for any search), the page fetches (to the sites), and the question with the pages' text to the AI provider. With a local provider (Ollama) the last stays local.
+- What leaves the machine: the searches (to the engines, as for any search), the page fetches (to the sites, and to the Wayback Machine for dead pages unless =archive_fallback: false=), and the question with the pages' text to the AI provider. With a local provider (Ollama) the last stays local; =local_only: true= makes that a guarantee ([[*Local only][Local only]]).
 - Confidential results (tokens' repositories, business records) are never researched: a run that reaches a confidential engine stops before the provider sees anything, in every surface.
 - Hosted providers bill per token: a run sends roughly =pages × page_chars= characters plus the answer; a deep run doubles the sources and adds a planning call.
 - Runs are limited: =per_minute= web runs per client, =max_busy= runs at once, the daemon's rate limits on =/api/v1/research=, =/feeds/= and module POSTs, and =saved.research_min_interval= for feeds.
@@ -421,4 +452,4 @@ Like every AI module, research refuses to activate on a =server.public= instance
 | a feed does not change                                | =saved.research_min_interval= has not passed               |
 
 * Testing
-=make AI=1 tests= runs =test-research= hermetically: a fixture engine, a fixture article, a missing page, and ai-glib's Ollama client pointed at a fixture =/api/chat= whose canned answer serves both the planner (a JSON array) and the writer (citations including a nonexistent =[9]=). It covers the citation check, the planner parser, source picking, every format, refusals, the documented config block, the API, the LQL command and =/query=, deep runs, a model that answers with no text, confidential engines, the web flow with export, feeds and their rerun interval, the ai panel handoff, and (with =INDEX=1=) reading from the personal index. =test-cli= covers the command's help, formats and refusal.
+=make AI=1 tests= runs =test-research= hermetically: a fixture engine, a fixture article, a missing page, and ai-glib's Ollama client pointed at a fixture =/api/chat= whose canned answer serves both the planner (a JSON array) and the writer (citations including a nonexistent =[9]=). It covers the citation check, the planner parser, source picking, every format, refusals, the documented config block, the API, the LQL command and =/query=, deep runs, a model that answers with no text, confidential engines, the web flow with export, feeds and their rerun interval, the ai panel handoff, Wayback copies of dead pages (and =archive_fallback: false=), follow-up questions (the conversation sent, the limit, exports), =local_only= refusals (hosted APIs, a public Ollama, cloud models, and on the ai module), and (with =INDEX=1=) reading from the personal index. =test-cli= covers the command's help, formats and refusal. =test-emacs= extracts the elisp block of [[*Emacs and cmacs][Emacs and cmacs]], byte-compiles it with warnings as errors and runs its ERT tests (=tests/emacs/=) against fake programs; it needs no AI build and is skipped without =emacs=.

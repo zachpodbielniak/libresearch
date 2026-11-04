@@ -42,3 +42,6 @@ lenses:
 #     timeout: 240              # seconds per model answer
 #     max_tokens: 3000          # raise for thinking models
 #     cache_max_age: 604800     # use personal index copies this fresh; -1 never
+#     archive_fallback: true    # dead pages from their newest Wayback copy
+#     local_only: true          # refuse providers that would send page text off this network
+#     max_turns: 20             # follow-up questions per answer on /research

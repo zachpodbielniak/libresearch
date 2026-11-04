@@ -78,8 +78,18 @@ components:
               query: { type: string, nullable: true }
               read: { type: boolean }
               from_index: { type: boolean }
+              archive_url: { type: string, nullable: true, description: The Wayback Machine copy read when the page was gone }
               cited: { type: boolean }
               engines: { type: array, items: { type: string } }
+        followups:
+          type: array
+          description: Follow-up questions asked on the /research page (exports only; empty from the API)
+          items:
+            type: object
+            properties:
+              question: { type: string }
+              answer: { type: string }
+              dropped_citations: { type: integer }
     QueryError:
       description: An LQL error (/api/v1/query) with its position and a caret excerpt
       type: object

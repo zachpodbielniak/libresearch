@@ -4,7 +4,7 @@
 #+categories: libresearch documentation
 #+created: 2026-10-28T00:00:00-04:00
 #+updated: 2026-11-04T00:00:00-05:00
-#+version: 0.9.0
+#+version: 0.9.1
 
 * Threat model
 A public instance takes untrusted queries, untrusted URLs (image proxy, =fetch=) and untrusted engine responses. The goals: no request reaches the operator's internal network, no engine or query text can run script in a visitor's browser, visitors' addresses and queries are not leaked to third parties or logs, and one abusive client cannot exhaust the instance or get it banned by engines. Configuration, modules, script plugins, themes and =config.c= are trusted operator input.
@@ -83,7 +83,9 @@ The optional =research= module ([[file:research.org][research.org]]) sends a que
 - *Output* is escaped: the web page renders the model's Markdown with the ai module's escaping renderer, =/query= shows the answer as escaped text with only http(s) citation links, and feeds XML-escape it. Nothing from a page or the model becomes markup.
 - *Citations* are checked: a citation of a source the model was not given is removed and counted.
 - *Cost and abuse*: =per_minute= web runs per client, =max_busy= runs at once, =/api/v1/research= and =/feeds/= in the query rate-limit class, POSTs to =/x/research/start= in the search class and refused cross-site, =saved.research_min_interval= between a feed's runs, and the LQL time limit lengthened only by the module's own =timeout=.
-- Web runs live in memory under 128-bit random ids, for =ttl= seconds after their last poll.
+- Web runs live in memory under 128-bit random ids, for =ttl= seconds after their last poll; their follow-up questions (=max_turns= per run) count against the same =per_minute= and =max_busy= limits.
+- =local_only: true= (research and ai) refuses any provider that is not an HTTP client on localhost or a private address, and Ollama cloud models, so page text cannot leave the network by misconfiguration.
+- Dead pages are read from the Wayback Machine (=archive_fallback=), which therefore learns the URL; turn it off if that matters.
 
 * The decide module
 The optional =decide= module ([[file:decide.org][decide.org]]) sends the query and the top results' titles, URLs and snippets to a decision model: local with Ollama, a third party with TypeSafe Jev or a remote Laya. It is opt-in twice, refuses =server.public= instances unless =allow_public=, reads API keys from the environment or a file (never from the YAML itself, so =config dump= cannot print them), and fails open: a decision error never blocks a search.

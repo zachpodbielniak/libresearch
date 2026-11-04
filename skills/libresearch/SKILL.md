@@ -77,6 +77,8 @@ libresearch is a private metasearch engine written in C on GLib/GObject. It quer
    - The citation check only guarantees `[n]` points to a page the model read: `fetch` a cited page before relying on a specific claim.
    - Exit 4 = module not loaded/active (say so; fall back to search + fetch). Over HTTP: `/api/v1/research?q=...&deep=1&format=org`. In LQL: `research "q", deep: TRUE | filter kind == "source"`.
    - Monitor an answer: `libresearch saved add NAME 'research "q"'` → a feed item per changed answer.
+   - Follow-up questions about an answer are on the `/research` page; dead pages are read from the Wayback Machine (`archive_url`); `local_only: true` guarantees page text stays on the user's network.
+   - From Emacs/cmacs: the user keeps a small elisp file in their own config (never upstream cmacs); its tested source and install steps are in [references/research.md](references/research.md) ("Emacs / cmacs").
 
 3. **Over HTTP**, use the REST API ([references/api.md](references/api.md)):
    ```bash

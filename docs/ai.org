@@ -4,7 +4,7 @@
 #+categories: libresearch documentation
 #+created: 2026-10-28T00:00:00-04:00
 #+updated: 2026-11-04T00:00:00-05:00
-#+version: 0.9.0
+#+version: 0.9.1
 
 * Overview
 The =ai= module adds an *AI summary* panel to the results page. It sends the top results (and the readable text of the first few pages) to a language model through [[https://git.podbielniak.com/zachpodbielniak/ai-glib][ai-glib]], shows the answer with numbered citations that link to the results, and lets you ask follow-up questions about them.
@@ -146,6 +146,9 @@ libresearch -s lql.timeout_ms=120000 query 'rust async runtime | limit 20 | fiel
 - Nothing is generated until a visitor presses the button, unless =auto_summary= is on.
 - Conversations are kept in memory only, under a 128-bit random id that only the visitor's page knows; they are never written to disk or logged, and expire after =ttl=.
 - Every summary and question counts against =per_minute= for the client address, and at most =max_busy= answers run at once.
+
+* Local only
+=modules.ai.local_only: true= refuses to activate unless the provider keeps everything on this machine or your own network: an Ollama, OpenAI-compatible or redirected OpenAI client whose base URL is localhost or a loopback/private address, with a model that is not an Ollama cloud model. Hosted APIs and agent CLIs are refused. The check is shared with the research module (=lrs_ai_setup_is_local()= in =modules/ai/ai-setup.c=); [[file:research.org::*Local only][research.org: Local only]] has the details.
 
 * Public instances
 On a =server.public= instance the module refuses to start unless =allow_public: true=: every visitor would be spending your provider credit and sending your instance's results to that provider. If you allow it, keep =per_minute= and =max_busy= low and consider a local =ollama= model.

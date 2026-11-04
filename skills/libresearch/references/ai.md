@@ -41,7 +41,7 @@ Agent CLIs always run in a private empty directory, never auto-approve, never re
 
 ## Endpoints (htmx, from the panel)
 
-`POST /x/ai/start c=ID`, `GET /x/ai/poll?c=ID`, `POST /x/ai/ask c=ID message=…`, `POST /x/ai/research c=ID` (deep research: a new conversation that reads the pages decide rated ≥ `research_min_relevance`, else the top `research_pages`, in full, then a structured answer citing every statement with a "Gaps" section; poll it by the id in its `ai-body-ID`). Errors: 404 expired, 400 empty, 409 busy, 429 limits, 503 `max_busy`. With the **research** module active the deep-research button is a link to `/research?q=...` instead (see [research.md](research.md)). Provider setup, the file policy and config readers are shared with research in `modules/ai/ai-setup.c`.
+`POST /x/ai/start c=ID`, `GET /x/ai/poll?c=ID`, `POST /x/ai/ask c=ID message=…`, `POST /x/ai/research c=ID` (deep research: a new conversation that reads the pages decide rated ≥ `research_min_relevance`, else the top `research_pages`, in full, then a structured answer citing every statement with a "Gaps" section; poll it by the id in its `ai-body-ID`). Errors: 404 expired, 400 empty, 409 busy, 429 limits, 503 `max_busy`. With the **research** module active the deep-research button is a link to `/research?q=...` instead (see [research.md](research.md)). Provider setup, the file policy and config readers are shared with research in `modules/ai/ai-setup.c`. `modules.ai.local_only: true` refuses any provider that is not an HTTP client on localhost/private addresses (and Ollama cloud models), like research's (see [research.md](research.md)).
 
 ## LQL functions
 
