@@ -24,7 +24,8 @@ lrs_research_render_body(
 	LrsResearchRun  *run,
 	const gchar     *id,
 	const gchar     *mount_url,
-	const gchar     *model
+	const gchar     *model,
+	guint            max_turns
 );
 
 const gchar *

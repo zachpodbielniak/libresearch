@@ -35,7 +35,7 @@ libresearch research -C code -e github,crates 'yaml parsers in C'   # search opt
 libresearch --server "$S" research 'QUESTION'             # the server researches; any format locally
 ```
 
-- Progress goes to stderr only when it is a terminal (and not `--quiet`); the answer prints when complete.
+- Progress goes to stderr when it is a terminal or with `--progress` (not with `--quiet`); the answer prints when complete.
 - `-f` accepts `text` (default), `markdown` (`md`), `org`, `json`, `yaml`; `--json`/`--yaml` too. `text`, `markdown`, `org` are refused by other commands.
 - Exit codes: 0 answer, 2 usage, 4 module not loaded/active, 5 search/fetch/model failure.
 
@@ -55,11 +55,11 @@ Parameters: `q` (required, ≤2000 bytes), `pages` (1–20, capped at `max_pages
 The JSON document (`libresearch.research/1`):
 
 ```json
-{"schema":"libresearch.research/1","question":"...","answer":"Markdown with [1] ...",
+{"schema":"libresearch.research/1","question":"...","answer":"Markdown with [1] ...","followups":[],
  "model":"ollama · gemma4:12b","elapsed_ms":157661,"deep":true,"dropped_citations":0,
  "queries":["question","follow-up 1","follow-up 2"],
  "sources":[{"n":1,"title":"...","url":"https://...","host":"...","excerpt":"...","query":"question",
-             "read":true,"from_index":false,"cited":true,"engines":["duckduckgo"]}]}
+             "read":true,"from_index":false,"archive_url":null,"cited":true,"engines":["duckduckgo"]}]}
 ```
 
 Errors: 400 `invalid_argument`, 403 `research_failed` (confidential engine), 404 `not_found` (module not active), 429 `rate_limited`, 502 `research_failed` (search or model failed, including "the model answered with no text"), 503 (`max_busy` runs going), 504 `timeout`.
@@ -75,6 +75,28 @@ research "QUESTION", deep: TRUE | filter kind == "source" and not cited | fields
 ```
 
 Booleans are `TRUE`/`FALSE` (upper case) in LQL. Rows: first an answer row (`kind = "answer"`: `title` = question, `text` = answer, `model`, `elapsed_ms`, `deep`, `queries`, `dropped_citations`), then one row per source (`kind = "source"`: `n`, `title`, `url`, `host`, `excerpt`, `read`, `from_index`, `cited`, `query`, `engines`). Unchanged, the table is presented as an answer (`/query`, RSS, the CLI's research formats); after `filter`/`fields` it is an ordinary table. The command lengthens the query's time limit by the module's model `timeout` (twice for deep) plus two minutes.
+
+## Follow-up questions (web page only)
+
+After an answer, `/research` offers a follow-up box (`POST /x/research/ask` with `r` and `message`). No new search: the model gets the sources' text, the answer and earlier follow-ups, answers from the same pages, and the citation check runs again. One at a time, up to `max_turns` (20; 0 = off), counted against `per_minute` and `max_busy`. Exports (`/x/research/export?r=ID&format=org|markdown|json`) include them: org/markdown `Follow-up: Q` sections, JSON `followups[]`, rows `kind = "followup"`. CLI, API, LQL and feeds have no follow-ups.
+
+## Dead pages: the Wayback fallback
+
+With `archive_fallback: true` (default) a source that is gone or unreachable is read from its newest Wayback Machine copy: `read: true`, `archive_url` set, the original URL kept for citations; formats add "archived copy" links. Turn it off if the Wayback Machine must not see the URLs. The archive endpoints are `archive.wayback_url` / `archive.availability_url`.
+
+## local_only
+
+`local_only: true` (in `modules.research` and `modules.ai`) refuses activation unless the provider is an HTTP client (ollama, openai-compatible, openai redirected) whose base URL (incl. `OLLAMA_HOST`) is localhost or loopback/private, and the model is not an Ollama cloud model (`:cloud`, `-cloud`). Hosted APIs and agent CLIs are refused. The reason shows in `libresearch modules`. Suggest it when the user wants page text to stay on their machine; it does not cover the searches and fetches themselves.
+
+## Emacs / cmacs
+
+The elisp lives in **the user's own config**, not in libresearch's install or upstream cmacs. Its source is the `#+name: libresearch-research-el` block in `docs/research.org` ("Emacs and cmacs"), byte-compiled and ERT-tested by `make tests` (`test-emacs`). To install it for the user:
+
+1. Copy that block verbatim to `libresearch-research.el` in a directory on their `load-path` (for a Stow-managed dotfiles tree, e.g. `~/.dotfiles/.config/cmacs/lisp/`; check whether their init is `init.el` or crispy `init.c` first).
+2. Add the autoloads or the `use-package` form from the same section; bind a key only if they ask.
+3. Verify: `emacs --batch -Q -L DIR --eval '(setq byte-compile-error-on-warn t)' -f batch-byte-compile DIR/libresearch-research.el`.
+
+Commands: `M-x libresearch-research` (`C-u` = deep), `libresearch-research-region`, `libresearch-research-save` (to `libresearch-notes-inbox`, default `~/Documents/notes/00_inbox/`). Options: `libresearch-program`, `libresearch-server`, `libresearch-research-extra-args`. It runs `libresearch research -f org --progress -- QUESTION` asynchronously (no shell).
 
 ## Monitoring an answer
 
@@ -102,6 +124,9 @@ The feed has one item per distinct answer (guid = hash of the answer text). The 
 | `max_tokens`, `timeout` | 3000, 240 | raise `max_tokens` for thinking models |
 | `cache_max_age` | 604800 | personal index copies this fresh are used; -1 never |
 | `per_minute`, `max_busy`, `ttl`, `max_runs` | 3, 2, 3600, 50 | web/run limits |
+| `max_turns` | 20 | follow-ups per web run; 0 = off |
+| `archive_fallback` | true | dead pages from the Wayback Machine |
+| `local_only` | false | refuse providers that leave this network |
 
 Plus `saved.research_min_interval` (21600). Validate with `libresearch config check` / `libresearch modules`.
 

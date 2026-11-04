@@ -21,7 +21,12 @@
  *             under "* Answer" with Markdown turned into org, [n] as
  *             [[url][n]], "* Sources" and a deep run's "* Searches"
  *   json      "libresearch.research/1": question, answer, model,
- *             elapsed_ms, deep, queries, dropped_citations, sources[]
+ *             elapsed_ms, deep, queries, dropped_citations, sources[],
+ *             followups[] (question, answer) asked on the web page
+ *
+ * Follow-up rows (kind "followup": the question in title, the answer in
+ * text) come after the sources; every format writes them after the
+ * answer's sources, as "Follow-up: question" sections.
  *   yaml      the same document as YAML
  *
  * Every value is data from the web or a model: renderers escape it.
@@ -264,7 +269,7 @@ lrs_lql_research_to_json(
 	for (i = 1; i < lql_table_get_n_rows(table); i++) {
 		LqlRecord *row = lql_table_get_row(table, i);
 		g_autoptr(GPtrArray) engines = row_strings(row, "engines");
-		static const gchar * const strings[] = { "title", "url", "host", "excerpt", "query", NULL };
+		static const gchar * const strings[] = { "title", "url", "host", "excerpt", "query", "archive_url", NULL };
 		static const gchar * const flags[] = { "read", "from_index", "cited", NULL };
 		guint k;
 
@@ -289,6 +294,24 @@ lrs_lql_research_to_json(
 		for (k = 0; k < engines->len; k++)
 			json_builder_add_string_value(b, g_ptr_array_index(engines, k));
 		json_builder_end_array(b);
+		json_builder_end_object(b);
+	}
+	json_builder_end_array(b);
+
+	json_builder_set_member_name(b, "followups");
+	json_builder_begin_array(b);
+	for (i = 1; i < lql_table_get_n_rows(table); i++) {
+		LqlRecord *row = lql_table_get_row(table, i);
+
+		if (g_strcmp0(row_string(row, "kind"), "followup") != 0)
+			continue;
+		json_builder_begin_object(b);
+		json_builder_set_member_name(b, "question");
+		json_builder_add_string_value(b, row_string(row, "title") != NULL ? row_string(row, "title") : "");
+		json_builder_set_member_name(b, "answer");
+		json_builder_add_string_value(b, row_string(row, "text") != NULL ? row_string(row, "text") : "");
+		json_builder_set_member_name(b, "dropped_citations");
+		json_builder_add_int_value(b, row_int(row, "dropped_citations"));
 		json_builder_end_object(b);
 	}
 	json_builder_end_array(b);
@@ -388,11 +411,27 @@ lrs_lql_research_table_from_json(
 		lql_record_take(row, "host", json_string_value(source, "host"));
 		lql_record_take(row, "excerpt", json_string_value(source, "excerpt"));
 		lql_record_take(row, "query", json_string_value(source, "query"));
+		lql_record_take(row, "archive_url", json_string_value(source, "archive_url"));
 		lql_record_take(row, "read", lql_value_new_boolean(json_object_get_boolean_member_with_default(source, "read", FALSE)));
 		lql_record_take(row, "from_index",
 		                lql_value_new_boolean(json_object_get_boolean_member_with_default(source, "from_index", FALSE)));
 		lql_record_take(row, "cited", lql_value_new_boolean(json_object_get_boolean_member_with_default(source, "cited", FALSE)));
 		lql_record_take(row, "engines", json_strings_value(source, "engines"));
+		lql_table_take_row(table, row);
+	}
+	sources = json_object_has_member(doc, "followups") ? json_object_get_array_member(doc, "followups") : NULL;
+	for (i = 0; sources != NULL && i < json_array_get_length(sources); i++) {
+		JsonObject *follow_up = json_array_get_object_element(sources, i);
+		LqlRecord *row;
+
+		if (follow_up == NULL)
+			continue;
+		row = lql_record_new();
+		lql_record_take(row, "kind", lql_value_new_string("followup"));
+		lql_record_take(row, "title", json_string_value(follow_up, "question"));
+		lql_record_take(row, "text", json_string_value(follow_up, "answer"));
+		lql_record_take(row, "dropped_citations",
+		                lql_value_new_int(json_object_get_int_member_with_default(follow_up, "dropped_citations", 0)));
 		lql_table_take_row(table, row);
 	}
 	if (!lrs_lql_table_is_research(table)) {
@@ -613,6 +652,43 @@ lrs_lql_research_plain_answer(
 	return g_string_free(out, FALSE);
 }
 
+/* The follow-up rows after the sources, in @format (text, markdown, org). */
+static void
+append_follow_ups(
+	GString            *out,
+	LqlTable           *table,
+	LrsResearchFormat   format
+){
+	guint i;
+
+	for (i = 1; i < lql_table_get_n_rows(table); i++) {
+		LqlRecord *row = lql_table_get_row(table, i);
+		const gchar *question = row_string(row, "title") != NULL ? row_string(row, "title") : "";
+		const gchar *answer = row_string(row, "text") != NULL ? row_string(row, "text") : "";
+
+		if (g_strcmp0(row_string(row, "kind"), "followup") != 0)
+			continue;
+		switch (format) {
+		case LRS_RESEARCH_FORMAT_ORG: {
+			g_autofree gchar *one_line = g_strdelimit(g_strdup(question), "\r\n", ' ');
+
+			g_string_append_printf(out, "\n* Follow-up: %s\n", one_line);
+			markdown_to_org(out, answer, table);
+			break;
+		}
+		case LRS_RESEARCH_FORMAT_MARKDOWN:
+			g_string_append_printf(out, "\n## Follow-up: %s\n\n", question);
+			copy_citing(out, answer, table, cite_markdown);
+			g_string_append_c(out, '\n');
+			break;
+		case LRS_RESEARCH_FORMAT_TEXT:
+		default:
+			g_string_append_printf(out, "\nFollow-up: %s\n\n%s\n", question, answer);
+			break;
+		}
+	}
+}
+
 /**
  * lrs_lql_research_format:
  * @table: a research table (lrs_lql_table_is_research())
@@ -663,9 +739,13 @@ lrs_lql_research_format(
 			LqlRecord *row = lql_table_get_row(table, i);
 			g_autofree gchar *title = org_link_text(row_string(row, "title"));
 
-			if (g_strcmp0(row_string(row, "kind"), "source") == 0)
-				g_string_append_printf(out, "%" G_GINT64_FORMAT ". [%s](%s)%s\n", row_int(row, "n"), title,
+			if (g_strcmp0(row_string(row, "kind"), "source") == 0) {
+				g_string_append_printf(out, "%" G_GINT64_FORMAT ". [%s](%s)%s", row_int(row, "n"), title,
 				                       row_string(row, "url"), row_bool(row, "cited") ? "" : " (not cited)");
+				if (row_string(row, "archive_url") != NULL)
+					g_string_append_printf(out, " ([archived copy](%s))", row_string(row, "archive_url"));
+				g_string_append_c(out, '\n');
+			}
 		}
 		if (model != NULL)
 			g_string_append_printf(out, "\n_Written by %s from the sources above; check them._\n", model);
@@ -695,10 +775,14 @@ lrs_lql_research_format(
 			LqlRecord *row = lql_table_get_row(table, i);
 			g_autofree gchar *title = org_link_text(row_string(row, "title"));
 
-			if (g_strcmp0(row_string(row, "kind"), "source") == 0)
-				g_string_append_printf(out, "%" G_GINT64_FORMAT ". [[%s][%s]]%s\n", row_int(row, "n"),
+			if (g_strcmp0(row_string(row, "kind"), "source") == 0) {
+				g_string_append_printf(out, "%" G_GINT64_FORMAT ". [[%s][%s]]%s", row_int(row, "n"),
 				                       row_string(row, "url"), title,
 				                       row_bool(row, "cited") ? "" : " (not cited)");
+				if (row_string(row, "archive_url") != NULL)
+					g_string_append_printf(out, " ([[%s][archived copy]])", row_string(row, "archive_url"));
+				g_string_append_c(out, '\n');
+			}
 		}
 		if (queries->len > 1) {
 			g_string_append(out, "\n* Searches\n");
@@ -714,14 +798,18 @@ lrs_lql_research_format(
 		for (i = 1; i < lql_table_get_n_rows(table); i++) {
 			LqlRecord *row = lql_table_get_row(table, i);
 
-			if (g_strcmp0(row_string(row, "kind"), "source") == 0)
+			if (g_strcmp0(row_string(row, "kind"), "source") == 0) {
 				g_string_append_printf(out, "[%" G_GINT64_FORMAT "] %s%s\n    %s\n", row_int(row, "n"),
 				                       row_string(row, "title") != NULL ? row_string(row, "title") : "",
 				                       row_bool(row, "cited") ? "" : " (not cited)", row_string(row, "url"));
+				if (row_string(row, "archive_url") != NULL)
+					g_string_append_printf(out, "    read from %s\n", row_string(row, "archive_url"));
+			}
 		}
 		if (model != NULL)
 			g_string_append_printf(out, "\nWritten by %s from these sources; check them.\n", model);
 		break;
 	}
+	append_follow_ups(out, table, format);
 	return g_string_free(out, FALSE);
 }

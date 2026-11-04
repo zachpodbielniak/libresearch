@@ -158,7 +158,9 @@ static const gchar *research_document =
 	"\"excerpt\":\"x\",\"query\":\"What is GObject?\",\"read\":true,\"from_index\":false,\"cited\":true,"
 	"\"engines\":[\"fake\"]},"
 	"{\"n\":2,\"title\":\"API\",\"url\":\"https://api.example/new\",\"host\":\"api.example\",\"excerpt\":null,"
-	"\"query\":\"gobject tutorial\",\"read\":false,\"from_index\":false,\"cited\":false,\"engines\":[]}]}";
+	"\"query\":\"gobject tutorial\",\"read\":false,\"from_index\":false,\"cited\":false,\"engines\":[],"
+	"\"archive_url\":\"https://web.archive.org/web/2026/https://api.example/new\"}],"
+	"\"followups\":[{\"question\":\"And GObject.Object?\",\"answer\":\"It is the base class [1].\",\"dropped_citations\":0}]}";
 
 static void
 test_formats(void)
@@ -179,7 +181,7 @@ test_formats(void)
 	table = lrs_lql_research_table_from_json(json_parser_get_root(parser), &error);
 	g_assert_no_error(error);
 	g_assert_true(lrs_lql_table_is_research(table));
-	g_assert_cmpuint(lql_table_get_n_rows(table), ==, 3);
+	g_assert_cmpuint(lql_table_get_n_rows(table), ==, 4);
 
 	/* org: a notes-ready header, Markdown made org, [n] as org links */
 	org = lrs_lql_research_format(table, LRS_RESEARCH_FORMAT_ORG, &error);
@@ -201,13 +203,16 @@ test_formats(void)
 	g_assert_nonnull(strstr(org, "~g_object_new~ [[https://api.example/new][2]]"));
 	g_assert_nonnull(strstr(org, "#+begin_src c\nint x;\n#+end_src\n"));
 	g_assert_nonnull(strstr(org, "* Sources\n1. [[https://docs.example/g][Guide (draft)]]\n"));
-	g_assert_nonnull(strstr(org, "2. [[https://api.example/new][API]] (not cited)\n"));
+	g_assert_nonnull(strstr(org, "2. [[https://api.example/new][API]] (not cited) ("));
 	g_assert_nonnull(strstr(org, "* Searches\n- What is GObject?\n- gobject tutorial\n"));
+	g_assert_nonnull(strstr(org, "(not cited) ([[https://web.archive.org/web/2026/https://api.example/new][archived copy]])"));
+	g_assert_nonnull(strstr(org, "\n* Follow-up: And GObject.Object?\nIt is the base class [[https://docs.example/g][1]].\n"));
 
 	md = lrs_lql_research_format(table, LRS_RESEARCH_FORMAT_MARKDOWN, NULL);
 	g_assert_true(g_str_has_prefix(md, "# What is GObject?\n\n"));
 	g_assert_nonnull(strstr(md, "[[1]](https://docs.example/g)"));
-	g_assert_nonnull(strstr(md, "2. [API](https://api.example/new) (not cited)"));
+	g_assert_nonnull(strstr(md, "2. [API](https://api.example/new) (not cited) ([archived copy]("));
+	g_assert_nonnull(strstr(md, "## Follow-up: And GObject.Object?\n\nIt is the base class [[1]](https://docs.example/g)"));
 
 	text = lrs_lql_research_format(table, LRS_RESEARCH_FORMAT_TEXT, NULL);
 	g_assert_nonnull(strstr(text, "[1] Guide [draft]\n    https://docs.example/g\n"));
@@ -219,6 +224,8 @@ test_formats(void)
 	g_assert_cmpstr(json_object_get_string_member(json_node_get_object(again), "question"), ==, "What is GObject?");
 	g_assert_cmpint(json_object_get_int_member(json_node_get_object(again), "dropped_citations"), ==, 1);
 	g_assert_cmpuint(json_array_get_length(json_object_get_array_member(json_node_get_object(again), "sources")), ==, 2);
+	g_assert_cmpuint(json_array_get_length(json_object_get_array_member(json_node_get_object(again), "followups")), ==, 1);
+	g_assert_nonnull(strstr(json, "\"archive_url\" : \"https://web.archive.org/"));
 	yaml = lrs_lql_research_format(table, LRS_RESEARCH_FORMAT_YAML, NULL);
 	g_assert_nonnull(strstr(yaml, "libresearch.research/1"));
 
@@ -339,6 +346,8 @@ fixture_setup(
 	lrs_test_server_add_fixture(f->server, "/article", 200, "text/html; charset=utf-8", "pages/article.html");
 	lrs_test_server_add(f->server, "/missing", 404, "text/plain", "gone");
 	lrs_test_server_add(f->server, "/api/chat", 200, "application/x-ndjson", ollama_stream);
+	/* the Wayback Machine, here: no copy unless a test adds one */
+	lrs_test_server_add(f->server, "/wayback/available", 200, "application/json", "{\"archived_snapshots\":{}}");
 
 	ai_yaml = g_strdup_printf("providers:\n  ollama:\n    base_url: \"%s\"\n", lrs_test_server_base(f->server));
 	ai_path = write_config("ai-glib-research.yaml", ai_yaml);
@@ -353,13 +362,16 @@ fixture_setup(
 	yaml = g_strdup_printf(
 		"search:\n  autocomplete: none\n  infoboxes: false\n"
 		"safe_fetch:\n  allow_private: true\n"
+		"archive:\n  wayback_url: \"%s\"\n  availability_url: \"%s/wayback/available\"\n"
 		"plugins:\n  dirs: [\"%s\"]\n"
 		"engines:\n  fake:\n    categories: [web]\n    format: json\n    url: \"%s/fake?q={query}\"\n"
 		"    results: results\n    fields: { url: url, title: title, snippet: snippet }\n"
 		"modules:\n"
 		"%s%s%s%s%s%s"
 		"  research:\n    enabled: true\n    provider: ollama\n    model: test-model\n"
-		"    ai_config: \"%s\"\n    pages: 3\n    max_per_domain: 3\n    timeout: 20\n%s",
+		"    ai_config: \"%s\"\n    pages: 3\n    max_per_domain: 3\n    timeout: 20\n"
+		"    local_only: true\n%s",
+		lrs_test_server_base(f->server), lrs_test_server_base(f->server),
 		ext_dir, lrs_test_server_base(f->server),
 		with_ai ? "  ai:\n    enabled: true\n    provider: ollama\n    model: test-model\n    ai_config: \"" : "",
 		with_ai ? ai_path : "", with_ai ? "\"\n" : "",
@@ -659,6 +671,182 @@ test_web_flow(
 	g_free(get(f, "/x/research/poll?r=00000000000000000000000000000000", 404));
 }
 
+/* A dead page is read from its newest Wayback copy and marked so. */
+static void
+test_wayback(
+	Fixture        *f,
+	gconstpointer   data
+){
+	g_autoptr(JsonParser) parser = json_parser_new();
+	g_autofree gchar *body = NULL;
+	g_autofree gchar *missing = lrs_test_server_url(f->server, "/missing");
+	g_autofree gchar *snapshot = g_strdup_printf("/web/20260101000000id_/%s", missing);
+	JsonArray *sources;
+	JsonObject *gone;
+
+	(void)data;
+	lrs_test_server_add(f->server, "/wayback/available", 200, "application/json",
+		"{\"archived_snapshots\":{\"closest\":{\"available\":true,\"timestamp\":\"20260101000000\"}}}");
+	lrs_test_server_add_fixture(f->server, snapshot, 200, "text/html; charset=utf-8", "pages/article.html");
+	body = api(f, "what is gobject", "&format=json", 200);
+	g_assert_true(json_parser_load_from_data(parser, body, -1, NULL));
+	sources = json_object_get_array_member(json_node_get_object(json_parser_get_root(parser)), "sources");
+	gone = json_array_get_object_element(sources, 1);
+	g_assert_true(g_str_has_suffix(json_object_get_string_member(gone, "url"), "/missing"));
+	g_assert_true(json_object_get_boolean_member(gone, "read"));
+	g_assert_nonnull(strstr(json_object_get_string_member(gone, "archive_url"), "/web/20260101000000"));
+	/* the live page that worked was not archived */
+	g_assert_true(JSON_NODE_HOLDS_NULL(json_object_get_member(json_array_get_object_element(sources, 0), "archive_url")));
+	g_assert_cmpuint(lrs_test_server_hits(f->server, snapshot), ==, 1);
+}
+
+/* With archive_fallback off, a dead page stays snippet only. */
+static void
+test_wayback_off(
+	Fixture        *f,
+	gconstpointer   data
+){
+	g_autofree gchar *body = NULL;
+
+	(void)data;
+	lrs_test_server_add(f->server, "/wayback/available", 200, "application/json",
+		"{\"archived_snapshots\":{\"closest\":{\"available\":true,\"timestamp\":\"20260101000000\"}}}");
+	body = api(f, "what is gobject", "", 200);
+	g_assert_null(strstr(body, "/web/2026"));
+	g_assert_cmpuint(lrs_test_server_hits(f->server, "/wayback/available"), ==, 0);
+}
+
+/* Starts a run on the page and polls it until nothing is being written;
+ * returns the run id, and the last fragment in @out_body. */
+static gchar *
+web_run(
+	Fixture       *f,
+	const gchar   *form,
+	gchar        **out_body
+){
+	g_autofree gchar *start = NULL;
+	g_autofree gchar *poll_path = NULL;
+	gchar *id;
+	gchar *done = NULL;
+	const gchar *p;
+	guint i;
+
+	g_assert_cmpuint(request(f, "POST", "/x/research/start", form, &start), ==, 200);
+	p = strstr(start, "id=\"research-");
+	g_assert_nonnull(p);
+	id = g_strndup(p + 13, 32);
+	poll_path = g_strdup_printf("/x/research/poll?r=%s", id);
+	for (i = 0; i < 400; i++) {
+		gint64 until = g_get_monotonic_time() + 20 * G_TIME_SPAN_MILLISECOND;
+
+		g_free(done);
+		done = get(f, poll_path, 200);
+		if (strstr(done, "hx-get=") == NULL)
+			break;
+		while (g_get_monotonic_time() < until)
+			g_main_context_iteration(NULL, FALSE);
+	}
+	*out_body = done;
+	return id;
+}
+
+/* Follow-up questions: the whole conversation goes to the model, the
+ * answer streams into the page, the limit holds, exports carry them. */
+static void
+test_follow_up(
+	Fixture        *f,
+	gconstpointer   data
+){
+	g_autofree gchar *first = NULL;
+	g_autofree gchar *id = NULL;
+	g_autofree gchar *form = NULL;
+	g_autofree gchar *asked = NULL;
+	g_autofree gchar *after = NULL;
+	g_autofree gchar *poll_path = NULL;
+	g_autofree gchar *export_path = NULL;
+	g_autofree gchar *org = NULL;
+	g_autofree gchar *json_path = NULL;
+	g_autofree gchar *json = NULL;
+	g_autofree gchar *again = NULL;
+	const gchar *sent;
+	guint chats;
+	guint i;
+
+	(void)data;
+	id = web_run(f, "q=what+is+gobject&engines=fake", &first);
+	g_assert_nonnull(strstr(first, "hx-post=\"/x/research/ask\""));
+	chats = lrs_test_server_hits(f->server, "/api/chat");
+
+	/* refusals before anything is sent */
+	form = g_strdup_printf("r=%s&message=", id);
+	g_assert_cmpuint(request(f, "POST", "/x/research/ask", form, NULL), ==, 400);
+	g_free(form);
+	g_assert_cmpuint(request(f, "GET", "/x/research/ask?r=x&message=hi", NULL, NULL), ==, 404);
+
+	/* the question */
+	form = g_strdup_printf("r=%s&message=and+what+about+signals%%3F", id);
+	g_assert_cmpuint(request(f, "POST", "/x/research/ask", form, &asked), ==, 200);
+	g_assert_nonnull(strstr(asked, "and what about signals?"));
+	poll_path = g_strdup_printf("/x/research/poll?r=%s", id);
+	for (i = 0; i < 400; i++) {
+		gint64 until = g_get_monotonic_time() + 20 * G_TIME_SPAN_MILLISECOND;
+
+		g_clear_pointer(&after, g_free);
+		after = get(f, poll_path, 200);
+		if (strstr(after, "hx-get=") == NULL)
+			break;
+		while (g_get_monotonic_time() < until)
+			g_main_context_iteration(NULL, FALSE);
+	}
+	g_assert_cmpuint(lrs_test_server_hits(f->server, "/api/chat"), ==, chats + 1);
+	g_assert_nonnull(strstr(after, "research-followup-q"));
+	g_assert_nonnull(strstr(after, "research-followup-a"));
+	g_assert_nonnull(strstr(after, "class=\"ai-cite\""));
+	g_assert_null(strstr(after, "<script>x"));
+
+	/* the model saw the sources, the answer, then the question */
+	sent = lrs_test_server_last_body(f->server, "/api/chat");
+	g_assert_nonnull(strstr(sent, "Research question: what is gobject"));
+	g_assert_nonnull(strstr(sent, "GObject is a type system [1]"));
+	g_assert_nonnull(strstr(sent, "and what about signals?"));
+
+	/* max_turns: 1 */
+	g_assert_null(strstr(after, "hx-post=\"/x/research/ask\""));
+	g_assert_nonnull(strstr(after, "follow-up limit"));
+	g_assert_cmpuint(request(f, "POST", "/x/research/ask", form, &again), ==, 429);
+
+	/* exports carry the conversation */
+	export_path = g_strdup_printf("/x/research/export?r=%s&format=org", id);
+	org = get(f, export_path, 200);
+	g_assert_nonnull(strstr(org, "\n* Follow-up: and what about signals?\n"));
+	json_path = g_strdup_printf("/x/research/export?r=%s&format=json", id);
+	json = get(f, json_path, 200);
+	g_assert_nonnull(strstr(json, "\"followups\""));
+	g_assert_nonnull(strstr(json, "and what about signals?"));
+}
+
+/* local_only on the ai module too (shared ai-setup). */
+static void
+test_local_only_ai(void)
+{
+	g_autofree gchar *path = g_build_filename(LRS_TEST_BUILDDIR, "modules", "ai.so", NULL);
+	g_autoptr(LrsConfig) config = lrs_test_config(
+		"modules:\n  ai:\n    enabled: true\n    provider: claude\n    local_only: true\n");
+	g_autoptr(LrsContext) context = lrs_context_new(config, NULL, LRS_CONTEXT_NO_MODULES, NULL);
+	LrsModuleManager *manager = lrs_context_get_modules(context);
+	const gchar * const *errors;
+	gboolean found = FALSE;
+	guint j;
+
+	g_assert_true(lrs_module_manager_load_file(manager, path, NULL));
+	lrs_module_manager_activate_all(manager, config, context);
+	g_assert_false(lrs_module_is_active(lrs_module_manager_find(manager, "ai")));
+	errors = lrs_module_manager_get_errors(manager);
+	for (j = 0; errors != NULL && errors[j] != NULL; j++)
+		found = found || strstr(errors[j], "modules.ai.local_only") != NULL;
+	g_assert_true(found);
+}
+
 /* A saved research query's feed: one item, served again for a while. */
 static void
 test_feed(
@@ -749,18 +937,36 @@ test_refusals(void)
 		{ "modules:\n  research:\n    enabled: true\n    provider: ollama\n    deep: maybe\n", "deep" },
 		{ "server:\n  public: true\nmodules:\n  research:\n    enabled: true\n    provider: ollama\n", "allow_public" },
 		{ "modules:\n  research:\n    enabled: true\n    provider: codex-cli\n", "allow_files: true" },
+		/* local_only: hosted APIs, a public Ollama, an Ollama cloud model */
+		{ "modules:\n  research:\n    enabled: true\n    provider: claude\n    local_only: true\n",
+		  "local_only: refusing claude" },
+		{ "modules:\n  research:\n    enabled: true\n    provider: ollama\n    local_only: true\n"
+		  "    ai_config: \"@PUBLIC@\"\n", "not on this machine or a private network" },
+		{ "modules:\n  research:\n    enabled: true\n    provider: ollama\n    model: kimi-k3:cloud\n"
+		  "    local_only: true\n    ai_config: \"@LOCAL@\"\n", "Ollama cloud model" },
+		{ "modules:\n  research:\n    enabled: true\n    provider: ollama\n    local_only: maybe\n", "local_only" },
 	};
 	g_autofree gchar *path = g_build_filename(LRS_TEST_BUILDDIR, "modules", "research.so", NULL);
+	g_autofree gchar *public_ai = write_config("ai-glib-public.yaml",
+		"providers:\n  ollama:\n    base_url: \"https://ollama.com\"\n");
+	g_autofree gchar *local_ai = write_config("ai-glib-local.yaml",
+		"providers:\n  ollama:\n    base_url: \"http://127.0.0.1:11434\"\n");
 	guint i;
 
 	for (i = 0; i < G_N_ELEMENTS(cases); i++) {
-		g_autoptr(LrsConfig) config = lrs_test_config(cases[i].yaml);
-		g_autoptr(LrsContext) context = lrs_context_new(config, NULL, LRS_CONTEXT_NO_MODULES, NULL);
-		LrsModuleManager *manager = lrs_context_get_modules(context);
+		g_autoptr(GString) yaml = g_string_new(cases[i].yaml);
+		g_autoptr(LrsConfig) config = NULL;
+		g_autoptr(LrsContext) context = NULL;
+		LrsModuleManager *manager;
 		const gchar * const *errors;
 		gboolean found = FALSE;
 		guint j;
 
+		g_string_replace(yaml, "@PUBLIC@", public_ai, 0);
+		g_string_replace(yaml, "@LOCAL@", local_ai, 0);
+		config = lrs_test_config(yaml->str);
+		context = lrs_context_new(config, NULL, LRS_CONTEXT_NO_MODULES, NULL);
+		manager = lrs_context_get_modules(context);
 		g_assert_true(lrs_module_manager_load_file(manager, path, NULL));
 		lrs_module_manager_activate_all(manager, config, context);
 		g_assert_false(lrs_module_is_active(lrs_module_manager_find(manager, "research")));
@@ -809,7 +1015,7 @@ test_default_config_block(void)
 		g_string_append_printf(yaml, "%s\n", lines[i] + 2);
 		keys++;
 	}
-	g_assert_cmpuint(keys, ==, 22);
+	g_assert_cmpuint(keys, ==, 25);
 	g_string_append_printf(yaml, "    provider: ollama\n    ai_config: \"%s\"\n", ai_path);
 	config = lrs_test_config(yaml->str);
 	context = lrs_context_new(config, NULL, LRS_CONTEXT_NO_MODULES, NULL);
@@ -840,6 +1046,11 @@ main(
 	g_test_add("/research/confidential", Fixture, NULL, fixture_setup, test_confidential, fixture_teardown);
 	g_test_add("/research/web-flow", Fixture, NULL, fixture_setup, test_web_flow, fixture_teardown);
 	g_test_add("/research/feed", Fixture, NULL, fixture_setup, test_feed, fixture_teardown);
+	g_test_add("/research/wayback", Fixture, NULL, fixture_setup, test_wayback, fixture_teardown);
+	g_test_add("/research/wayback-off", Fixture, "    archive_fallback: false\n", fixture_setup, test_wayback_off,
+	           fixture_teardown);
+	g_test_add("/research/follow-up", Fixture, "    max_turns: 1\n", fixture_setup, test_follow_up, fixture_teardown);
+	g_test_add_func("/research/local-only-ai", test_local_only_ai);
 	g_test_add("/research/handoff", Fixture, "+ai\n", fixture_setup, test_handoff, fixture_teardown);
 	{
 		g_autofree gchar *index = g_build_filename(LRS_TEST_BUILDDIR, "modules", "index.so", NULL);

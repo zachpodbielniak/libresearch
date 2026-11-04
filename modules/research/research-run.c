@@ -22,7 +22,9 @@
  *   reading    the chosen sources are read, concurrency at a time: from
  *              the personal index when it holds a fresh copy, otherwise
  *              through the SSRF-guarded fetch (which the index module
- *              records); an unreadable page leaves its snippet
+ *              records), falling back to the page's newest Wayback
+ *              Machine copy when it is gone or unreachable
+ *              (archive_fallback); an unreadable page leaves its snippet
  *   writing    the model writes the answer from the numbered sources,
  *              streamed into the run as it arrives
  *   done       the citation check runs on the final answer: a citation
@@ -67,11 +69,14 @@ struct _LrsResearchRun
 	GPtrArray           *pool;           /* LrsResult, the first round's */
 	GPtrArray           *sources;        /* LrsResearchSource */
 	GPtrArray           *queries;        /* gchar: the question, then follow-ups */
-	GPtrArray           *follow_ups;     /* LrsSearchResponse, NULL entries failed */
+	GPtrArray           *follow_up_responses;    /* LrsSearchResponse, NULL entries failed */
 	GHashTable          *taken;          /* normalized URL set */
 	GHashTable          *per_host;       /* host -> sources taken */
 	GString             *answer;
 	guint                dropped;
+	gchar               *prompt;         /* the writing prompt, kept for follow-ups */
+	GPtrArray           *follow_ups;     /* LrsResearchFollowUp */
+	gboolean             answering;      /* a follow-up is being written */
 	GError              *error;
 	gint64               started;
 	gint64               finished;
@@ -118,6 +123,7 @@ source_free(
 	lrs_result_unref(source->result);
 	g_free(source->query);
 	g_free(source->text);
+	g_free(source->archive_url);
 	g_free(source);
 }
 
@@ -603,6 +609,8 @@ start_writing(
 		g_ptr_array_add(excerpts, source->text);
 	}
 	prompt = lrs_ai_build_research_prompt(self->question, results, excerpts);
+	g_free(self->prompt);
+	self->prompt = g_strdup(prompt);
 	system = self->system_prompt != NULL && self->system_prompt[0] != '\0' ? self->system_prompt :
 		lrs_ai_research_system_prompt();
 	messages = g_list_append(messages, ai_message_new_user(prompt));
@@ -652,9 +660,13 @@ on_page_fetched(
 	g_autoptr(LrsExtractResult) page = NULL;
 	g_autoptr(GError) error = NULL;
 
-	page = lrs_context_fetch_finish(LRS_CONTEXT(object), result, &error);
-	if (page != NULL && page->text != NULL && page->text[0] != '\0')
+	page = self->options.archive_fallback ? lrs_context_fetch_archive_finish(LRS_CONTEXT(object), result, &error)
+	                                      : lrs_context_fetch_finish(LRS_CONTEXT(object), result, &error);
+	if (page != NULL && page->text != NULL && page->text[0] != '\0') {
 		source->text = lrs_text_truncate(page->text, self->options.page_chars);
+		/* the live page was gone: the text is the Wayback copy's */
+		source->archive_url = g_strdup(page->archive_url);
+	}
 	else if (error != NULL)
 		g_debug("research: [%u] %s not read: %s", source->n, source->result->url, error->message);
 	source_read(self);
@@ -698,7 +710,12 @@ read_next(
 		job = g_new0(ReadJob, 1);
 		job->run = g_object_ref(self);
 		job->index = index;
-		lrs_context_fetch_async(self->context, source->result->url, self->cancellable, on_page_fetched, job);
+		/* a dead link is read from its newest Wayback copy when allowed */
+		if (self->options.archive_fallback)
+			lrs_context_fetch_archive_async(self->context, source->result->url, LRS_FETCH_ARCHIVE_FALLBACK,
+			                                self->cancellable, on_page_fetched, job);
+		else
+			lrs_context_fetch_async(self->context, source->result->url, self->cancellable, on_page_fetched, job);
 	}
 }
 
@@ -728,11 +745,11 @@ follow_ups_done(
 	guint n = 0;
 	guint i;
 
-	for (i = 0; i < self->follow_ups->len; i++)
-		n += g_ptr_array_index(self->follow_ups, i) != NULL;
+	for (i = 0; i < self->follow_up_responses->len; i++)
+		n += g_ptr_array_index(self->follow_up_responses, i) != NULL;
 	/* the extra pages, shared among the searches that answered */
-	for (i = 0; i < self->follow_ups->len && budget > 0 && n > 0; i++) {
-		LrsSearchResponse *response = g_ptr_array_index(self->follow_ups, i);
+	for (i = 0; i < self->follow_up_responses->len && budget > 0 && n > 0; i++) {
+		LrsSearchResponse *response = g_ptr_array_index(self->follow_up_responses, i);
 		g_autoptr(GPtrArray) picked = NULL;
 		guint share = (budget + n - 1) / n;
 
@@ -768,7 +785,7 @@ on_follow_up_searched(
 	if (response != NULL && !check_response(response, &error))
 		g_clear_pointer(&response, lrs_search_response_unref);
 	if (response != NULL)
-		g_ptr_array_index(self->follow_ups, job->index) = g_steal_pointer(&response);
+		g_ptr_array_index(self->follow_up_responses, job->index) = g_steal_pointer(&response);
 	else if (error != NULL && g_error_matches(error, LRS_ERROR, LRS_ERROR_FORBIDDEN))
 		/* a confidential follow-up is never read, like the first search */
 		g_message("research: follow-up \"%s\" skipped: %s",
@@ -822,8 +839,8 @@ on_plan_written(
 	}
 
 	/* the follow-up searches run at once */
-	self->follow_ups = g_ptr_array_new_full(self->queries->len - 1, (GDestroyNotify)lrs_search_response_unref);
-	g_ptr_array_set_size(self->follow_ups, self->queries->len - 1);
+	self->follow_up_responses = g_ptr_array_new_full(self->queries->len - 1, (GDestroyNotify)lrs_search_response_unref);
+	g_ptr_array_set_size(self->follow_up_responses, self->queries->len - 1);
 	self->total = self->queries->len - 1;
 	self->done = 0;
 	self->pending = self->total;
@@ -900,6 +917,197 @@ on_searched(
 }
 
 /* ------------------------------------------------------------------------ */
+/* Follow-up questions                                                      */
+/* ------------------------------------------------------------------------ */
+
+static void
+follow_up_free(
+	gpointer  data
+){
+	LrsResearchFollowUp *follow_up = data;
+
+	g_free(follow_up->question);
+	g_string_free(follow_up->answer, TRUE);
+	g_free(follow_up->error);
+	g_free(follow_up);
+}
+
+/* The system prompt of the run's answers (writing and follow-ups). */
+static const gchar *
+writing_system_prompt(
+	LrsResearchRun  *self
+){
+	return self->system_prompt != NULL && self->system_prompt[0] != '\0' ? self->system_prompt :
+		lrs_ai_research_system_prompt();
+}
+
+static void
+on_follow_up_delta(
+	const gchar  *text,
+	gpointer      user_data
+){
+	LrsResearchRun *self = user_data;
+	LrsResearchFollowUp *follow_up = g_ptr_array_index(self->follow_ups, self->follow_ups->len - 1);
+
+	g_string_append(follow_up->answer, text);
+	emit_changed(self);
+}
+
+static void
+on_follow_up_written(
+	GObject       *source,
+	GAsyncResult  *result,
+	gpointer       user_data
+){
+	g_autoptr(GTask) task = user_data;
+	LrsResearchRun *self = g_task_get_source_object(task);
+	LrsResearchFollowUp *follow_up = g_ptr_array_index(self->follow_ups, self->follow_ups->len - 1);
+	g_autoptr(GError) error = NULL;
+	g_autofree gchar *text = NULL;
+
+	(void)source;
+	text = lrs_ai_answer_finish(result, &error);
+	follow_up->done = TRUE;
+	self->answering = FALSE;
+	if (text == NULL) {
+		follow_up->error = g_strdup_printf("the model did not answer: %s", error->message);
+		emit_changed(self);
+		g_task_return_error(task, g_steal_pointer(&error));
+		return;
+	}
+	/* the same citation check as the answer, against the same sources */
+	{
+		g_autofree gchar *checked = lrs_research_check_citations(text, self->sources->len, NULL,
+		                                                         &follow_up->dropped);
+
+		g_string_assign(follow_up->answer, checked);
+	}
+	emit_changed(self);
+	g_task_return_boolean(task, TRUE);
+}
+
+/**
+ * lrs_research_run_ask_async:
+ * @self: a finished run (%LRS_RESEARCH_PHASE_DONE)
+ * @question: the follow-up question, up to LRS_RESEARCH_MAX_FOLLOW_UP bytes
+ * @cancellable: (nullable): a #GCancellable
+ * @callback: called when the answer is complete or failed
+ * @user_data: data for @callback
+ *
+ * Asks a follow-up question about the answer. The model gets the whole
+ * conversation: the numbered sources with their text (the writing
+ * prompt), the answer, earlier follow-ups, then @question, under the same
+ * instructions, so it answers from the same pages and cites them the
+ * same way; its answer gets the same citation check. No new search runs.
+ * One follow-up at a time; it streams into the run's follow-ups and emits
+ * "changed".
+ */
+void
+lrs_research_run_ask_async(
+	LrsResearchRun       *self,
+	const gchar          *question,
+	GCancellable         *cancellable,
+	GAsyncReadyCallback   callback,
+	gpointer              user_data
+){
+	g_autoptr(GTask) task = NULL;
+	g_autofree gchar *trimmed = NULL;
+	LrsResearchFollowUp *follow_up;
+	GList *messages = NULL;
+	guint i;
+
+	g_return_if_fail(LRS_IS_RESEARCH_RUN(self));
+	task = g_task_new(self, cancellable, callback, user_data);
+	g_task_set_source_tag(task, lrs_research_run_ask_async);
+	trimmed = question != NULL ? g_strstrip(g_strdup(question)) : NULL;
+	if (self->phase != LRS_RESEARCH_PHASE_DONE || self->prompt == NULL) {
+		g_task_return_new_error(task, LRS_ERROR, LRS_ERROR_INVALID_ARGUMENT,
+		                        "follow-up questions wait for the answer");
+		return;
+	}
+	if (self->answering) {
+		g_task_return_new_error(task, LRS_ERROR, LRS_ERROR_BLOCKED, "wait for the current follow-up answer");
+		return;
+	}
+	if (trimmed == NULL || trimmed[0] == '\0' || strlen(trimmed) > LRS_RESEARCH_MAX_FOLLOW_UP) {
+		g_task_return_new_error(task, LRS_ERROR, LRS_ERROR_INVALID_ARGUMENT,
+		                        "a follow-up question has 1 to %d characters", LRS_RESEARCH_MAX_FOLLOW_UP);
+		return;
+	}
+
+	/* the conversation so far: sources and answer, earlier follow-ups */
+	messages = g_list_append(messages, ai_message_new_user(self->prompt));
+	messages = g_list_append(messages, ai_message_new_assistant(self->answer->str));
+	for (i = 0; i < self->follow_ups->len; i++) {
+		LrsResearchFollowUp *earlier = g_ptr_array_index(self->follow_ups, i);
+
+		if (earlier->error != NULL)
+			continue;
+		messages = g_list_append(messages, ai_message_new_user(earlier->question));
+		messages = g_list_append(messages, ai_message_new_assistant(earlier->answer->str));
+	}
+	messages = g_list_append(messages, ai_message_new_user(trimmed));
+
+	follow_up = g_new0(LrsResearchFollowUp, 1);
+	follow_up->question = g_steal_pointer(&trimmed);
+	follow_up->answer = g_string_new(NULL);
+	g_ptr_array_add(self->follow_ups, follow_up);
+	self->answering = TRUE;
+	emit_changed(self);
+	lrs_ai_answer_async(self->provider, messages, writing_system_prompt(self), self->options.max_tokens,
+	                    self->options.timeout, on_follow_up_delta, self, cancellable, on_follow_up_written,
+	                    g_steal_pointer(&task));
+	g_list_free_full(messages, g_object_unref);
+}
+
+/**
+ * lrs_research_run_ask_finish:
+ * @self: the run
+ * @result: the result given to the callback
+ * @error: return location for a #GError
+ *
+ * Returns: %TRUE when the follow-up answer is complete
+ */
+gboolean
+lrs_research_run_ask_finish(
+	LrsResearchRun  *self,
+	GAsyncResult    *result,
+	GError         **error
+){
+	g_return_val_if_fail(g_task_is_valid(result, self), FALSE);
+	return g_task_propagate_boolean(G_TASK(result), error);
+}
+
+/**
+ * lrs_research_run_get_follow_ups:
+ * @self: a run
+ *
+ * Returns: (transfer none) (element-type LrsResearchFollowUp): the
+ *   follow-up questions and their answers, in order
+ */
+GPtrArray *
+lrs_research_run_get_follow_ups(
+	LrsResearchRun  *self
+){
+	g_return_val_if_fail(LRS_IS_RESEARCH_RUN(self), NULL);
+	return self->follow_ups;
+}
+
+/**
+ * lrs_research_run_is_answering:
+ * @self: a run
+ *
+ * Returns: whether a follow-up answer is being written
+ */
+gboolean
+lrs_research_run_is_answering(
+	LrsResearchRun  *self
+){
+	g_return_val_if_fail(LRS_IS_RESEARCH_RUN(self), FALSE);
+	return self->answering;
+}
+
+/* ------------------------------------------------------------------------ */
 /* GObject                                                                  */
 /* ------------------------------------------------------------------------ */
 
@@ -926,10 +1134,12 @@ lrs_research_run_finalize(GObject *object)
 	g_ptr_array_unref(self->pool);
 	g_ptr_array_unref(self->sources);
 	g_ptr_array_unref(self->queries);
-	g_clear_pointer(&self->follow_ups, g_ptr_array_unref);
+	g_clear_pointer(&self->follow_up_responses, g_ptr_array_unref);
 	g_hash_table_unref(self->taken);
 	g_hash_table_unref(self->per_host);
 	g_string_free(self->answer, TRUE);
+	g_free(self->prompt);
+	g_ptr_array_unref(self->follow_ups);
 	g_clear_error(&self->error);
 	g_clear_object(&self->task);
 	g_clear_object(&self->cancellable);
@@ -1010,6 +1220,7 @@ lrs_research_run_init(LrsResearchRun *self)
 	self->taken = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
 	self->per_host = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
 	self->answer = g_string_new(NULL);
+	self->follow_ups = g_ptr_array_new_with_free_func(follow_up_free);
 }
 
 /**

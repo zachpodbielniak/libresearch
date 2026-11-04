@@ -676,7 +676,7 @@ test_default_config_block(void)
 		g_string_append_printf(yaml, "%s\n", lines[i] + 2);
 		keys++;
 	}
-	g_assert_cmpuint(keys, ==, 25);
+	g_assert_cmpuint(keys, ==, 26);
 	{
 		g_autoptr(LrsConfig) config = NULL;
 		g_autoptr(LrsContext) context = NULL;

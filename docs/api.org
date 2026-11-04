@@ -4,7 +4,7 @@
 #+categories: libresearch documentation
 #+created: 2026-10-28T00:00:00-04:00
 #+updated: 2026-11-04T00:00:00-05:00
-#+version: 0.9.0
+#+version: 0.9.1
 
 * Overview
 =libresearchd= serves a versioned REST API under =/api/v1=, a SearXNG-compatible endpoint at =/search?format=json=, and the HTML interface. The machine-readable description is =GET /api/v1/openapi.yaml= (OpenAPI 3.1).
@@ -188,7 +188,7 @@ One research run with the [[file:research.org][research]] module: search, read t
 | =deep= | =1= / =true= / =on=: the model writes follow-up searches that run too |
 | =format= | =json= (default), =yaml=, =org=, =markdown=, =text= |
 | =category=, =engines=, =lang=, =time_range=, =safesearch=, =nocache= | the searches' defaults, as for =/api/v1/search= |
-The JSON is ={schema: "libresearch.research/1", question, answer, model, elapsed_ms, deep, dropped_citations, queries: [...], sources: [{n, title, url, host, excerpt, query, read, from_index, cited, engines}]}=; =answer= is Markdown citing =sources[].n= as =[n]=.
+The JSON is ={schema: "libresearch.research/1", question, answer, model, elapsed_ms, deep, dropped_citations, queries: [...], sources: [{n, title, url, host, excerpt, query, read, from_index, archive_url, cited, engines}], followups: [{question, answer, dropped_citations}]}= (=followups= is empty here; it fills in exports of web runs); =answer= is Markdown citing =sources[].n= as =[n]=.
 | Status | Code | When |
 |--------+------+------|
 | 400 | =invalid_argument= | missing or long =q=, bad =pages= or =format= |

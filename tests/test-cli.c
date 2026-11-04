@@ -170,6 +170,7 @@ test_research(
 	g_assert_cmpint(run(&help, NULL, "research", "--help", NULL), ==, 0);
 	g_assert_nonnull(strstr(help, "--deep"));
 	g_assert_nonnull(strstr(help, "--pages"));
+	g_assert_nonnull(strstr(help, "--progress"));
 	g_assert_nonnull(strstr(help, "libresearch research -f org"));
 	g_assert_cmpint(run(NULL, &usage, "-c", f->config, "research", NULL), ==, 2);
 	g_assert_nonnull(strstr(usage, "needs a question"));

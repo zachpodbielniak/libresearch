@@ -58,6 +58,12 @@ lrs_ai_setup_new_provider(
 	GError           **error
 );
 
+gboolean
+lrs_ai_setup_is_local(
+	const LrsAiSetup  *setup,
+	gchar            **out_reason
+);
+
 gchar *
 lrs_ai_setup_describe(
 	const LrsAiSetup  *setup

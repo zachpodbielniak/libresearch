@@ -4,7 +4,7 @@
 #+categories: libresearch documentation
 #+created: 2026-10-28T00:00:00-04:00
 #+updated: 2026-11-04T00:00:00-05:00
-#+version: 0.9.0
+#+version: 0.9.1
 
 * Overview
 =libresearch COMMAND [OPTIONS] [ARGS]=. Every command runs in-process by default, building the same engine stack =libresearchd= uses from the same configuration. With =--server URL= (or =LIBRESEARCH_SERVER=) it calls a running =libresearchd= instead and prints exactly what the local run would.
@@ -129,6 +129,7 @@ libresearch --server http://127.0.0.1:8087 research 'what is LQL'
 | =-d, --deep= | the model writes follow-up searches, whose pages are read too |
 | =-P, --pages N= | pages to read (default =modules.research.pages=, capped at =max_pages=) |
 | =-f, --format F= | =text= (default), =markdown=, =org= (a notes-ready org file), =json= / =yaml= (the =libresearch.research/1= document); =--json=, =--yaml= too |
+| =--progress= | progress lines on stderr even when it is not a terminal (an editor reading the pipe, see [[file:research.org::*Emacs and cmacs][research.org: Emacs and cmacs]]) |
 | =-C=, =-e=, =-t=, =-l=, ... | the searches' defaults, as for =search= |
 - Progress ("research: reading pages 2/6") goes to stderr when it is a terminal and =--quiet= is not set; the answer prints when complete.
 - With =--server= the server's =/api/v1/research= runs it; every format is written locally from its document.

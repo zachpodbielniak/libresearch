@@ -19,6 +19,7 @@
  *   excerpt            the start of the text read, or snippet (source)
  *   read               the page's text was read               (source)
  *   from_index         ...from the personal index             (source)
+ *   archive_url        ...from this Wayback Machine copy      (source)
  *   cited              the answer cites it                    (source)
  *   query              the search that found it               (source)
  *   engines            the engines that returned it           (source)
@@ -27,6 +28,9 @@
  *   deep               a deep run                             (answer)
  *   queries            every search run                       (answer)
  *   dropped_citations  citations removed by the check         (answer)
+ *
+ * After the sources come the follow-ups asked on the web page, one row
+ * each: kind "followup", the question in title, the answer in text.
  *
  * The core reads this shape back (lrs-lql-research.c) for the CLI's and
  * the API's formats and for feeds, so the names are a contract.
@@ -41,7 +45,7 @@ static const struct
 	LqlValueType   type;
 	const gchar   *description;
 } columns[] = {
-	{ "kind", LQL_VALUE_TYPE_STRING, "\"answer\" (the first row) or \"source\"" },
+	{ "kind", LQL_VALUE_TYPE_STRING, "\"answer\" (the first row), \"source\" or \"followup\"" },
 	{ "n", LQL_VALUE_TYPE_INT, "a source's citation number, from 1" },
 	{ "title", LQL_VALUE_TYPE_STRING, "the question (answer), the page's title (source)" },
 	{ "url", LQL_VALUE_TYPE_STRING, "the source's address" },
@@ -50,6 +54,7 @@ static const struct
 	{ "excerpt", LQL_VALUE_TYPE_STRING, "the start of the text read, or the snippet" },
 	{ "read", LQL_VALUE_TYPE_BOOLEAN, "the page's text was read (FALSE: snippet only)" },
 	{ "from_index", LQL_VALUE_TYPE_BOOLEAN, "the text came from the personal index" },
+	{ "archive_url", LQL_VALUE_TYPE_STRING, "the Wayback Machine copy read when the page was gone" },
 	{ "cited", LQL_VALUE_TYPE_BOOLEAN, "the answer cites the source" },
 	{ "query", LQL_VALUE_TYPE_STRING, "the search that found the source" },
 	{ "engines", LQL_VALUE_TYPE_ARRAY, "the engines that returned the source" },
@@ -157,9 +162,24 @@ lrs_research_run_to_table(
 		lql_record_take(row, "excerpt", excerpt[0] != '\0' ? lql_value_new_string(excerpt) : lql_value_new_null());
 		lql_record_take(row, "read", lql_value_new_boolean(source->text != NULL));
 		lql_record_take(row, "from_index", lql_value_new_boolean(source->from_index));
+		lql_record_take(row, "archive_url", string_or_null(source->archive_url));
 		lql_record_take(row, "cited", lql_value_new_boolean(source->cited));
 		lql_record_take(row, "query", string_or_null(source->query));
 		lql_record_take(row, "engines", lql_value_new_array(engines));
+		lql_table_take_row(table, row);
+	}
+
+	/* then the follow-ups that were answered */
+	for (i = 0; i < lrs_research_run_get_follow_ups(run)->len; i++) {
+		LrsResearchFollowUp *follow_up = g_ptr_array_index(lrs_research_run_get_follow_ups(run), i);
+		LqlRecord *row;
+
+		if (!follow_up->done || follow_up->error != NULL)
+			continue;
+		row = empty_row("followup");
+		lql_record_take(row, "title", lql_value_new_string(follow_up->question));
+		lql_record_take(row, "text", lql_value_new_string(follow_up->answer->str));
+		lql_record_take(row, "dropped_citations", lql_value_new_int(follow_up->dropped));
 		lql_table_take_row(table, row);
 	}
 	return table;
@@ -202,11 +222,13 @@ progress_text(
  * @id: the run's id, for the poll and the downloads
  * @mount_url: the module's mount ("/x/research")
  * @model: (nullable): the provider and model, shown when done
+ * @max_turns: follow-up questions allowed; the form disappears after
  *
  * The run's fragment on the /research page: the progress (polling itself
- * every 900 ms while the run works), the answer with its citations
- * linked, the sources with read / snippet / not cited marks, and the
- * downloads. Everything from the run is escaped.
+ * every 900 ms while the run works or a follow-up is being answered), the
+ * answer with its citations linked, the sources with read / snippet / not
+ * cited marks, the follow-up questions and their answers, the question
+ * form, and the downloads. Everything from the run is escaped.
  *
  * Returns: (transfer full): the HTML
  */
@@ -215,11 +237,14 @@ lrs_research_render_body(
 	LrsResearchRun  *run,
 	const gchar     *id,
 	const gchar     *mount_url,
-	const gchar     *model
+	const gchar     *model,
+	guint            max_turns
 ){
 	GString *out = g_string_new(NULL);
 	LrsResearchPhase phase = lrs_research_run_get_phase(run);
 	gboolean working = phase != LRS_RESEARCH_PHASE_DONE && phase != LRS_RESEARCH_PHASE_FAILED;
+	gboolean answering = lrs_research_run_is_answering(run);
+	GPtrArray *follow_ups = lrs_research_run_get_follow_ups(run);
 	GPtrArray *sources = lrs_research_run_get_sources(run);
 	GPtrArray *queries = lrs_research_run_get_queries(run);
 	g_autoptr(GPtrArray) cited = lrs_research_run_get_cited_results(run);
@@ -228,7 +253,7 @@ lrs_research_render_body(
 	guint i;
 
 	g_string_append_printf(out, "<div class=\"research-run\" id=\"research-%s\"", id);
-	if (working)
+	if (working || answering)
 		g_string_append_printf(out, " hx-get=\"%s/poll?r=%s\" hx-trigger=\"load delay:900ms\" hx-swap=\"outerHTML\"",
 		                       mount_url, id);
 	g_string_append_printf(out, " aria-live=\"polite\" aria-busy=\"%s\"><h2 class=\"research-q\">%s</h2>",
@@ -274,6 +299,7 @@ lrs_research_render_body(
 			                                               source->result->title : source->result->url);
 			g_autofree gchar *host = lrs_url_get_host(source->result->url);
 			g_autofree gchar *host_html = lrs_text_escape_html(host != NULL ? host : "");
+			g_autofree gchar *archive = NULL;
 			const gchar *mark;
 			const gchar *mark_class;
 
@@ -284,12 +310,21 @@ lrs_research_render_body(
 				mark = "snippet only";
 				mark_class = "ai-unread";
 			} else {
-				mark = source->from_index ? "read (personal index)" : "page read";
+				mark = source->from_index ? "read (personal index)" :
+				       source->archive_url != NULL ? "read (Wayback copy)" : "page read";
 				mark_class = "ai-read";
 			}
+			/* the Wayback copy the text came from, linked (http(s) only) */
+			if (source->archive_url != NULL && lrs_url_is_http(source->archive_url)) {
+				g_autofree gchar *archive_href = lrs_text_escape_html(source->archive_url);
+
+				archive = g_strdup_printf(" <small><a class=\"research-archive\" href=\"%s\" rel=\"noreferrer\">"
+				                          "archived copy</a></small>", archive_href);
+			}
 			g_string_append_printf(out, "<li id=\"src-%s-%u\"><a href=\"%s\" rel=\"noreferrer\">%s</a> "
-			                       "<small class=\"research-host\">%s</small><small class=\"%s\">%s</small>%s</li>",
+			                       "<small class=\"research-host\">%s</small><small class=\"%s\">%s</small>%s%s</li>",
 			                       id, source->n, href, title, host_html, mark_class, mark,
+			                       archive != NULL ? archive : "",
 			                       phase == LRS_RESEARCH_PHASE_DONE && !source->cited ?
 			                       "<small class=\"research-uncited\">not cited</small>" : "");
 		}
@@ -312,6 +347,34 @@ lrs_research_render_body(
 		                       mount_url, id, mount_url, id, mount_url, id);
 		g_string_append(out, "<p class=\"research-note\">AI-generated from the pages listed; check the cited "
 		                     "sources.</p>");
+
+		/* the follow-up conversation, then the form for the next question */
+		for (i = 0; i < follow_ups->len; i++) {
+			LrsResearchFollowUp *follow_up = g_ptr_array_index(follow_ups, i);
+			g_autofree gchar *q = lrs_text_escape_html(follow_up->question);
+
+			g_string_append_printf(out, "<div class=\"ai-turn ai-user research-followup-q\">%s</div>", q);
+			if (follow_up->error != NULL) {
+				g_autofree gchar *e = lrs_text_escape_html(follow_up->error);
+
+				g_string_append_printf(out, "<div class=\"ai-turn ai-error\">%s</div>", e);
+			} else {
+				g_autofree gchar *html = lrs_ai_markdown_to_html(follow_up->answer->str, cited);
+
+				g_string_append_printf(out, "<div class=\"ai-turn research-followup-a%s\">%s%s</div>",
+				                       follow_up->done ? "" : " ai-pending", html,
+				                       follow_up->done ? "" : "<span class=\"ai-dots\"></span>");
+			}
+		}
+		if (!answering && follow_ups->len < max_turns)
+			g_string_append_printf(out,
+				"<form class=\"research-ask ai-ask\" hx-post=\"%s/ask\" hx-target=\"#research-%s\" "
+				"hx-swap=\"outerHTML\"><input type=\"hidden\" name=\"r\" value=\"%s\">"
+				"<input type=\"text\" name=\"message\" maxlength=\"2000\" required autocomplete=\"off\" "
+				"placeholder=\"Ask a follow-up about these sources\xe2\x80\xa6\" aria-label=\"Ask a follow-up question\">"
+				"<button type=\"submit\">Ask</button></form>", mount_url, id, id);
+		else if (!answering)
+			g_string_append(out, "<p class=\"research-note\">This answer has reached its follow-up limit.</p>");
 	}
 	g_string_append(out, "</div>");
 	return g_string_free(out, FALSE);
@@ -355,6 +418,15 @@ lrs_research_css(void)
 		".research-sources small { margin-left: 0.4rem; font-size: 0.72rem; }\n"
 		".research-sources .ai-read { color: var(--green); }\n"
 		".research-sources .ai-unread { color: var(--overlay1); }\n"
+		".research-run .ai-user { margin: 0.8rem 0 0.4rem 2rem; padding: 0.45rem 0.75rem; color: var(--text);"
+		" border-radius: 0.8rem 0.8rem 0.2rem 0.8rem; background: var(--surface0); }\n"
+		".research-run .ai-error { color: var(--red); }\n"
+		".research-ask { display: flex; gap: 0.4rem; margin-top: 0.6rem; }\n"
+		".research-ask input[type=\"text\"] { flex: 1; min-width: 0; padding: 0.45rem 0.8rem; font: inherit;"
+		" color: var(--text); background: var(--surface0); border: 1px solid var(--surface1); border-radius: 999px; }\n"
+		".research-ask button { padding: 0 0.9rem; font: inherit; font-weight: 600; cursor: pointer;"
+		" color: var(--crust); background: var(--accent); border: 0; border-radius: 999px; }\n"
+		".research-archive { color: var(--overlay1); }\n"
 		".research-run .ai-dots::after { content: \"\\2026\"; animation: ai-pulse 1.2s ease-in-out infinite; }\n"
 		"@keyframes ai-pulse { 50% { opacity: 0.25; } }\n";
 }

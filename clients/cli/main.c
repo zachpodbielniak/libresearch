@@ -91,6 +91,7 @@ typedef struct
 	/* research */
 	gboolean    deep;
 	gint        pages;
+	gboolean    progress;
 } Options;
 
 static Options opt = { 0 };
@@ -162,6 +163,8 @@ static GOptionEntry research_entries[] = {
 	  "research: let the model write follow-up searches and read their pages too", NULL },
 	{ "pages", 'P', 0, G_OPTION_ARG_INT, &opt.pages,
 	  "research: pages to read (default modules.research.pages, up to max_pages)", "N" },
+	{ "progress", 0, 0, G_OPTION_ARG_NONE, &opt.progress,
+	  "research: progress lines on stderr even when it is not a terminal (editors, pipes)", NULL },
 	{ NULL }
 };
 
@@ -2028,7 +2031,7 @@ cmd_research(
 		append_param(params, "lang", opt.language);
 		append_param(params, "format", "json");
 		path = g_strdup_printf("/api/v1/research?%s", params->str);
-		if (!opt.quiet && isatty(STDERR_FILENO))
+		if (!opt.quiet && (opt.progress || isatty(STDERR_FILENO)))
 			g_printerr("research: asking %s (this takes a while)\n", remote_server());
 		doc = remote_get(path, &error);
 		if (doc == NULL)
@@ -2055,7 +2058,7 @@ cmd_research(
 			           module == NULL ? "loaded" : "active");
 			return EXIT_CONFIG;
 		}
-		if (!opt.quiet && isatty(STDERR_FILENO))
+		if (!opt.quiet && (opt.progress || isatty(STDERR_FILENO)))
 			g_signal_connect(module, "run-started", G_CALLBACK(on_research_started), &last);
 		base = lrs_query_new("");
 		code = fill_query(base, context);
