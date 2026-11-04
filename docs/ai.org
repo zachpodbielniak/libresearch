@@ -3,8 +3,8 @@
 #+authors: Zach Podbielniak
 #+categories: libresearch documentation
 #+created: 2026-10-28T00:00:00-04:00
-#+updated: 2026-11-01T00:00:00-04:00
-#+version: 0.6.0
+#+updated: 2026-11-04T00:00:00-05:00
+#+version: 0.9.0
 
 * Overview
 The =ai= module adds an *AI summary* panel to the results page. It sends the top results (and the readable text of the first few pages) to a language model through [[https://git.podbielniak.com/zachpodbielniak/ai-glib][ai-glib]], shows the answer with numbered citations that link to the results, and lets you ask follow-up questions about them.
@@ -113,6 +113,8 @@ A summary skims: a few snippets and the start of the top =read_pages= pages, in 
 3. *Writing.* Its own instructions ask for a direct answer first, then details under headings, a citation =[n]= after every factual statement, disagreements between pages called out, and a closing "Gaps" section on what the pages do not answer; up to =research_max_tokens=.
 4. *Follow-ups* work as in a summary and keep the research instructions and page text.
 
+*With the research module.* When the [[file:research.org][research]] module is active it owns deep research: the panel's button (and the one under a summary) becomes a link to =/research= with the question filled in, which searches again, reads the pages with per-site caps and the personal index, can run follow-up searches (/deep/), checks the citations, and is also on the CLI, the API, LQL and feeds. The =research_*= keys here then only matter if the research module goes away.
+
 It starts from the panel's "Deep research" button, or from the button under a finished summary; either opens a new conversation (a summary's numbering and research's differ). It counts once against =per_minute= and =max_busy=. It costs more than a summary: several whole pages of input and a longer answer.
 
 * LQL functions
@@ -162,6 +164,8 @@ On a =server.public= instance the module refuses to start unless =allow_public: 
 | =/x/ai/poll= | GET =c= | the chat body; it polls again while an answer is being written |
 | =/x/ai/ask= | POST =c=, =message= | adds a question (up to 2000 characters); the chat body |
 | =/x/ai/research= | POST =c= | starts deep research in a new conversation over =c='s results; its chat body (=404= when =research: false=) |
+The provider setup (resolving =apps.ai-tui=, the file policy, the working directory), one streamed answer with a timeout, and the =modules.*= config readers live in =modules/ai/ai-setup.c=, which the research module compiles in too, so both modules resolve providers and refuse unsafe ones the same way.
+
 Errors: =404= expired or unknown conversation, =400= empty question, =409= an answer is still being written, =429= rate or question limit, =503= =max_busy= reached. Cross-site POSTs are refused by the daemon before they reach the module.
 
 * Troubleshooting

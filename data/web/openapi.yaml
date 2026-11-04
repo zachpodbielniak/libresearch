@@ -53,6 +53,33 @@ components:
                      module, timeout, too_large, all_engines_failed, no_engines, unauthorized,
                      rate_limited, cancelled, internal, invalid_query, search_failed]
             message: { type: string }
+    ResearchResponse:
+      type: object
+      required: [schema, question, answer, sources]
+      properties:
+        schema: { type: string, enum: [libresearch.research/1] }
+        question: { type: string }
+        answer: { type: string, description: "Markdown citing sources[].n as [n]" }
+        model: { type: string, nullable: true }
+        elapsed_ms: { type: integer }
+        deep: { type: boolean }
+        dropped_citations: { type: integer, description: Citations of sources that do not exist, removed }
+        queries: { type: array, items: { type: string } }
+        sources:
+          type: array
+          items:
+            type: object
+            properties:
+              n: { type: integer }
+              title: { type: string, nullable: true }
+              url: { type: string }
+              host: { type: string, nullable: true }
+              excerpt: { type: string, nullable: true }
+              query: { type: string, nullable: true }
+              read: { type: boolean }
+              from_index: { type: boolean }
+              cited: { type: boolean }
+              engines: { type: array, items: { type: string } }
     QueryError:
       description: An LQL error (/api/v1/query) with its position and a caret excerpt
       type: object
@@ -261,6 +288,48 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/QueryError" }
+  /api/v1/research:
+    get:
+      summary: Research a question, a cited answer from the pages read (research module, docs/research.org)
+      description: >
+        Searches the question, reads the best pages (or their personal index
+        copies), and has the model write an answer citing them as [n], with
+        the citations checked. Takes minutes. Needs the opt-in research
+        module (make AI=1, modules.research.enabled). Rate limited by
+        rate_limit.query_per_minute.
+      parameters:
+        - { name: q, in: query, required: true, description: The question (up to 2000 bytes), schema: { type: string } }
+        - { name: pages, in: query, description: Pages to read (capped at modules.research.max_pages), schema: { type: integer, minimum: 1, maximum: 20 } }
+        - { name: deep, in: query, description: Also run follow-up searches the model writes, schema: { type: string, enum: ["1", "true", "on"] } }
+        - { name: format, in: query, schema: { type: string, enum: [json, yaml, org, markdown, text], default: json } }
+        - { name: category, in: query, schema: { type: string, enum: [web, images, videos, news, code] } }
+        - { name: engines, in: query, description: Comma-separated engine ids, schema: { type: string } }
+        - { name: lang, in: query, schema: { type: string, example: en-US } }
+        - { name: time_range, in: query, schema: { type: string, enum: [any, day, week, month, year] } }
+      responses:
+        "200":
+          description: The answer
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ResearchResponse" }
+            text/org: { schema: { type: string } }
+            text/markdown: { schema: { type: string } }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403":
+          description: research_failed, the search reached a confidential engine
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "404":
+          description: not_found, the research module is not active
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+        "502": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+        "504": { $ref: "#/components/responses/Error" }
   /api/v1/saved:
     get:
       summary: Saved LQL queries with their feed URLs (docs/saved-queries.org)

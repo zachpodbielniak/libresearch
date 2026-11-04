@@ -3,8 +3,8 @@
 #+authors: Zach Podbielniak
 #+categories: libresearch documentation
 #+created: 2026-10-28T00:00:00-04:00
-#+updated: 2026-11-03T00:00:00-05:00
-#+version: 0.8.0
+#+updated: 2026-11-04T00:00:00-05:00
+#+version: 0.9.0
 
 * Overview
 =libresearchd= serves a versioned REST API under =/api/v1=, a SearXNG-compatible endpoint at =/search?format=json=, and the HTML interface. The machine-readable description is =GET /api/v1/openapi.yaml= (OpenAPI 3.1).
@@ -178,6 +178,31 @@ curl -d name=gtk-week --data-urlencode 'q=gtk4 | filter published >= now() - 7d'
 curl "$S/api/v1/saved" | jq -r '.queries[] | "\(.name) \(.feed_url)"'
 curl -X DELETE "$S/api/v1/saved/gtk-week"
 #+end_src
+
+** GET /api/v1/research
+One research run with the [[file:research.org][research]] module: search, read the best pages, a cited answer. It answers when the run is complete, which takes minutes; =404 not_found= when the module is not active.
+| Parameter | Meaning |
+|-----------+---------|
+| =q= | the question (required, up to 2000 bytes) |
+| =pages= | pages to read, 1 to 20 (capped at =modules.research.max_pages=) |
+| =deep= | =1= / =true= / =on=: the model writes follow-up searches that run too |
+| =format= | =json= (default), =yaml=, =org=, =markdown=, =text= |
+| =category=, =engines=, =lang=, =time_range=, =safesearch=, =nocache= | the searches' defaults, as for =/api/v1/search= |
+The JSON is ={schema: "libresearch.research/1", question, answer, model, elapsed_ms, deep, dropped_citations, queries: [...], sources: [{n, title, url, host, excerpt, query, read, from_index, cited, engines}]}=; =answer= is Markdown citing =sources[].n= as =[n]=.
+| Status | Code | When |
+|--------+------+------|
+| 400 | =invalid_argument= | missing or long =q=, bad =pages= or =format= |
+| 403 | =research_failed= | the search reached a confidential engine |
+| 404 | =not_found= | the research module is not active |
+| 502 | =research_failed= | the search, or the model, failed (including an answer with no text) |
+| 503 | =research_failed= | =modules.research.max_busy= runs are going |
+| 504 | =timeout= | the LQL time limit ran out |
+| 429 | =rate_limited= | over =rate_limit.query_per_minute= |
+#+begin_src sh
+curl "$S/api/v1/research?q=what%20is%20LQL&deep=1" | jq -r '.answer, (.sources[] | "[\(.n)] \(.url)")'
+curl "$S/api/v1/research?q=gobject%20toggle%20references&format=org" > toggle_refs.org
+#+end_src
+The same answer is the LQL query =research "q", pages: N, deep: TRUE= on =/api/v1/query=, as rows.
 
 ** GET /api/v1/infobox?q=
 Instant answers only; the same document with empty =results= and =engines=.

@@ -3,8 +3,8 @@
 #+authors: Zach Podbielniak
 #+categories: libresearch documentation
 #+created: 2026-10-28T00:00:00-04:00
-#+updated: 2026-11-01T00:00:00-04:00
-#+version: 0.6.0
+#+updated: 2026-11-04T00:00:00-05:00
+#+version: 0.9.0
 
 * Overview
 A module is an =LrsModule= subclass that also implements one or more hook interfaces. It is delivered either as
@@ -79,6 +79,7 @@ Code is never unloaded: modules register static GTypes, so they stay resident. O
 | =LrsWebExtension=    | collector  | =get_mount=, =render_panel=, =get_css=, =handle_async/finish=, =render_result_actions= | add web actions, a results panel, per-result actions and CSS (see below) |
 | =LqlFunctionProvider= | collector | =GPtrArray *get_functions(self)=              | add LQL functions (scalar, aggregate or batch) to every query (see below) |
 | =LqlSource=          | collector  | =get_name=, =get_columns=, =fetch_async/finish= (optional =classify=, =accepts_limit=) | add a source for =fetch NAME, ...= in LQL (see below) |
+| =LqlSourceProvider=  | collector  | =get_sources=, =get_source_commands= | add sources and *source commands* of their own (=research "q", pages: 8=) to LQL (see below) |
 Collectors gather every active module's contribution; transforms run in priority order, each seeing the previous result.
 
 ** Infobox providers
@@ -96,6 +97,7 @@ The two LQL interfaces come from the LQL library (=<lql.h>=, included by =<libre
 - *Scalar* functions (=lql_function_new_scalar()=) compute one value per row, synchronously; add =LQL_FUNCTION_FLAG_NEEDS_ROW= to read the current row (=lql_function_call_get_row()=) and =LQL_FUNCTION_FLAG_VOLATILE= when the answer can change between calls. Keep them local and quick: they run on the main loop.
 - *Batch* functions (=lql_function_new_batch()=) receive all of a stage's rows at once and answer later, from the main context, with exactly one of =lql_batch_call_return_values()= (one value per row, in order) or =lql_batch_call_return_error()=. Anything remote (a model, an API) must be a batch function: one request per stage, never one per row. Hold a reference (=lql_batch_call_ref()=) across the asynchronous call and honour =lql_batch_call_get_cancellable()=.
 - *Model guard rails.* A batch function that sends rows to another service must call =lrs_lql_check_model_call(call, "the service", &error)= first and return the error when it refuses (the query searched a confidential engine), and must set =lql_function_set_max_rows(f, lrs_config_get_int(config, "lql.max_model_rows"))= so the executor rejects a stage with too many rows before any request. Build each row's text with =lrs_lql_describe_row(row, max_chars)= (title, URL and snippet for a search row, otherwise every non-empty field) and send nothing else: no tools, no files. Validate the answer's count; never return misaligned values. Like the =ai= and =decide= modules, such a module should refuse a =server.public= instance unless the operator allows it.
+- *Source commands* (=LqlSourceProvider=, =get_source_commands=) are sources reached by their own name with arguments (=research "question", deep: TRUE=), like the built-in =search=; the environment registers them with =lql_environment_add_source_provider()=. Return them only while the module is active, declare their parameters (=get_parameters=) for completion and =--describe=, and read the run's search defaults and lens with =lrs_lql_executor_get_base()= / =lrs_lql_executor_get_lens()= when they search. A command whose work takes minutes (pages and a model) implements =get_extra_time_ms= to lengthen the query's =lql.timeout_ms= by what its own settings allow, never by what the query asks. The =research= module is the example.
 - *Sources* (=LqlSource=) produce a table for =fetch NAME, param: value, ...=. A source of results should use =lrs_lql_search_columns()=, =lrs_lql_search_table_new()= and =lrs_lql_search_row(result)= so its rows are identical to the =search= source's (the =index= module's =personal_index= does). Validate every parameter and fail with =LQL_ERROR_ARGUMENT=; report a failing backend with =LQL_ERROR_SOURCE=.
 
 #+begin_src c

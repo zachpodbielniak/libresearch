@@ -3,8 +3,8 @@
 #+authors: Zach Podbielniak
 #+categories: libresearch documentation
 #+created: 2026-11-01T00:00:00-04:00
-#+updated: 2026-11-03T00:00:00-05:00
-#+version: 0.8.0
+#+updated: 2026-11-04T00:00:00-05:00
+#+version: 0.9.0
 
 * Overview
 LQL (libre query language) is a pipeline query language: a source produces rows, and each =|= stage filters, reshapes, sorts or summarizes them. The language, its built-in commands and functions, and the =lql= program live in their own library, =deps/libre-query-language= (=liblql-1.0=), which knows nothing about search. Its documentation is in that repository's =docs/= tree; this file covers what libresearch adds:
@@ -80,6 +80,14 @@ Parameters a surface gives (the CLI's =-C=, =-e=, =-l=, =--safesearch=, =-t=; th
 | =thumbnail=    | String    | a thumbnail URL                                                  |
 | =relevance=    | Double    | the decide module's relevance (0 to 1); NULL when not scored     |
 | =extra=        | Record    | engine-specific fields: =extra.stars=, =extra.language=, =extra.license=, ... Values that are entirely numbers are Int or Double |
+
+* The =research= source (research module)
+With the [[file:research.org][research]] module active, =research "question"= is a second source command: it searches, reads the best pages and has the model write a cited answer, and its table is the answer row (=kind = "answer"=, the answer in =text=) followed by one row per source (=kind = "source"=, =n=, =url=, =read=, =cited=, ...). Parameters: =pages: N=, =deep: TRUE=, =engines: [...]=.
+#+begin_src sh
+libresearch query 'research "what is LQL", deep: TRUE'
+libresearch query 'research "rust async runtimes" | filter kind == "source" and not cited | fields n, url'
+#+end_src
+Kept whole, the table is shown as an answer (=/query=, RSS, =libresearch research=); reshaped, it is an ordinary table. A run takes minutes: the command lengthens the query's time limit by what the module's =timeout= allows (=lql_source_get_extra_time_ms()=), the stages after it keep =lql.timeout_ms=. See [[file:research.org::*LQL: the research command][research.org]] for the columns.
 
 * Search predicates
 These functions take one String and test the current row. They work anywhere (=fields gnome = site("gnome.org")=), and right after =search= they become constraints.
@@ -216,7 +224,7 @@ search "primo victoria sabaton", engines: ["lrclib"]
 *RSS.* =format=rss= (=-f rss= on the CLI) prints any query as an RSS 2.0 channel, one item per row: the =url= column (or the first =link()= value) is the link and guid, =title= (or the =link()= text, or the first string) the title, =snippet= (or every non-NULL column as =name: value= lines) the description, and a =published= Timestamp the date. Rows without a link get a stable =urn:sha256:= guid from their values. To follow a query over time, *save* it (the *Save* link on =/query=, =libresearch saved add=): its feed at =/feeds/NAME?key=...= remembers when each row first appeared and dates it so, which makes a feed reader show new rows as new items. See [[file:saved-queries.org][saved-queries.org]].
 
 * Module functions
-Modules add functions (=LqlFunctionProvider=) and sources (=LqlSource=) to the environment; =libresearch modules= shows which are active. Model-backed functions are *batch* functions: a stage sends all its rows in one request.
+Modules add functions (=LqlFunctionProvider=), sources (=LqlSource=, as =fetch NAME=) and source commands (=LqlSourceProvider=, such as the research module's =research=) to the environment; =libresearch modules= shows which are active. Model-backed functions are *batch* functions: a stage sends all its rows in one request.
 
 | Function                         | Module  | Returns | Notes                                                       |
 |----------------------------------+---------+---------+-------------------------------------------------------------|
@@ -288,6 +296,9 @@ if (result == NULL) {
 - =lrs_serialize_table()=, =lrs_lql_result_to_json()= and =lrs_lql_result_from_json()= are the output formats.
 - A module function that sends rows anywhere calls =lrs_lql_check_model_call()= first and describes rows with =lrs_lql_describe_row()=; see [[file:plugins.org][plugins.org]].
 - =lrs_lql_search_columns()=, =lrs_lql_search_table_new()= and =lrs_lql_search_row()= build rows identical to the =search= source's, for sources of results.
+- =lrs_lql_executor_get_base()= and =lrs_lql_executor_get_lens()= give a module source the run's search defaults and lens, so the searches it runs itself (research) match the query's.
+- =lrs_lql_table_is_research()=, =lrs_lql_research_format()=, =lrs_lql_research_to_json()= and =lrs_lql_research_table_from_json()= read and write the research command's table; =lrs_lql_research_build_query()= makes the LQL for a question.
+- A module that implements =LqlSourceProvider= has its =get_source_commands()= registered as commands of their own (=lql_environment_add_source_provider()=); a slow one implements =get_extra_time_ms= (see the LQL repository's =docs/embedding/sources.org=).
 
 See [[file:library-api.org][library-api.org]] for the full list, and the LQL repository's =docs/embedding/= for sources, functions, commands and the executor.
 

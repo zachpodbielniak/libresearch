@@ -3,8 +3,8 @@
 #+authors: Zach Podbielniak
 #+categories: libresearch documentation
 #+created: 2026-10-28T00:00:00-04:00
-#+updated: 2026-11-03T00:00:00-05:00
-#+version: 0.8.0
+#+updated: 2026-11-04T00:00:00-05:00
+#+version: 0.9.0
 
 * Threat model
 A public instance takes untrusted queries, untrusted URLs (image proxy, =fetch=) and untrusted engine responses. The goals: no request reaches the operator's internal network, no engine or query text can run script in a visitor's browser, visitors' addresses and queries are not leaked to third parties or logs, and one abusive client cannot exhaust the instance or get it banned by engines. Configuration, modules, script plugins, themes and =config.c= are trusted operator input.
@@ -75,6 +75,15 @@ Saved queries ([[file:saved-queries.org][saved-queries.org]]) live in one file (
 
 * The AI module
 The optional =ai= module ([[file:ai.org][ai.org]]) sends queries, results and page text to a language model provider. It is opt-in twice (built with =AI=1=, enabled with =modules.ai.enabled=), refuses to run on =server.public= instances unless =allow_public=, never lets the model read or write local files or run commands unless =allow_files= (and refuses providers where that cannot be enforced), runs agent CLIs in a private empty directory, renders model output only after escaping it, keeps conversations in memory under 128-bit random ids, and rate-limits generation per client and in total.
+
+* The research module
+The optional =research= module ([[file:research.org][research.org]]) sends a question and the text of the pages it reads to a language model provider. It shares the ai module's guarantees through =modules/ai/ai-setup.c= (opt-in twice, =allow_public= on public instances, no tools, the file policy and private working directory for agent CLIs) and adds its own:
+- *Confidential searches* end the run before anything reaches the provider, in every surface (web, CLI, API, LQL, feeds), and the LQL command refuses when the run already touched a confidential engine.
+- *Fetches* go through the SSRF guard like =libresearch fetch=, =concurrency= at a time; the personal index is read only through its =get-page= signal.
+- *Output* is escaped: the web page renders the model's Markdown with the ai module's escaping renderer, =/query= shows the answer as escaped text with only http(s) citation links, and feeds XML-escape it. Nothing from a page or the model becomes markup.
+- *Citations* are checked: a citation of a source the model was not given is removed and counted.
+- *Cost and abuse*: =per_minute= web runs per client, =max_busy= runs at once, =/api/v1/research= and =/feeds/= in the query rate-limit class, POSTs to =/x/research/start= in the search class and refused cross-site, =saved.research_min_interval= between a feed's runs, and the LQL time limit lengthened only by the module's own =timeout=.
+- Web runs live in memory under 128-bit random ids, for =ttl= seconds after their last poll.
 
 * The decide module
 The optional =decide= module ([[file:decide.org][decide.org]]) sends the query and the top results' titles, URLs and snippets to a decision model: local with Ollama, a third party with TypeSafe Jev or a remote Laya. It is opt-in twice, refuses =server.public= instances unless =allow_public=, reads API keys from the environment or a file (never from the YAML itself, so =config dump= cannot print them), and fails open: a decision error never blocks a search.
