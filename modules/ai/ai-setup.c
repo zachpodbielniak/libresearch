@@ -143,6 +143,90 @@ lrs_ai_setup_new_provider(
 	return (GObject *)g_steal_pointer(&provider);
 }
 
+/* TRUE when every address @host names is loopback or private (not
+ * globally routable): this machine or its own network. Literals are
+ * checked as they are; names are resolved once (activation time). */
+static gboolean
+host_is_local(
+	const gchar  *host
+){
+	g_autoptr(GInetAddress) literal = NULL;
+	g_autoptr(GResolver) resolver = NULL;
+	GList *addresses;
+	GList *l;
+	gboolean local = TRUE;
+
+	if (host == NULL || host[0] == '\0')
+		return FALSE;
+	if (g_ascii_strcasecmp(host, "localhost") == 0 || g_str_has_suffix(host, ".localhost"))
+		return TRUE;
+	literal = g_inet_address_new_from_string(host);
+	if (literal != NULL)
+		return !lrs_ip_is_public(literal);
+	resolver = g_resolver_get_default();
+	addresses = g_resolver_lookup_by_name(resolver, host, NULL, NULL);
+	if (addresses == NULL)
+		return FALSE;
+	for (l = addresses; l != NULL; l = l->next)
+		local = local && !lrs_ip_is_public(G_INET_ADDRESS(l->data));
+	g_resolver_free_addresses(addresses);
+	return local;
+}
+
+/**
+ * lrs_ai_setup_is_local:
+ * @setup: an initialised setup
+ * @out_reason: (out) (optional) (transfer full): why it is not local
+ *
+ * Whether the provider runs on this machine or its own network, for
+ * local_only: an HTTP provider (Ollama, an OpenAI-compatible server, the
+ * OpenAI client pointed elsewhere) whose base URL (ai-glib's, including
+ * OLLAMA_HOST) is localhost or a loopback or private address, with a
+ * model that is not an Ollama cloud model ("...:cloud", "...-cloud",
+ * which Ollama forwards to its hosted service). Agent CLIs and the
+ * hosted APIs (Claude, Gemini, Grok) are never local.
+ *
+ * Returns: %TRUE if nothing the model is sent leaves this network
+ */
+gboolean
+lrs_ai_setup_is_local(
+	const LrsAiSetup  *setup,
+	gchar            **out_reason
+){
+	const gchar *base_url = NULL;
+	g_autoptr(GUri) uri = NULL;
+	g_autofree gchar *reason = NULL;
+	gboolean local;
+
+	switch (setup->provider_type) {
+	case AI_PROVIDER_OLLAMA:
+	case AI_PROVIDER_OPENAI_COMPATIBLE:
+	case AI_PROVIDER_OPENAI:
+		base_url = ai_config_get_base_url(setup->ai_config, setup->provider_type);
+		break;
+	default:
+		reason = g_strdup_printf("%s is a hosted service or an agent CLI",
+		                         ai_provider_type_to_string(setup->provider_type));
+		break;
+	}
+	if (reason == NULL && (base_url == NULL || base_url[0] == '\0'))
+		reason = g_strdup_printf("%s has no base URL here, so it is the hosted service",
+		                         ai_provider_type_to_string(setup->provider_type));
+	if (reason == NULL) {
+		uri = g_uri_parse(base_url, G_URI_FLAGS_NONE, NULL);
+		if (uri == NULL || !host_is_local(g_uri_get_host(uri)))
+			reason = g_strdup_printf("its base URL %s is not on this machine or a private network", base_url);
+	}
+	if (reason == NULL && setup->model != NULL &&
+	    (g_str_has_suffix(setup->model, ":cloud") || g_str_has_suffix(setup->model, "-cloud")))
+		reason = g_strdup_printf("the model %s is an Ollama cloud model, which runs on Ollama's service",
+		                         setup->model);
+	local = reason == NULL;
+	if (out_reason != NULL)
+		*out_reason = g_steal_pointer(&reason);
+	return local;
+}
+
 /**
  * lrs_ai_setup_describe:
  * @setup: an initialised setup

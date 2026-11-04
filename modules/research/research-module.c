@@ -45,6 +45,7 @@ typedef struct
 	gchar     *ai_config;
 	gboolean   allow_files;
 	gboolean   allow_public;
+	gboolean   local_only;        /* refuse providers that leave this network */
 	gchar     *workdir;
 	gchar     *system_prompt;
 	gint64     pages;            /* pages read by default */
@@ -58,10 +59,12 @@ typedef struct
 	gint64     max_tokens;
 	gint64     timeout;
 	gint64     cache_max_age;    /* -1: never use the personal index */
+	gboolean   archive_fallback; /* dead pages from the Wayback Machine */
 	gint64     per_minute;
 	gint64     max_busy;
 	gint64     ttl;
 	gint64     max_runs;
+	gint64     max_turns;        /* follow-up questions per web run */
 } Settings;
 
 static void
@@ -99,10 +102,12 @@ settings_defaults(
 	s->max_tokens = 3000;
 	s->timeout = 240;
 	s->cache_max_age = 604800;
+	s->archive_fallback = TRUE;
 	s->per_minute = 3;
 	s->max_busy = 2;
 	s->ttl = 3600;
 	s->max_runs = 50;
+	s->max_turns = 20;
 }
 
 /* ------------------------------------------------------------------------ */
@@ -243,6 +248,7 @@ run_options(
 	options.max_tokens = (gint)s->max_tokens;
 	options.timeout = (guint)s->timeout;
 	options.cache_max_age = s->cache_max_age;
+	options.archive_fallback = s->archive_fallback;
 	options.system_prompt = s->system_prompt[0] != '\0' ? s->system_prompt : NULL;
 	return options;
 }
@@ -658,6 +664,21 @@ param_true(
 	return g_strcmp0(v, "1") == 0 || g_strcmp0(v, "on") == 0 || g_strcmp0(v, "true") == 0;
 }
 
+/* A follow-up answer is over: it no longer counts against max_busy. */
+static void
+on_follow_up_over(
+	GObject       *object,
+	GAsyncResult  *result,
+	gpointer       user_data
+){
+	LrsResearchModule *self = user_data;
+	g_autoptr(GError) error = NULL;
+
+	self->busy--;
+	if (!lrs_research_run_ask_finish(LRS_RESEARCH_RUN(object), result, &error))
+		g_debug("research: follow-up: %s", error->message);
+}
+
 static LrsWebReply *
 dispatch(
 	LrsResearchModule  *self,
@@ -712,7 +733,8 @@ dispatch(
 		web->run = run;
 		web->used = g_get_monotonic_time();
 		g_hash_table_insert(self->runs, web->id, web);
-		body = lrs_research_render_body(run, web->id, request->mount_url, self->model_label);
+		body = lrs_research_render_body(run, web->id, request->mount_url, self->model_label,
+		                                                  (guint)self->settings.max_turns);
 		return lrs_web_reply_new_html(body);
 	}
 
@@ -722,8 +744,35 @@ dispatch(
 
 	/* poll: the run's fragment, which polls itself while it works */
 	if (g_strcmp0(request->action, "poll") == 0) {
-		g_autofree gchar *body = lrs_research_render_body(web->run, web->id, request->mount_url, self->model_label);
+		g_autofree gchar *body = lrs_research_render_body(web->run, web->id, request->mount_url, self->model_label,
+		                                                  (guint)self->settings.max_turns);
 
+		return lrs_web_reply_new_html(body);
+	}
+
+	/* ask: a follow-up question about the finished answer */
+	if (g_strcmp0(request->action, "ask") == 0) {
+		const gchar *message = lrs_web_request_get_param(request, "message");
+		g_autofree gchar *body = NULL;
+
+		if (!post)
+			return reply_note(405, "Use POST.");
+		if (lrs_research_run_get_phase(web->run) != LRS_RESEARCH_PHASE_DONE ||
+		    lrs_research_run_is_answering(web->run))
+			return reply_note(409, "Wait for the current answer first.");
+		if (message == NULL || message[strspn(message, " \t\r\n")] == '\0' ||
+		    strlen(message) > LRS_RESEARCH_MAX_FOLLOW_UP)
+			return reply_note(400, "Ask a question of up to 2000 characters.");
+		if ((gint64)lrs_research_run_get_follow_ups(web->run)->len >= self->settings.max_turns)
+			return reply_note(429, "This answer has reached its follow-up limit.");
+		if (!rate_allow(self, request->client))
+			return reply_note(429, "Too many questions from this address; try again in a minute.");
+		if ((gint64)self->busy >= self->settings.max_busy)
+			return reply_note(503, "Research is busy with other answers; try again shortly.");
+		self->busy++;
+		lrs_research_run_ask_async(web->run, message, web->cancellable, on_follow_up_over, self);
+		body = lrs_research_render_body(web->run, web->id, request->mount_url, self->model_label,
+		                                (guint)self->settings.max_turns);
 		return lrs_web_reply_new_html(body);
 	}
 
@@ -797,10 +846,10 @@ lrs_research_module_configure(
 ){
 	LrsResearchModule *self = LRS_RESEARCH_MODULE(module);
 	static const gchar * const known[] = {
-		"enabled", "provider", "model", "app", "ai_config", "allow_files", "allow_public", "workdir",
+		"enabled", "provider", "model", "app", "ai_config", "allow_files", "allow_public", "local_only", "workdir",
 		"system_prompt", "pages", "max_pages", "page_chars", "min_relevance", "max_per_domain", "concurrency",
-		"deep", "deep_queries", "max_tokens", "timeout", "cache_max_age", "per_minute", "max_busy", "ttl",
-		"max_runs", NULL
+		"deep", "deep_queries", "max_tokens", "timeout", "cache_max_age", "archive_fallback", "per_minute", "max_busy", "ttl",
+		"max_runs", "max_turns", NULL
 	};
 	Settings s = { 0 };
 
@@ -815,6 +864,7 @@ lrs_research_module_configure(
 		if (!lrs_ai_config_check_keys(config, SECTION, known, error) ||
 		    !read_bool(config, "allow_files", &s.allow_files, error) ||
 		    !read_bool(config, "allow_public", &s.allow_public, error) ||
+		    !read_bool(config, "local_only", &s.local_only, error) ||
 		    !read_int(config, "pages", 1, LRS_RESEARCH_MAX_PAGES, &s.pages, error) ||
 		    !read_int(config, "max_pages", 1, LRS_RESEARCH_MAX_PAGES, &s.max_pages, error) ||
 		    !read_int(config, "page_chars", 500, 50000, &s.page_chars, error) ||
@@ -822,6 +872,7 @@ lrs_research_module_configure(
 		    !read_int(config, "max_per_domain", 0, LRS_RESEARCH_MAX_PAGES, &s.max_per_domain, error) ||
 		    !read_int(config, "concurrency", 1, 16, &s.concurrency, error) ||
 		    !read_bool(config, "deep", &s.deep, error) ||
+		    !read_bool(config, "archive_fallback", &s.archive_fallback, error) ||
 		    !read_int(config, "deep_queries", 1, 6, &s.deep_queries, error) ||
 		    !read_int(config, "max_tokens", 64, 32000, &s.max_tokens, error) ||
 		    !read_int(config, "timeout", 5, 1800, &s.timeout, error) ||
@@ -829,7 +880,8 @@ lrs_research_module_configure(
 		    !read_int(config, "per_minute", 1, 1000, &s.per_minute, error) ||
 		    !read_int(config, "max_busy", 1, 100, &s.max_busy, error) ||
 		    !read_int(config, "ttl", 60, 86400, &s.ttl, error) ||
-		    !read_int(config, "max_runs", 1, 10000, &s.max_runs, error)) {
+		    !read_int(config, "max_runs", 1, 10000, &s.max_runs, error) ||
+		    !read_int(config, "max_turns", 0, 200, &s.max_turns, error)) {
 			settings_clear(&s);
 			return FALSE;
 		}
@@ -866,6 +918,18 @@ lrs_research_module_activate(
 	if (!lrs_ai_setup_init(&self->setup, SECTION, s->ai_config, s->app, s->provider, s->model, s->allow_files,
 	                       s->workdir, error))
 		return FALSE;
+
+	/* local_only: nothing the model is sent may leave this network */
+	if (s->local_only) {
+		g_autofree gchar *reason = NULL;
+
+		if (!lrs_ai_setup_is_local(&self->setup, &reason)) {
+			g_set_error(error, LRS_ERROR, LRS_ERROR_FORBIDDEN, "%s.local_only: refusing %s: %s", SECTION,
+			            ai_provider_type_to_string(self->setup.provider_type), reason);
+			lrs_ai_setup_clear(&self->setup);
+			return FALSE;
+		}
+	}
 	g_free(self->model_label);
 	self->model_label = lrs_ai_setup_describe(&self->setup);
 

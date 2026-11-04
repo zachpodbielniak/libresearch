@@ -144,6 +144,168 @@ Exit codes: 0 an answer, 2 usage, 4 the module is not loaded or active, 5 the se
 - =org=: a file that drops straight into a notes repository: a header with =#+title:=, =#+description:=, =#+authors:= (libresearch and the model), =#+categories: research=, =#+created:= and =#+updated:= (ISO 8601 with the offset) and =#+version:=; =* Answer= with the Markdown turned into org (headings from =**= down, =*bold*=, =~code~=, source blocks, rules), citations as =[[url][n]]=; =* Sources= with =[[url][title]]= links; and =* Searches= for a deep run.
 - =json= / =yaml=: the =libresearch.research/1= document (below).
 
+* Emacs and cmacs
+Research mode from inside the editor is a small piece of elisp that you keep in /your own/ configuration: it is not part of libresearch's install, nor of cmacs, so it changes nothing for people who do not use it. It runs =libresearch research -f org --progress= as an asynchronous process (the editor never blocks), shows each progress line in the echo area, and opens the answer in an org-mode buffer named =*libresearch: QUESTION*=; =libresearch-research-save= writes that buffer to your notes inbox under a file name made from the question.
+
+| Command                          | Does                                                            |
+|----------------------------------+-----------------------------------------------------------------|
+| =M-x libresearch-research=       | asks for a question and researches it; =C-u= first for a deep run |
+| =M-x libresearch-research-region= | researches the region's text (=C-u= for deep)                  |
+| =M-x libresearch-research-save=  | writes the answer to =libresearch-notes-inbox= (=~/Documents/notes/00_inbox/=), asking before it overwrites |
+
+| Option                            | Default                        | Meaning                                      |
+|-----------------------------------+--------------------------------+----------------------------------------------|
+| =libresearch-program=             | ="libresearch"=                | the CLI                                      |
+| =libresearch-server=              | =nil=                          | a libresearchd URL to research on (=--server=), or =nil= for this machine |
+| =libresearch-research-extra-args= | =nil=                          | more arguments, such as =("-P" "10")= or =("-e" "github,crates")= |
+| =libresearch-notes-inbox=         | ="~/Documents/notes/00_inbox/"= | where =libresearch-research-save= writes      |
+
+*Installing it.* Save the block below as =libresearch-research.el= somewhere on your =load-path= (in a Stow-managed dotfiles tree, for example =~/.dotfiles/.config/cmacs/lisp/=), then in your init:
+#+begin_src emacs-lisp :eval no
+(add-to-list 'load-path (expand-file-name "lisp" user-emacs-directory))
+(autoload 'libresearch-research "libresearch-research" nil t)
+(autoload 'libresearch-research-region "libresearch-research" nil t)
+(global-set-key (kbd "C-c r") #'libresearch-research)
+#+end_src
+or, with =use-package=:
+#+begin_src emacs-lisp :eval no
+(use-package libresearch-research
+  :load-path "lisp"
+  :commands (libresearch-research libresearch-research-region)
+  :bind ("C-c r" . libresearch-research)
+  :custom (libresearch-server "http://127.0.0.1:8087"))
+#+end_src
+The question is passed after =--= and the process is started directly (no shell), so any text is safe to research. An agent with the [[file:../skills/libresearch/SKILL.md][libresearch skill]] can install it for you on request. =make tests= byte-compiles this exact block with warnings as errors and runs its ERT tests against a fake =libresearch= (=tests/test-emacs.c=; skipped when =emacs= is not installed).
+
+#+name: libresearch-research-el
+#+begin_src emacs-lisp
+;;; libresearch-research.el --- research mode from Emacs/cmacs -*- lexical-binding: t; -*-
+
+;; Runs `libresearch research -f org' asynchronously and shows the cited
+;; answer in an org-mode buffer.  Not part of libresearch or cmacs: copy
+;; it into your own configuration.  AGPL-3.0-or-later.
+
+;;; Code:
+
+(require 'org)
+(require 'subr-x)
+
+(defgroup libresearch nil
+  "Research mode of libresearch, from Emacs."
+  :group 'tools
+  :prefix "libresearch-")
+
+(defcustom libresearch-program "libresearch"
+  "The libresearch command line program."
+  :type 'string)
+
+(defcustom libresearch-server nil
+  "URL of a libresearchd to research on, or nil to research locally."
+  :type '(choice (const :tag "This machine" nil) string))
+
+(defcustom libresearch-research-extra-args nil
+  "Extra arguments for `libresearch research', such as (\"-P\" \"10\")."
+  :type '(repeat string))
+
+(defcustom libresearch-notes-inbox "~/Documents/notes/00_inbox/"
+  "Directory `libresearch-research-save' writes answers to."
+  :type 'directory)
+
+(defvar libresearch-research-history nil
+  "Questions asked with `libresearch-research'.")
+
+(defun libresearch--slug (question)
+  "A file name stem for QUESTION: lower case words joined by underscores."
+  (let* ((words (split-string (downcase question) "[^[:alnum:]]+" t))
+         (slug (string-join words "_")))
+    (if (string-empty-p slug)
+        "research"
+      (substring slug 0 (min 60 (length slug))))))
+
+(defun libresearch--command (question deep)
+  "The argv that researches QUESTION, deep when DEEP is non-nil."
+  (append (list libresearch-program)
+          (when libresearch-server (list "--server" libresearch-server))
+          (list "research" "-f" "org" "--progress")
+          (when deep (list "--deep"))
+          libresearch-research-extra-args
+          (list "--" question)))
+
+(defun libresearch--progress-filter (_process output)
+  "Show the progress lines in OUTPUT (research's stderr) in the echo area."
+  (dolist (line (split-string output "\n" t))
+    (message "%s" line)))
+
+(defun libresearch--sentinel (process _event)
+  "Show the answer of PROCESS in its buffer once it has exited."
+  (when (memq (process-status process) '(exit signal))
+    (let ((buffer (process-buffer process))
+          (status (process-exit-status process)))
+      (when (buffer-live-p buffer)
+        (with-current-buffer buffer
+          (let ((inhibit-read-only t))
+            (if (zerop status)
+                (progn
+                  (org-mode)
+                  (goto-char (point-min))
+                  (set-buffer-modified-p nil)
+                  (message "libresearch: answer ready in %s" (buffer-name)))
+              (goto-char (point-max))
+              (insert (format "\n# libresearch exited with %d; see *Messages*\n" status))
+              (message "libresearch: research failed (exit %d)" status))))
+        (when (zerop status)
+          (display-buffer buffer))))))
+
+;;;###autoload
+(defun libresearch-research (question &optional deep)
+  "Research QUESTION with libresearch and show the cited answer in org-mode.
+With a prefix argument, run a deep research (follow-up searches).
+Returns the process."
+  (interactive
+   (list (read-string "Research: " nil 'libresearch-research-history)
+         current-prefix-arg))
+  (when (string-empty-p (string-trim question))
+    (user-error "Research needs a question"))
+  (let* ((title (truncate-string-to-width question 50 nil nil "..."))
+         (buffer (generate-new-buffer (format "*libresearch: %s*" title)))
+         (stderr (make-pipe-process :name "libresearch-progress"
+                                    :filter #'libresearch--progress-filter
+                                    :noquery t)))
+    (message "libresearch: researching %S..." question)
+    (make-process :name "libresearch"
+                  :buffer buffer
+                  :command (libresearch--command question deep)
+                  :connection-type 'pipe
+                  :stderr stderr
+                  :noquery t
+                  :sentinel #'libresearch--sentinel)))
+
+;;;###autoload
+(defun libresearch-research-region (start end &optional deep)
+  "Research the text between START and END; DEEP as for `libresearch-research'."
+  (interactive "r\nP")
+  (libresearch-research (buffer-substring-no-properties start end) deep))
+
+(defun libresearch-research-save ()
+  "Write the current answer to `libresearch-notes-inbox', named after its title."
+  (interactive)
+  (let* ((title (or (cadr (assoc "TITLE" (org-collect-keywords '("TITLE"))))
+                    (user-error "No #+title: here; is this a libresearch answer?")))
+         (file (expand-file-name (concat (libresearch--slug title) ".org")
+                                 libresearch-notes-inbox)))
+    (when (and (file-exists-p file)
+               (not (y-or-n-p (format "%s exists; overwrite? " file))))
+      (user-error "Not saved"))
+    (make-directory (file-name-directory file) t)
+    (write-region (point-min) (point-max) file)
+    (message "libresearch: saved %s" file)
+    file))
+
+(provide 'libresearch-research)
+
+;;; libresearch-research.el ends here
+#+end_src
+
 * The REST API: /api/v1/research
 =GET /api/v1/research?q=QUESTION= runs one research and answers when it is complete.
 | Parameter | Meaning                                                                 |

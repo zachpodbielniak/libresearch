@@ -246,6 +246,7 @@ plugins:
 #     ai_config: ""              # extra ai-glib config file on top of ~/.config/ai-glib/config.yaml
 #     allow_files: false         # true lets agent CLIs read/write files and run commands
 #     allow_public: false        # required to run on a server.public instance
+#     local_only: false          # refuse providers that leave this network (hosted APIs, CLIs, cloud models)
 #     auto_summary: false        # summarize on page load instead of on a click
 #     max_results: 8             # results given to the model (1-30)
 #     read_pages: 3              # top pages whose text is fetched (0-10)
@@ -277,6 +278,7 @@ plugins:
 #     ai_config: ""              # extra ai-glib config file
 #     allow_files: false         # let agent CLIs read and write local files
 #     allow_public: false        # required to run on a server.public instance
+#     local_only: false          # refuse providers that leave this network (hosted APIs, CLIs, cloud models)
 #     workdir: ""                # agent CLI working directory; empty: a private empty dir
 #     system_prompt: ""          # empty uses the built-in research instructions
 #     pages: 6                   # pages read per run
@@ -290,10 +292,12 @@ plugins:
 #     max_tokens: 3000           # answer length cap
 #     timeout: 240               # seconds per model answer
 #     cache_max_age: 604800      # use a personal index copy this fresh (s); -1: never
+#     archive_fallback: true     # read a dead page from its newest Wayback Machine copy
 #     per_minute: 3              # web runs per client per minute
 #     max_busy: 2                # runs at once, every surface
 #     ttl: 3600                  # seconds a web run is kept for its page
 #     max_runs: 50               # web runs kept
+#     max_turns: 20              # follow-up questions per web run; 0: none
 #
 #   # Typed AI decisions on results: hides and demotes results a decision model
 #   # judges irrelevant (docs/decide.org). Built only with `make AI=1`; opt-in.

@@ -48,6 +48,7 @@ typedef struct
 	gchar     *ai_config;         /* extra ai-glib config file, "" none */
 	gboolean   allow_files;       /* let agent CLIs read/write files */
 	gboolean   allow_public;      /* run on a server.public instance */
+	gboolean   local_only;        /* refuse providers that leave this network */
 	gboolean   auto_summary;      /* summarize without a click */
 	gint64     max_results;       /* results given to the model */
 	gint64     read_pages;        /* top pages whose text is fetched */
@@ -1251,7 +1252,7 @@ lrs_ai_module_configure(
 ){
 	LrsAiModule *self = LRS_AI_MODULE(module);
 	static const gchar * const known[] = {
-		"enabled", "provider", "model", "app", "ai_config", "allow_files", "allow_public",
+		"enabled", "provider", "model", "app", "ai_config", "allow_files", "allow_public", "local_only",
 		"auto_summary", "max_results", "read_pages", "page_chars", "max_tokens", "timeout", "ttl",
 		"max_conversations", "max_turns", "per_minute", "max_busy", "system_prompt", "workdir",
 		"research", "research_pages", "research_chars", "research_min_relevance", "research_max_tokens", NULL
@@ -1269,6 +1270,7 @@ lrs_ai_module_configure(
 		if (!lrs_ai_config_check_keys(config, SECTION, known, error) ||
 		    !read_bool(config, "allow_files", &s.allow_files, error) ||
 		    !read_bool(config, "allow_public", &s.allow_public, error) ||
+		    !read_bool(config, "local_only", &s.local_only, error) ||
 		    !read_bool(config, "auto_summary", &s.auto_summary, error) ||
 		    !read_int(config, "max_results", 1, 30, &s.max_results, error) ||
 		    !read_int(config, "read_pages", 0, 10, &s.read_pages, error) ||
@@ -1317,6 +1319,18 @@ lrs_ai_module_activate(
 	if (!lrs_ai_setup_init(&self->setup, SECTION, s->ai_config, s->app, s->provider, s->model,
 	                       s->allow_files, s->workdir, error))
 		return FALSE;
+
+	/* local_only: nothing the model is sent may leave this network */
+	if (s->local_only) {
+		g_autofree gchar *reason = NULL;
+
+		if (!lrs_ai_setup_is_local(&self->setup, &reason)) {
+			g_set_error(error, LRS_ERROR, LRS_ERROR_FORBIDDEN, "%s.local_only: refusing %s: %s", SECTION,
+			            ai_provider_type_to_string(self->setup.provider_type), reason);
+			lrs_ai_setup_clear(&self->setup);
+			return FALSE;
+		}
+	}
 
 	self->context = context;
 	self->sweep_id = g_timeout_add_seconds(60, sweep, self);

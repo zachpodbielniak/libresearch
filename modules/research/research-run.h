@@ -33,6 +33,8 @@ G_BEGIN_DECLS
  * @deep_queries: how many follow-up searches a deep run makes
  * @max_tokens: the answer length cap
  * @timeout: seconds each model answer may take
+ * @archive_fallback: read a page that is gone or unreachable from its
+ *   newest Wayback Machine copy (archive.wayback_url)
  * @cache_max_age: the oldest personal index copy of a page used instead of
  *   fetching it, in seconds; 0 for any age, -1 to never use the index
  * @system_prompt: (nullable): instructions replacing the built-in ones
@@ -52,6 +54,7 @@ typedef struct
 	gint           max_tokens;
 	guint          timeout;
 	gint64         cache_max_age;
+	gboolean       archive_fallback;
 	const gchar   *system_prompt;
 } LrsResearchOptions;
 
@@ -92,6 +95,8 @@ lrs_research_phase_to_string(
  * @text: (nullable): the text read from the page; %NULL when it could not
  *   be read and the model saw the snippet only
  * @from_index: the text came from the personal index, not the network
+ * @archive_url: (nullable): the Wayback Machine copy the text came from,
+ *   when the live page was gone or unreachable
  * @cited: the answer cites it
  *
  * One numbered source of a run.
@@ -103,8 +108,36 @@ typedef struct
 	gchar      *query;
 	gchar      *text;
 	gboolean    from_index;
+	gchar      *archive_url;
 	gboolean    cited;
 } LrsResearchSource;
+
+/**
+ * LRS_RESEARCH_MAX_FOLLOW_UP:
+ *
+ * The longest follow-up question, in bytes.
+ */
+#define LRS_RESEARCH_MAX_FOLLOW_UP (2000)
+
+/**
+ * LrsResearchFollowUp:
+ * @question: the question asked after the answer
+ * @answer: the model's answer so far, Markdown citing the run's sources
+ * @done: the answer is complete (or failed)
+ * @error: (nullable): why it failed
+ * @dropped: citations of sources that do not exist, removed
+ *
+ * One follow-up question about a finished run, answered from the same
+ * sources and the conversation so far.
+ */
+typedef struct
+{
+	gchar     *question;
+	GString   *answer;
+	gboolean   done;
+	gchar     *error;
+	guint      dropped;
+} LrsResearchFollowUp;
 
 #define LRS_TYPE_RESEARCH_RUN (lrs_research_run_get_type())
 G_DECLARE_FINAL_TYPE(LrsResearchRun, lrs_research_run, LRS, RESEARCH_RUN, GObject)
@@ -178,6 +211,32 @@ lrs_research_run_get_error(
 
 gint64
 lrs_research_run_get_elapsed_ms(
+	LrsResearchRun  *self
+);
+
+void
+lrs_research_run_ask_async(
+	LrsResearchRun       *self,
+	const gchar          *question,
+	GCancellable         *cancellable,
+	GAsyncReadyCallback   callback,
+	gpointer              user_data
+);
+
+gboolean
+lrs_research_run_ask_finish(
+	LrsResearchRun  *self,
+	GAsyncResult    *result,
+	GError         **error
+);
+
+GPtrArray *
+lrs_research_run_get_follow_ups(
+	LrsResearchRun  *self
+);
+
+gboolean
+lrs_research_run_is_answering(
 	LrsResearchRun  *self
 );
 
