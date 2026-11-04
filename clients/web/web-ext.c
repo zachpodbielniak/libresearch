@@ -16,9 +16,16 @@
  * the context swaps them too.
  */
 
-/* Finds the active extension mounted at @mount, or NULL. */
-static LrsWebExtension *
-find_extension(
+/**
+ * web_ext_find:
+ * @app: the application
+ * @mount: a mount name ("research")
+ *
+ * Returns: (transfer none) (nullable): the active extension mounted at
+ *   @mount, or %NULL
+ */
+LrsWebExtension *
+web_ext_find(
 	WebApp       *app,
 	const gchar  *mount
 ){
@@ -105,7 +112,7 @@ handle_extension(
 	g_autofree gchar *client = NULL;
 	ExtJob *job;
 
-	ext = mount != NULL ? find_extension(app, mount) : NULL;
+	ext = mount != NULL ? web_ext_find(app, mount) : NULL;
 	if (ext == NULL)
 		return htmx_response_not_found();
 

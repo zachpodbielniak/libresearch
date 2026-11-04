@@ -169,6 +169,16 @@ lrs_lql_executor_is_confidential(
 	LqlExecutor  *executor
 );
 
+LrsQuery *
+lrs_lql_executor_get_base(
+	LqlExecutor  *executor
+);
+
+LrsLens *
+lrs_lql_executor_get_lens(
+	LqlExecutor  *executor
+);
+
 gboolean
 lrs_lql_check_model_call(
 	LqlBatchCall  *call,

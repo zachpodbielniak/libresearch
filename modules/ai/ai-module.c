@@ -339,6 +339,35 @@ research_label(
 	return g_strdup_printf("Deep research: read the top %u page%s", picked->len, picked->len == 1 ? "" : "s");
 }
 
+/*
+ * When the research module is active it owns deep research: the panel's
+ * button becomes a link to its /research page (with the question filled
+ * in) instead of a second, older research flow beside it.
+ */
+static gboolean
+research_handoff(
+	LrsAiModule  *self
+){
+	LrsModule *research;
+
+	if (self->context == NULL)
+		return FALSE;
+	research = lrs_module_manager_find(lrs_context_get_modules(self->context), "research");
+	return research != NULL && lrs_module_is_active(research);
+}
+
+/* The handoff link to /research for @query. */
+static void
+append_research_link(
+	GString      *out,
+	const gchar  *query
+){
+	g_autofree gchar *encoded = g_uri_escape_string(query != NULL ? query : "", NULL, FALSE);
+
+	g_string_append_printf(out, "<p class=\"ai-research\"><a class=\"ai-research-link\" href=\"/research?q=%s\">"
+	                       "Deep research: read the pages, get a cited answer</a></p>", encoded);
+}
+
 /* ------------------------------------------------------------------------ */
 /* Rate limit: starts and questions per client per minute                   */
 /* ------------------------------------------------------------------------ */
@@ -446,8 +475,11 @@ render_body(
 				mount_url, chat->id, chat->id);
 		else
 			g_string_append(out, "<p class=\"ai-note\">This conversation has reached its question limit.</p>");
-		/* a summary can be followed by deep research (a new conversation) */
-		if (!chat->research && self->settings.research && self->context != NULL) {
+		/* a summary can be followed by deep research (a new conversation),
+		 * or by the research module's page when it is active */
+		if (!chat->research && self->settings.research && research_handoff(self)) {
+			append_research_link(out, chat->query);
+		} else if (!chat->research && self->settings.research && self->context != NULL) {
 			g_autofree gchar *label = research_label(self, chat->pool);
 
 			g_string_append_printf(out,
@@ -733,7 +765,9 @@ render_panel(
 		g_string_append_printf(out, "<button type=\"submit\" class=\"ai-go\">Summarize %u results with AI</button>",
 		                       chat->sources->len);
 	g_string_append(out, "</form>");
-	if (self->settings.research && !self->settings.auto_summary && self->context != NULL) {
+	if (self->settings.research && !self->settings.auto_summary && research_handoff(self)) {
+		append_research_link(out, chat->query);
+	} else if (self->settings.research && !self->settings.auto_summary && self->context != NULL) {
 		g_autofree gchar *research = research_label(self, chat->pool);
 
 		g_string_append_printf(out,
@@ -801,7 +835,9 @@ get_css(
 		".ai-sources li { margin: 0.15rem 0; }\n"
 		".ai-sources small { margin-left: 0.4rem; font-size: 0.72rem; }\n"
 		".ai-sources .ai-read { color: var(--green); }\n"
-		".ai-sources .ai-unread { color: var(--overlay1); }\n");
+		".ai-sources .ai-unread { color: var(--overlay1); }\n"
+		".ai-research-link { display: block; padding: 0.5rem 1rem; text-align: center; font-weight: 600;"
+		" color: var(--accent); border: 1px solid var(--accent-line); border-radius: 999px; }\n");
 }
 
 /* Finds the conversation named by the request, refreshing its use time. */

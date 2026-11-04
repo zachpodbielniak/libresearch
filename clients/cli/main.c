@@ -88,6 +88,9 @@ typedef struct
 	/* saved */
 	gchar      *description;
 	gboolean    replace;
+	/* research */
+	gboolean    deep;
+	gint        pages;
 } Options;
 
 static Options opt = { 0 };
@@ -154,6 +157,14 @@ static GOptionEntry fetch_entries[] = {
 	{ NULL }
 };
 
+static GOptionEntry research_entries[] = {
+	{ "deep", 'd', 0, G_OPTION_ARG_NONE, &opt.deep,
+	  "research: let the model write follow-up searches and read their pages too", NULL },
+	{ "pages", 'P', 0, G_OPTION_ARG_INT, &opt.pages,
+	  "research: pages to read (default modules.research.pages, up to max_pages)", "N" },
+	{ NULL }
+};
+
 static GOptionEntry saved_entries[] = {
 	{ "description", 'D', 0, G_OPTION_ARG_STRING, &opt.description,
 	  "saved add: a note about the query (shown on /saved and in its feed)", "TEXT" },
@@ -189,6 +200,14 @@ static const Command commands[] = {
 	  "  libresearch query 'search \"glib\" | summarize count(), by: {host} | sort `count()` DESC | limit 10'\n"
 	  "  libresearch search 'gobject signals | filter site(\"docs.gtk.org\")'   # pipe shorthand\n"
 	  "  libresearch query --describe > ~/.config/lql/libresearch.json  # for lql-language-server\n" },
+	{ "research", "QUESTION...", "Answer a question from the web with cited sources (research module)", TRUE, FALSE,
+	  "  libresearch research 'how does io_uring compare to epoll for small reads'\n"
+	  "  libresearch research --deep -P 10 'state of wayland color management 2026'\n"
+	  "  libresearch research -f org 'gobject toggle references' > ~/Documents/notes/00_inbox/toggle_refs.org\n"
+	  "  libresearch research -f markdown 'best practices for GTest fixtures'\n"
+	  "  libresearch research --json -C code 'yaml parsers in C' | yq '.sources[].url'\n"
+	  "  libresearch --server http://127.0.0.1:8087 research 'what is LQL'\n"
+	  "  libresearch query 'research \"rust async runtimes\", deep: true | filter kind == \"source\" | fields n, url, cited'\n" },
 	{ "fetch", "URL", "Fetch a page and print its readable text (SSRF-guarded)", FALSE, TRUE,
 	  "  libresearch fetch https://docs.gtk.org/gobject/concepts.html\n"
 	  "  libresearch fetch --json -m 4000 https://example.org/article\n"
@@ -286,6 +305,8 @@ general_help(void)
 /* ------------------------------------------------------------------------ */
 
 static LrsOutputFormat output_format = LRS_OUTPUT_FORMAT_PLAIN;
+/* research's own formats (text, markdown, org); json/yaml follow output_format */
+static LrsResearchFormat research_format = LRS_RESEARCH_FORMAT_TEXT;
 static gchar **field_list = NULL;
 static gboolean use_color = FALSE;
 
@@ -1918,6 +1939,144 @@ cmd_schema(
 }
 
 /* ------------------------------------------------------------------------ */
+/* research                                                                 */
+/* ------------------------------------------------------------------------ */
+
+/* The format research writes: --json / --yaml, or -f text|markdown|org. */
+static LrsResearchFormat
+research_output_format(void)
+{
+	if (output_format == LRS_OUTPUT_FORMAT_JSON || output_format == LRS_OUTPUT_FORMAT_JSONL)
+		return LRS_RESEARCH_FORMAT_JSON;
+	if (output_format == LRS_OUTPUT_FORMAT_YAML)
+		return LRS_RESEARCH_FORMAT_YAML;
+	return research_format;
+}
+
+/* LrsResearchRun::changed: one stderr line each time the phase or its
+ * progress moves, unless --quiet or stderr is not a terminal. */
+static void
+on_research_changed(
+	GObject   *run,
+	gpointer   user_data
+){
+	gint *last = user_data;
+	guint done = 0;
+	guint total = 0;
+	gint phase = 0;
+	gint key;
+	static const gchar * const names[] = {
+		"starting", "searching", "planning follow-up searches", "reading pages", "writing the answer",
+		"done", "failed"
+	};
+
+	/* the run's state through its properties, so the CLI does not link
+	 * the module */
+	g_object_get(run, "phase", &phase, "done", &done, "total", &total, NULL);
+	key = phase * 1000 + (gint)done;
+	if (key == *last || phase < 0 || phase >= (gint)G_N_ELEMENTS(names))
+		return;
+	*last = key;
+	if (total > 0)
+		g_printerr("research: %s %u/%u\n", names[phase], done, total);
+	else
+		g_printerr("research: %s\n", names[phase]);
+}
+
+static void
+on_research_started(
+	GObject   *module,
+	GObject   *run,
+	gpointer   user_data
+){
+	(void)module;
+	g_signal_connect(run, "changed", G_CALLBACK(on_research_changed), user_data);
+}
+
+static gint
+cmd_research(
+	const gchar  *text
+){
+	g_autoptr(GError) error = NULL;
+	g_autoptr(LqlTable) remote_table = NULL;
+	g_autoptr(LrsLqlResult) result = NULL;
+	g_autofree gchar *out = NULL;
+	LqlTable *table;
+
+	if (text == NULL || text[strspn(text, " \t\r\n")] == '\0') {
+		g_printerr("libresearch: research needs a question (try `libresearch help research`)\n");
+		return EXIT_USAGE;
+	}
+	if (opt.pages < 0) {
+		g_printerr("libresearch: --pages must be positive\n");
+		return EXIT_USAGE;
+	}
+
+	if (remote_server() != NULL) {
+		/* the server researches; the answer is written out here */
+		g_autoptr(GString) params = g_string_new(NULL);
+		g_autoptr(JsonNode) doc = NULL;
+		g_autofree gchar *path = NULL;
+		g_autofree gchar *pages = opt.pages > 0 ? g_strdup_printf("%d", opt.pages) : NULL;
+
+		append_param(params, "q", text);
+		append_param(params, "pages", pages);
+		append_param(params, "deep", opt.deep ? "1" : NULL);
+		append_param(params, "category", opt.category);
+		append_param(params, "engines", opt.engines);
+		append_param(params, "time_range", opt.time_range);
+		append_param(params, "lang", opt.language);
+		append_param(params, "format", "json");
+		path = g_strdup_printf("/api/v1/research?%s", params->str);
+		if (!opt.quiet && isatty(STDERR_FILENO))
+			g_printerr("research: asking %s (this takes a while)\n", remote_server());
+		doc = remote_get(path, &error);
+		if (doc == NULL)
+			return report_error(error, exit_code_for(error));
+		remote_table = lrs_lql_research_table_from_json(doc, &error);
+		if (remote_table == NULL)
+			return report_error(error, EXIT_NETWORK);
+		table = remote_table;
+	} else {
+		g_autoptr(LrsContext) context = NULL;
+		g_autoptr(LrsQuery) base = NULL;
+		g_autofree gchar *query = NULL;
+		LrsModule *module;
+		gint code = 0;
+		gint last = -1;
+
+		context = build_context(&code);
+		if (context == NULL)
+			return code;
+		module = lrs_module_manager_find(lrs_context_get_modules(context), "research");
+		if (module == NULL || !lrs_module_is_active(module)) {
+			g_printerr("libresearch: the research module is not %s (build with `make AI=1`, then set "
+			           "modules.research.enabled: true; see `libresearch modules`)\n",
+			           module == NULL ? "loaded" : "active");
+			return EXIT_CONFIG;
+		}
+		if (!opt.quiet && isatty(STDERR_FILENO))
+			g_signal_connect(module, "run-started", G_CALLBACK(on_research_started), &last);
+		base = lrs_query_new("");
+		code = fill_query(base, context);
+		if (code != EXIT_OK)
+			return code;
+		query = lrs_lql_research_build_query(text, opt.pages, opt.deep);
+		result = lrs_lql_run_sync(context, query, base, NULL, FALSE, NULL, &error);
+		g_signal_handlers_disconnect_by_func(module, on_research_started, &last);
+		if (result == NULL)
+			return report_query_error(query, error);
+		table = result->table;
+	}
+
+	out = lrs_lql_research_format(table, research_output_format(), &error);
+	if (out == NULL)
+		return report_error(error, EXIT_NETWORK);
+	print_text(out);
+	return EXIT_OK;
+}
+
+/* ------------------------------------------------------------------------ */
 /* main                                                                     */
 /* ------------------------------------------------------------------------ */
 
@@ -1951,6 +2110,11 @@ command_help(
 	if (g_strcmp0(command->name, "saved") == 0) {
 		group = g_option_group_new("saved", "Saved query options:", "Show saved query options", NULL, NULL);
 		g_option_group_add_entries(group, saved_entries);
+		g_option_context_add_group(ctx, group);
+	}
+	if (g_strcmp0(command->name, "research") == 0) {
+		group = g_option_group_new("research", "Research options:", "Show research options", NULL, NULL);
+		g_option_group_add_entries(group, research_entries);
 		g_option_context_add_group(ctx, group);
 	}
 	return g_option_context_get_help(ctx, FALSE, NULL);
@@ -1993,6 +2157,9 @@ main(
 	group = g_option_group_new("saved", "Saved query options:", "Show saved query options", NULL, NULL);
 	g_option_group_add_entries(group, saved_entries);
 	g_option_context_add_group(ctx, group);
+	group = g_option_group_new("research", "Research options:", "Show research options", NULL, NULL);
+	g_option_group_add_entries(group, research_entries);
+	g_option_context_add_group(ctx, group);
 
 	/* --help / -h are handled by us so every command gets examples */
 	for (i = 1; i < argc; i++) {
@@ -2030,8 +2197,10 @@ main(
 		output_format = LRS_OUTPUT_FORMAT_YAML;
 	else if (opt.as_plain)
 		output_format = LRS_OUTPUT_FORMAT_PLAIN;
-	else if (opt.format != NULL && !lrs_output_format_from_string(opt.format, &output_format)) {
-		g_printerr("libresearch: unknown format '%s' (plain, json, jsonl, yaml, csv, rss)\n", opt.format);
+	else if (opt.format != NULL && !lrs_output_format_from_string(opt.format, &output_format) &&
+	         !lrs_research_format_from_string(opt.format, &research_format)) {
+		g_printerr("libresearch: unknown format '%s' (plain, json, jsonl, yaml, csv, rss; research also "
+		           "text, markdown, org)\n", opt.format);
 		return EXIT_USAGE;
 	}
 	if (!resolve_color(opt.color)) {
@@ -2071,6 +2240,16 @@ main(
 		g_autofree gchar *text = join_args(argc, argv, 2);
 
 		return cmd_query(text, NULL);
+	}
+	if (opt.format != NULL && g_strcmp0(command->name, "research") != 0 &&
+	    !lrs_output_format_from_string(opt.format, &output_format)) {
+		g_printerr("libresearch: format '%s' is only for research\n", opt.format);
+		return EXIT_USAGE;
+	}
+	if (g_strcmp0(command->name, "research") == 0) {
+		g_autofree gchar *text = join_args(argc, argv, 2);
+
+		return cmd_research(text);
 	}
 	if (g_strcmp0(command->name, "fetch") == 0)
 		return cmd_fetch(argc > 2 ? argv[2] : NULL);

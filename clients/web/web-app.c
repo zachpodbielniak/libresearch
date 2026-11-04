@@ -253,6 +253,7 @@ rate_middleware(
 		return;
 	}
 	if (g_strcmp0(path, "/query") == 0 || g_strcmp0(path, "/api/v1/query") == 0 ||
+	    g_strcmp0(path, "/api/v1/research") == 0 ||
 	    g_str_has_prefix(path, "/feeds/") ||
 	    ((g_strcmp0(path, "/saved") == 0 || g_strcmp0(path, "/api/v1/saved") == 0) &&
 	     htmx_request_get_method(request) == HTMX_METHOD_POST))
@@ -343,6 +344,7 @@ web_app_new(
 	app->flags = flags;
 	app->service = lrs_search_service_new(app->context);
 	app->themes = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_free);
+	app->feed_cache = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, web_feed_cache_free);
 	app->proxy_inflight = g_hash_table_new_full(g_str_hash, g_str_equal, g_free,
 	                                            (GDestroyNotify)g_ptr_array_unref);
 	app->started = g_get_monotonic_time();
@@ -361,6 +363,7 @@ web_app_new(
 	router = htmx_server_get_router(app->server);
 	web_static_register(app, router);
 	web_query_register(app, router);   /* before the API's catch-all */
+	web_research_register(app, router); /* so is /api/v1/research */
 	web_saved_register(app, router);   /* so is /api/v1/saved */
 	web_api_register(app, router);
 	web_proxy_register(app, router);
@@ -459,6 +462,7 @@ web_app_free(
 	g_clear_object(&app->context);
 	g_hash_table_unref(app->themes);
 	g_hash_table_unref(app->proxy_inflight);
+	g_hash_table_unref(app->feed_cache);
 	g_free(app->themes_css);
 	g_free(app->asset_version);
 	g_free(app->config_path);

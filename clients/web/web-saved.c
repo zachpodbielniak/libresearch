@@ -500,6 +500,7 @@ typedef struct
 	SoupServerMessage  *message;
 	gchar              *name;
 	gchar              *link;     /* the channel's link: /saved#saved-NAME */
+	gchar              *query;    /* the saved query's text */
 } FeedJob;
 
 static void
@@ -509,6 +510,7 @@ feed_job_free(
 	g_object_unref(job->message);
 	g_free(job->name);
 	g_free(job->link);
+	g_free(job->query);
 	g_free(job);
 }
 
@@ -557,8 +559,35 @@ on_feed_done(
 		return;
 	}
 	rss = lrs_saved_feed(saved, out, job->link);
+	/* a research answer is served again for a while (see handle_feed) */
+	if (out->table != NULL && lrs_lql_table_is_research(out->table) &&
+	    lrs_config_get_int(web_app_config(job->app), "saved.research_min_interval") > 0) {
+		WebFeedCache *cache = g_new0(WebFeedCache, 1);
+
+		cache->query = g_strdup(job->query);
+		cache->rss = g_strdup(rss);
+		cache->at = g_get_monotonic_time();
+		g_hash_table_replace(job->app->feed_cache, g_strdup(job->name), cache);
+	}
 	web_finish_message(job->message, 200, "application/rss+xml; charset=utf-8", rss, strlen(rss));
 	feed_job_free(job);
+}
+
+/**
+ * web_feed_cache_free:
+ * @data: (type WebFeedCache): a cache entry
+ *
+ * Frees a research feed's cached run.
+ */
+void
+web_feed_cache_free(
+	gpointer  data
+){
+	WebFeedCache *cache = data;
+
+	g_free(cache->query);
+	g_free(cache->rss);
+	g_free(cache);
 }
 
 /* GET /feeds/:name?key=KEY */
@@ -599,6 +628,21 @@ handle_feed(
 		return response;
 	}
 
+	/* a research query's feed is its last answer until
+	 * saved.research_min_interval has passed: each run reads pages and
+	 * asks a model, and feed readers poll every few minutes */
+	{
+		WebFeedCache *cache = g_hash_table_lookup(app->feed_cache, saved->name);
+		gint64 interval = lrs_config_get_int(web_app_config(app), "saved.research_min_interval");
+
+		if (cache != NULL && g_strcmp0(cache->query, saved->query) == 0 &&
+		    g_get_monotonic_time() - cache->at < interval * G_USEC_PER_SEC) {
+			response = htmx_response_new_with_content(cache->rss);
+			htmx_response_set_content_type(response, "application/rss+xml; charset=utf-8");
+			return response;
+		}
+	}
+
 	/* a feed reader has no cookies: the instance's defaults, plus any
 	 * search parameters in the feed URL */
 	prefs = web_prefs_from_request(app, request);
@@ -614,6 +658,7 @@ handle_feed(
 	job->app = app;
 	job->message = g_object_ref(htmx_request_get_message(request));
 	job->name = g_strdup(saved->name);
+	job->query = g_strdup(saved->query);
 	job->link = g_strdup_printf("%s/saved#saved-%s", site, saved->name);
 	soup_server_message_pause(job->message);
 	lrs_lql_run_async(app->context, saved->query, base, NULL, FALSE, NULL, on_feed_done, job);

@@ -36,6 +36,23 @@ typedef struct _WebApp WebApp;
  * A visitor's preferences, from the "lrs_prefs" cookie over the instance
  * defaults. Every value is validated when read.
  */
+/**
+ * WebFeedCache:
+ * @query: the saved query's text when it ran (an edit invalidates)
+ * @rss: the feed it gave
+ * @at: when, monotonic microseconds
+ *
+ * A saved research query's last feed, served again for
+ * saved.research_min_interval seconds so feed readers polling often do
+ * not start a model run each time.
+ */
+typedef struct
+{
+	gchar   *query;
+	gchar   *rss;
+	gint64   at;
+} WebFeedCache;
+
 typedef struct
 {
 	gchar          *theme;
@@ -68,6 +85,7 @@ struct _WebApp
 	HtmxRateLimiter    *limit_proxy;
 	HtmxRateLimiter    *limit_query;
 	GHashTable         *proxy_inflight; /* url -> GPtrArray<SoupServerMessage>: waiting for one fetch */
+	GHashTable         *feed_cache;   /* saved name -> WebFeedCache: research feeds' last run */
 	guint               sweep_source;
 	gint64              started;
 };
@@ -388,6 +406,11 @@ web_saved_available(
 );
 
 void
+web_feed_cache_free(
+	gpointer  data
+);
+
+void
 web_saved_register(
 	WebApp      *app,
 	HtmxRouter  *router
@@ -404,6 +427,26 @@ HtmxResponse *
 web_query_redirect(
 	WebApp       *app,
 	const gchar  *q
+);
+
+/* web-research.c */
+
+void
+web_research_register(
+	WebApp      *app,
+	HtmxRouter  *router
+);
+
+gboolean
+web_research_render_answer(
+	GString   *out,
+	LqlTable  *table
+);
+
+LrsWebExtension *
+web_ext_find(
+	WebApp       *app,
+	const gchar  *mount
 );
 
 void

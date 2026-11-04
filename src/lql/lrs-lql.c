@@ -201,6 +201,45 @@ lrs_lql_executor_get_search_text(
 }
 
 /**
+ * lrs_lql_executor_get_base:
+ * @executor: (nullable): the executor running a query
+ *
+ * The defaults every search of the run starts from (the request's search
+ * parameters and the visitor's preferences), for module sources that
+ * search too (research).
+ *
+ * Returns: (transfer none) (nullable): the base query, %NULL for none
+ */
+LrsQuery *
+lrs_lql_executor_get_base(
+	LqlExecutor  *executor
+){
+	RunState *run;
+
+	g_return_val_if_fail(executor == NULL || LQL_IS_EXECUTOR(executor), NULL);
+	run = executor != NULL ? g_object_get_data(G_OBJECT(executor), RUN_DATA_KEY) : NULL;
+	return run != NULL ? run->base : NULL;
+}
+
+/**
+ * lrs_lql_executor_get_lens:
+ * @executor: (nullable): the executor running a query
+ *
+ * Returns: (transfer none) (nullable): the lens the run's searches use,
+ *   %NULL for none
+ */
+LrsLens *
+lrs_lql_executor_get_lens(
+	LqlExecutor  *executor
+){
+	RunState *run;
+
+	g_return_val_if_fail(executor == NULL || LQL_IS_EXECUTOR(executor), NULL);
+	run = executor != NULL ? g_object_get_data(G_OBJECT(executor), RUN_DATA_KEY) : NULL;
+	return run != NULL ? run->lens : NULL;
+}
+
+/**
  * lrs_lql_check_model_call:
  * @call: a batch function call about to send rows to @service
  * @service: what the rows would go to ("the AI provider")

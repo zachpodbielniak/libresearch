@@ -106,6 +106,8 @@ saved:
   max_seen: 1000
   # Serve saved queries on a server.public instance (one list shared by every visitor)
   allow_public: false
+  # Seconds a saved research query's feed is served from its last run before it researches again; 0 every fetch
+  research_min_interval: 21600
 
 rate_limit:
   # Per-client rate limiting (always on when server.public is true)
@@ -262,6 +264,36 @@ plugins:
 #     research_chars: 12000      # characters kept per page read
 #     research_min_relevance: 0.7  # with decide: only pages judged at least this relevant
 #     research_max_tokens: 3000  # length cap of a deep research answer
+#
+#   # Research mode, a private answer engine: search, read the best pages,
+#   # a model writes an answer citing them [n] (docs/research.org). /research,
+#   # `libresearch research`, /api/v1/research and the LQL command
+#   # `research "question"`. Built only with `make AI=1`; opt-in.
+#   research:
+#     enabled: true
+#     provider: ""               # empty: apps.ai-tui's provider (e.g. ollama for local-only)
+#     model: ""                  # empty: apps.ai-tui's model
+#     app: ai-tui                # ai-glib app scope whose defaults apply
+#     ai_config: ""              # extra ai-glib config file
+#     allow_files: false         # let agent CLIs read and write local files
+#     allow_public: false        # required to run on a server.public instance
+#     workdir: ""                # agent CLI working directory; empty: a private empty dir
+#     system_prompt: ""          # empty uses the built-in research instructions
+#     pages: 6                   # pages read per run
+#     max_pages: 12              # the most a query or request may ask for (up to 20)
+#     page_chars: 12000          # characters kept per page read
+#     min_relevance: 0.7         # with decide: only pages judged at least this relevant
+#     max_per_domain: 2          # sources from one host; 0: no limit
+#     concurrency: 4             # pages fetched at once
+#     deep: false                # deep by default (follow-up searches)
+#     deep_queries: 3            # follow-up searches a deep run makes (1-6)
+#     max_tokens: 3000           # answer length cap
+#     timeout: 240               # seconds per model answer
+#     cache_max_age: 604800      # use a personal index copy this fresh (s); -1: never
+#     per_minute: 3              # web runs per client per minute
+#     max_busy: 2                # runs at once, every surface
+#     ttl: 3600                  # seconds a web run is kept for its page
+#     max_runs: 50               # web runs kept
 #
 #   # Typed AI decisions on results: hides and demotes results a decision model
 #   # judges irrelevant (docs/decide.org). Built only with `make AI=1`; opt-in.

@@ -50,6 +50,7 @@
 | =saved.max_queries= | int 1..10000 | =100= | no | Most saved queries |
 | =saved.max_seen= | int 0..100000 | =1000= | no | Rows remembered per saved query for its feed (first-seen dates); 0 keeps every row |
 | =saved.allow_public= | bool | =false= | no | Serve saved queries on a server.public instance (one list shared by every visitor) |
+| =saved.research_min_interval= | int 0..2592000 | =21600= | no | Seconds a saved research query's feed is served from its last run before it researches again; 0 every fetch |
 | =rate_limit.enabled= | bool | =false= | no | Per-client rate limiting (always on when server.public is true) |
 | =rate_limit.search_per_minute= | int 1..100000 | =30= | yes | Searches per client per minute (HTML) |
 | =rate_limit.api_per_minute= | int 1..100000 | =60= | yes | API requests per client per minute |
