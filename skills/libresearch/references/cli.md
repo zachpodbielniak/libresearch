@@ -29,6 +29,9 @@ libresearch search [opts] QUERY...        # -C category, -e engines, -p page, -n
                                           # --safesearch off|moderate|strict, --no-cache, --no-infobox
 libresearch query [opts] 'LQL'            # -x/--explain, -f json|jsonl|yaml|csv|plain, --fields COLS;
                                           # search options become defaults of every search (see lql.md)
+libresearch research [-d|--deep] [-P N] [-f text|markdown|org|json|yaml] QUESTION...
+                                          # research module: cited answer from the pages read; search options
+                                          # shape its searches; exit 4 = module not loaded/active (research.md)
 libresearch fetch [-m MAXCHARS] [--archive|--archive-only] URL   # readable text (SSRF-guarded); --archive: Wayback copy if dead
 libresearch infobox QUERY...              # instant answers only
 libresearch engines [-C category]         # ids, state, categories, why disabled

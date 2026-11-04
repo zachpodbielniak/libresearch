@@ -3,8 +3,8 @@
 #+authors: Zach Podbielniak
 #+categories: libresearch documentation
 #+created: 2026-11-03T00:00:00-05:00
-#+updated: 2026-11-03T00:00:00-05:00
-#+version: 0.8.0
+#+updated: 2026-11-04T00:00:00-05:00
+#+version: 0.9.0
 
 * Overview
 An LQL query ([[file:lql.org][lql.org]]) can be *saved* under a name. A saved query gets an *RSS feed*: every time a feed reader polls it, libresearch runs the query again and answers RSS 2.0, one item per row. libresearch remembers which rows it has already seen, so rows that appear later come with the date they first appeared, and the feed reader shows them as new items. That turns any query into a monitor: new Sabaton lyrics on Genius, new GTK posts this week, GitHub repositories crossing a star count, Reddit posts in one subreddit.
@@ -63,6 +63,11 @@ Rows do not have to be search results; any table works. Each row is read from it
 Dates are RFC 822 in UTC with English day and month names (=Tue, 03 Nov 2026 14:05:09 +0000=), whatever the locale. All text is XML-escaped; nothing from a result is ever markup in the feed.
 
 The guid is what a feed reader uses to decide what is new, so it must stay the same for the same row. A row with a link is identified by it. A row without one is identified by its values: the hash leaves NULL cells out and sorts the column names, so the guid does not change when other rows add columns or a =fields= stage reorders them. It *does* change when any of the row's own values changes (a star count, a score): such a row then counts as new. Keep volatile columns out of a monitored query (or give the row a =url=) if that is not what you want.
+
+** Research answers: one item
+A saved query that is a [[file:research.org][research]] command (=research "question", deep: TRUE=) is a monitored question. While its table is still an answer (its first row has =kind= ="answer"=), the feed has *one* item: the question as its title, the answer followed by =Sources:= and its numbered sources as the description, and a =urn:sha256:= guid of the answer's text alone (not its timing or model). A different answer is a new item, dated when it was first seen.
+
+Each run reads pages and asks a model, so =/feeds/NAME= serves a research query's last feed again for =saved.research_min_interval= seconds (21600, six hours; 0 runs on every fetch). The cached feed lives in the daemon's memory and is dropped when the query's text changes or the daemon restarts. =libresearch saved feed NAME= always runs.
 
 ** The history ("seen")
 Each saved query keeps a map of guid to first-seen time:
@@ -180,6 +185,7 @@ libresearch saved remove NAME              # also: rm
 | =saved.max_queries= | =100= | most saved queries (1 to 10000) |
 | =saved.max_seen= | =1000= | guids remembered per query (0 to 100000; 0 keeps every one) |
 | =saved.allow_public= | =false= | serve saved queries on a =server.public= instance |
+| =saved.research_min_interval= | =21600= | seconds a research query's feed serves its last answer before it researches again (0 to 2592000; 0: every fetch) |
 
 * How it works
 1. *Feeds* (=src/lql/lrs-lql-feed.c=): =lrs_lql_result_to_rss()= maps rows to items, =lrs_lql_row_guid()= gives a row's identity. =lrs_serialize_table()= uses it for =LRS_OUTPUT_FORMAT_RSS=.

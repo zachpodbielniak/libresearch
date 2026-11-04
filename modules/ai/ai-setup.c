@@ -1,0 +1,518 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* ai-setup.c - what every ai-glib module shares: config, provider, answers */
+
+#include "ai-setup.h"
+#include "ai-policy.h"
+
+#include <string.h>
+
+/*
+ * Compiled into every module that links ai-glib (ai.so, research.so), and
+ * linked once into test-ai and test-research:
+ *
+ *   LrsAiSetup            the provider and model a module's app scope
+ *                         resolves to (apps.ai-tui unless overridden), and
+ *                         the file policy every provider gets (ai-policy.c)
+ *   lrs_ai_answer_async   one answer with no tools: streamed when the
+ *                         provider streams, cancelled after a timeout
+ *   lrs_ai_config_read_*  a module's settings, with errors naming the key
+ *                         as "modules.<name>.<key>"
+ */
+
+/* ------------------------------------------------------------------------ */
+/* LrsAiSetup                                                               */
+/* ------------------------------------------------------------------------ */
+
+/**
+ * lrs_ai_setup_init:
+ * @setup: (out caller-allocates): the setup to fill; cleared first
+ * @section: the module's config section, for errors ("modules.research")
+ * @ai_config_path: an extra ai-glib config file, "" for none
+ * @app: the ai-glib app scope whose defaults apply ("ai-tui")
+ * @provider: a provider name, "" for the scope's default
+ * @model: a model name, "" for the scope's default
+ * @allow_files: whether agent CLIs may read and write local files
+ * @workdir: the agent CLIs' working directory, "" for a private empty one
+ *   under $XDG_RUNTIME_DIR/libresearch
+ * @error: return location for a #GError
+ *
+ * Resolves the provider and model, creates the working directory, and
+ * builds one provider to refuse now, not at the first question, a
+ * provider the file policy cannot hold.
+ *
+ * Returns: %TRUE when @setup is ready
+ */
+gboolean
+lrs_ai_setup_init(
+	LrsAiSetup   *setup,
+	const gchar  *section,
+	const gchar  *ai_config_path,
+	const gchar  *app,
+	const gchar  *provider,
+	const gchar  *model,
+	gboolean      allow_files,
+	const gchar  *workdir,
+	GError      **error
+){
+	g_autoptr(GError) local = NULL;
+	g_autoptr(GObject) probe = NULL;
+	g_autofree gchar *resolved = NULL;
+
+	lrs_ai_setup_clear(setup);
+	setup->section = g_strdup(section);
+	setup->allow_files = allow_files;
+
+	/* ai-glib configuration: its usual files, then the module's own */
+	setup->ai_config = ai_config_new();
+	if (ai_config_path != NULL && ai_config_path[0] != '\0' &&
+	    !ai_config_load_from_file(setup->ai_config, ai_config_path, &local)) {
+		g_set_error(error, LRS_ERROR, LRS_ERROR_CONFIG, "%s.ai_config: %s", section, local->message);
+		return FALSE;
+	}
+
+	/* the provider and model the app scope uses, unless overridden */
+	if (!ai_provider_factory_resolve_defaults(setup->ai_config, app,
+	                                          provider != NULL && provider[0] != '\0' ? provider : "default",
+	                                          model != NULL && model[0] != '\0' ? model : "default",
+	                                          &setup->provider_type, &resolved, &local)) {
+		g_set_error(error, LRS_ERROR, LRS_ERROR_CONFIG, "%s: %s", section, local->message);
+		return FALSE;
+	}
+	setup->model = g_steal_pointer(&resolved);
+
+	/* agent CLIs run in a private empty directory */
+	if (workdir != NULL && workdir[0] != '\0')
+		setup->workdir = g_strdup(workdir);
+	else
+		setup->workdir = g_build_filename(g_get_user_runtime_dir(), "libresearch", "ai-empty", NULL);
+	if (g_mkdir_with_parents(setup->workdir, 0700) != 0) {
+		g_set_error(error, LRS_ERROR, LRS_ERROR_CONFIG, "%s: cannot create %s", section, setup->workdir);
+		return FALSE;
+	}
+
+	probe = lrs_ai_setup_new_provider(setup, error);
+	return probe != NULL;
+}
+
+/**
+ * lrs_ai_setup_clear:
+ * @setup: a setup
+ *
+ * Frees what @setup holds and zeroes it; safe on a zeroed setup.
+ */
+void
+lrs_ai_setup_clear(
+	LrsAiSetup  *setup
+){
+	g_free(setup->section);
+	g_clear_object(&setup->ai_config);
+	g_free(setup->model);
+	g_free(setup->workdir);
+	memset(setup, 0, sizeof *setup);
+}
+
+/**
+ * lrs_ai_setup_new_provider:
+ * @setup: an initialised setup
+ * @error: return location for a #GError
+ *
+ * A new provider object with the resolved model and the file policy
+ * applied (lrs_ai_policy_apply()).
+ *
+ * Returns: (transfer full) (nullable): the provider, %NULL on error
+ */
+GObject *
+lrs_ai_setup_new_provider(
+	const LrsAiSetup  *setup,
+	GError           **error
+){
+	g_autoptr(GObject) provider = NULL;
+
+	g_return_val_if_fail(setup->ai_config != NULL, NULL);
+	provider = ai_provider_factory_new(setup->provider_type, setup->ai_config, error);
+	if (provider == NULL)
+		return NULL;
+	if (setup->model != NULL) {
+		if (AI_IS_CLI_CLIENT(provider))
+			ai_cli_client_set_model(AI_CLI_CLIENT(provider), setup->model);
+		else if (AI_IS_CLIENT(provider))
+			ai_client_set_model(AI_CLIENT(provider), setup->model);
+	}
+	if (!lrs_ai_policy_apply(provider, setup->allow_files, setup->workdir, error))
+		return NULL;
+	return (GObject *)g_steal_pointer(&provider);
+}
+
+/**
+ * lrs_ai_setup_describe:
+ * @setup: an initialised setup
+ *
+ * Returns: (transfer full): the provider and model for people, such as
+ *   "ollama · llama3.2"
+ */
+gchar *
+lrs_ai_setup_describe(
+	const LrsAiSetup  *setup
+){
+	return g_strdup_printf("%s%s%s", ai_provider_type_to_string(setup->provider_type),
+	                       setup->model != NULL ? " \xc2\xb7 " : "", setup->model != NULL ? setup->model : "");
+}
+
+/* ------------------------------------------------------------------------ */
+/* One answer                                                               */
+/* ------------------------------------------------------------------------ */
+
+typedef struct
+{
+	GObject         *provider;
+	GCancellable    *cancellable;   /* ours: the caller's, chained */
+	gulong           chained_id;    /* the caller's cancellable -> ours */
+	GCancellable    *chained;
+	guint            timeout_id;
+	guint            timeout_seconds;
+	gulong           delta_id;
+	LrsAiDeltaFunc   on_delta;
+	gpointer         delta_data;
+	gboolean         timed_out;
+} AnswerData;
+
+static void
+answer_data_free(
+	gpointer  data
+){
+	AnswerData *d = data;
+
+	if (d->timeout_id != 0)
+		g_source_remove(d->timeout_id);
+	if (d->delta_id != 0)
+		g_signal_handler_disconnect(d->provider, d->delta_id);
+	if (d->chained != NULL) {
+		g_cancellable_disconnect(d->chained, d->chained_id);
+		g_object_unref(d->chained);
+	}
+	g_clear_object(&d->cancellable);
+	g_clear_object(&d->provider);
+	g_free(d);
+}
+
+/* AiStreamable::delta: one more piece of the answer. */
+static void
+answer_on_delta(
+	AiStreamable  *streamable,
+	const gchar   *text,
+	gpointer       user_data
+){
+	AnswerData *d = user_data;
+
+	(void)streamable;
+	if (text != NULL && d->on_delta != NULL)
+		d->on_delta(text, d->delta_data);
+}
+
+/* The answer took too long: cancel it, and say so in the error. */
+static gboolean
+answer_on_timeout(
+	gpointer  user_data
+){
+	AnswerData *d = user_data;
+
+	d->timeout_id = 0;
+	d->timed_out = TRUE;
+	g_cancellable_cancel(d->cancellable);
+	return G_SOURCE_REMOVE;
+}
+
+/* The caller cancelled: cancel the request too. */
+static void
+answer_on_cancelled(
+	GCancellable  *cancellable,
+	gpointer       user_data
+){
+	AnswerData *d = user_data;
+
+	(void)cancellable;
+	g_cancellable_cancel(d->cancellable);
+}
+
+static void
+answer_on_done(
+	GObject       *source,
+	GAsyncResult  *result,
+	gpointer       user_data
+){
+	g_autoptr(GTask) task = user_data;
+	AnswerData *d = g_task_get_task_data(task);
+	g_autoptr(AiResponse) response = NULL;
+	g_autoptr(GError) error = NULL;
+
+	if (AI_IS_STREAMABLE(source))
+		response = ai_streamable_chat_stream_finish(AI_STREAMABLE(source), result, &error);
+	else
+		response = ai_provider_chat_finish(AI_PROVIDER(source), result, &error);
+	if (response == NULL) {
+		if (d->timed_out)
+			g_task_return_new_error(task, LRS_ERROR, LRS_ERROR_TIMEOUT, "it took longer than %u s",
+			                        d->timeout_seconds);
+		else
+			g_task_return_error(task, g_steal_pointer(&error));
+		return;
+	}
+	/* an answer with no text (a thinking model out of tokens) is a failure,
+	 * so callers always get text or an error */
+	{
+		gchar *text = ai_response_get_text(response);
+
+		if (text == NULL || text[strspn(text, " \t\r\n")] == '\0') {
+			g_free(text);
+			g_task_return_new_error(task, LRS_ERROR, LRS_ERROR_PARSE,
+			                        "the model answered with no text (out of tokens? try a larger max_tokens)");
+			return;
+		}
+		g_task_return_pointer(task, text, g_free);
+	}
+}
+
+/**
+ * lrs_ai_answer_async:
+ * @provider: a provider from lrs_ai_setup_new_provider()
+ * @messages: (element-type AiMessage): the conversation so far
+ * @system: the system prompt
+ * @max_tokens: the answer length cap
+ * @timeout_seconds: how long the answer may take; 0 for no limit
+ * @on_delta: (nullable) (scope notified): called with each streamed piece
+ * @delta_data: (closure on_delta): data for @on_delta
+ * @cancellable: (nullable): a #GCancellable
+ * @callback: called with the answer
+ * @user_data: data for @callback
+ *
+ * Asks for one answer with no tools: the model answers from @messages
+ * alone. A provider that streams calls @on_delta as the answer grows; the
+ * final text is what lrs_ai_answer_finish() returns either way.
+ */
+void
+lrs_ai_answer_async(
+	GObject              *provider,
+	GList                *messages,
+	const gchar          *system,
+	gint                  max_tokens,
+	guint                 timeout_seconds,
+	LrsAiDeltaFunc        on_delta,
+	gpointer              delta_data,
+	GCancellable         *cancellable,
+	GAsyncReadyCallback   callback,
+	gpointer              user_data
+){
+	GTask *task = g_task_new(NULL, cancellable, callback, user_data);
+	AnswerData *d = g_new0(AnswerData, 1);
+
+	g_task_set_source_tag(task, lrs_ai_answer_async);
+	g_task_set_task_data(task, d, answer_data_free);
+	d->provider = g_object_ref(provider);
+	d->cancellable = g_cancellable_new();
+	d->on_delta = on_delta;
+	d->delta_data = delta_data;
+	d->timeout_seconds = timeout_seconds;
+	if (cancellable != NULL) {
+		d->chained = g_object_ref(cancellable);
+		d->chained_id = g_cancellable_connect(cancellable, G_CALLBACK(answer_on_cancelled), d, NULL);
+	}
+	if (timeout_seconds > 0)
+		d->timeout_id = g_timeout_add_seconds(timeout_seconds, answer_on_timeout, d);
+
+	/* no tools, ever */
+	if (AI_IS_STREAMABLE(provider)) {
+		d->delta_id = g_signal_connect(provider, "delta", G_CALLBACK(answer_on_delta), d);
+		ai_streamable_chat_stream_async(AI_STREAMABLE(provider), messages, system, max_tokens, NULL,
+		                                d->cancellable, answer_on_done, task);
+	} else {
+		ai_provider_chat_async(AI_PROVIDER(provider), messages, system, max_tokens, NULL,
+		                       d->cancellable, answer_on_done, task);
+	}
+}
+
+/**
+ * lrs_ai_answer_finish:
+ * @result: the result given to the callback
+ * @error: return location for a #GError
+ *
+ * Returns: (transfer full) (nullable): the answer's text, never empty;
+ *   %NULL with @error set on failure, including an answer with no text
+ */
+gchar *
+lrs_ai_answer_finish(
+	GAsyncResult  *result,
+	GError       **error
+){
+	g_return_val_if_fail(g_task_is_valid(result, NULL), NULL);
+	return g_task_propagate_pointer(G_TASK(result), error);
+}
+
+/* ------------------------------------------------------------------------ */
+/* Reading a module's settings                                              */
+/* ------------------------------------------------------------------------ */
+
+/**
+ * lrs_ai_config_check_keys:
+ * @config: (nullable): the module's config section
+ * @section: its name, for the error ("modules.research")
+ * @known: (array zero-terminated=1): the keys the module reads
+ * @error: return location for a #GError
+ *
+ * An unknown key is a typo the operator wants to hear about.
+ *
+ * Returns: %TRUE if every key of @config is in @known
+ */
+gboolean
+lrs_ai_config_check_keys(
+	YamlMapping         *config,
+	const gchar         *section,
+	const gchar * const *known,
+	GError             **error
+){
+	g_autoptr(GList) members = NULL;
+	GList *l;
+
+	if (config == NULL)
+		return TRUE;
+	members = yaml_mapping_get_members(config);
+	for (l = members; l != NULL; l = l->next) {
+		if (!g_strv_contains(known, l->data)) {
+			g_set_error(error, LRS_ERROR, LRS_ERROR_CONFIG, "%s: unknown key '%s'", section,
+			            (const gchar *)l->data);
+			return FALSE;
+		}
+	}
+	return TRUE;
+}
+
+/**
+ * lrs_ai_config_read_int:
+ * @config: the module's config section
+ * @section: its name, for the error
+ * @key: the member to read
+ * @min: the smallest value accepted
+ * @max: the largest value accepted
+ * @out: (inout): the value; unchanged when @key is absent
+ * @error: return location for a #GError
+ *
+ * Returns: %TRUE unless @key holds something other than an integer from
+ *   @min to @max
+ */
+gboolean
+lrs_ai_config_read_int(
+	YamlMapping  *config,
+	const gchar  *section,
+	const gchar  *key,
+	gint64        min,
+	gint64        max,
+	gint64       *out,
+	GError      **error
+){
+	const gchar *text = yaml_mapping_get_string_member(config, key);
+	gchar *end = NULL;
+	gint64 value;
+
+	if (text == NULL)
+		return TRUE;
+	value = g_ascii_strtoll(text, &end, 10);
+	if (end == text || *end != '\0' || value < min || value > max) {
+		g_set_error(error, LRS_ERROR, LRS_ERROR_CONFIG,
+		            "%s.%s must be an integer from %" G_GINT64_FORMAT " to %" G_GINT64_FORMAT,
+		            section, key, min, max);
+		return FALSE;
+	}
+	*out = value;
+	return TRUE;
+}
+
+/**
+ * lrs_ai_config_read_bool:
+ * @config: the module's config section
+ * @section: its name, for the error
+ * @key: the member to read
+ * @out: (inout): the value; unchanged when @key is absent
+ * @error: return location for a #GError
+ *
+ * Accepts true/yes/on and false/no/off, in any case.
+ *
+ * Returns: %TRUE unless @key holds something else
+ */
+gboolean
+lrs_ai_config_read_bool(
+	YamlMapping  *config,
+	const gchar  *section,
+	const gchar  *key,
+	gboolean     *out,
+	GError      **error
+){
+	const gchar *text = yaml_mapping_get_string_member(config, key);
+
+	if (text == NULL)
+		return TRUE;
+	if (g_ascii_strcasecmp(text, "true") == 0 || g_ascii_strcasecmp(text, "yes") == 0 ||
+	    g_ascii_strcasecmp(text, "on") == 0) {
+		*out = TRUE;
+		return TRUE;
+	}
+	if (g_ascii_strcasecmp(text, "false") == 0 || g_ascii_strcasecmp(text, "no") == 0 ||
+	    g_ascii_strcasecmp(text, "off") == 0) {
+		*out = FALSE;
+		return TRUE;
+	}
+	g_set_error(error, LRS_ERROR, LRS_ERROR_CONFIG, "%s.%s must be true or false", section, key);
+	return FALSE;
+}
+
+/**
+ * lrs_ai_config_read_probability:
+ * @config: the module's config section
+ * @section: its name, for the error
+ * @key: the member to read
+ * @out: (inout): the value; unchanged when @key is absent
+ * @error: return location for a #GError
+ *
+ * Returns: %TRUE unless @key holds something other than a number from 0
+ *   to 1
+ */
+gboolean
+lrs_ai_config_read_probability(
+	YamlMapping  *config,
+	const gchar  *section,
+	const gchar  *key,
+	gdouble      *out,
+	GError      **error
+){
+	const gchar *text = yaml_mapping_get_string_member(config, key);
+	gchar *end = NULL;
+	gdouble value;
+
+	if (text == NULL)
+		return TRUE;
+	value = g_ascii_strtod(text, &end);
+	if (end == text || *end != '\0' || value < 0.0 || value > 1.0) {
+		g_set_error(error, LRS_ERROR, LRS_ERROR_CONFIG, "%s.%s must be a number from 0 to 1", section, key);
+		return FALSE;
+	}
+	*out = value;
+	return TRUE;
+}
+
+/**
+ * lrs_ai_config_read_string:
+ * @config: the module's config section
+ * @key: the member to read
+ * @out: (inout) (transfer full): the value; replaced when @key is present
+ */
+void
+lrs_ai_config_read_string(
+	YamlMapping  *config,
+	const gchar  *key,
+	gchar       **out
+){
+	const gchar *text = yaml_mapping_get_string_member(config, key);
+
+	if (text == NULL)
+		return;
+	g_free(*out);
+	*out = g_strdup(text);
+}

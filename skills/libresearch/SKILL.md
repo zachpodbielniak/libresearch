@@ -3,8 +3,10 @@ name: libresearch
 description: >
   Use, run, configure, extend and build libresearch, the GLib/GObject metasearch engine:
   web research via its CLI or REST API, structured research with LQL (libresearch query,
-  /api/v1/query: filter by site/date/stars, reshape, summarize), libresearchd hosting,
-  engines, plugins, themes.
+  /api/v1/query: filter by site/date/stars, reshape, summarize), research mode (a private
+  Perplexity: libresearch research, /research, /api/v1/research, LQL research "q": cited
+  answers from the pages read, org output for notes), libresearchd hosting, engines,
+  plugins, themes.
 ---
 
 # Skill: libresearch
@@ -16,6 +18,7 @@ libresearch is a private metasearch engine written in C on GLib/GObject. It quer
 - You need to search the web, code hosts, package registries or news, or read a page's text, and `libresearch` or a libresearchd instance is available.
 - The user mentions libresearch, `libresearch`, `libresearchd`, `/api/v1/search`, "my metasearch", or a SearXNG-compatible endpoint they host.
 - Research that needs structure: only certain sites or file types, recent results only, repositories above a star count, counts per host, a reshaped table, per-result summaries or relevance scores. That is LQL: `libresearch query`, `lql: ...`, `TEXT | filter ...`, `/api/v1/query`, the `/query` page.
+- A cited, written answer to a question from the instance's own model: research mode ("research mode", "cited answer", "private Perplexity", `libresearch research`, `/research`, `/api/v1/research`, LQL `research "q"`), including an org note of the answer for the user's notes.
 - Monitoring a query over time as an RSS feed: saved queries (`libresearch saved`, `/saved`, `/feeds/NAME`, `/api/v1/saved`).
 - Configuring, hosting, securing or troubleshooting a libresearch instance.
 - Adding or fixing an engine (YAML), a module or crispy script plugin, a theme, a bang or a lens.
@@ -62,6 +65,19 @@ libresearch is a private metasearch engine written in C on GLib/GObject. It quer
    - Check a query before running it: `lql --check --environment-command 'libresearch query --describe' 'LQL'` (exit 2 with a caret under the problem). Editors: `lql-language-server --environment-command 'libresearch query --describe'` (references/lql.md, "Editing").
    - To monitor a query over time, save it and subscribe to its RSS feed: `libresearch saved add NAME 'LQL'` prints the feed URL; new rows arrive as new items. Read [references/saved-queries.md](references/saved-queries.md). Any query also prints as RSS with `-f rss`.
 
+2b. **Research a question with citations: research mode** — read [references/research.md](references/research.md). When the user wants a written answer with sources (not a list of links), and the instance has the `research` module (`libresearch modules`), let it search, read and write:
+   ```bash
+   libresearch research 'QUESTION'                       # cited answer + numbered sources
+   libresearch research --deep -P 10 'QUESTION'          # model-written follow-up searches too
+   libresearch research -f org 'QUESTION' > ~/Documents/notes/00_inbox/question_slug.org
+   libresearch research --json 'QUESTION' | yq '.sources[] | select(.cited) | .url'
+   ```
+   - It takes minutes and sends page text to the instance's AI provider; confidential engines are refused.
+   - Use `search` + `fetch` instead when you must quote pages exactly, find a specific page or repo, or synthesise yourself.
+   - The citation check only guarantees `[n]` points to a page the model read: `fetch` a cited page before relying on a specific claim.
+   - Exit 4 = module not loaded/active (say so; fall back to search + fetch). Over HTTP: `/api/v1/research?q=...&deep=1&format=org`. In LQL: `research "q", deep: TRUE | filter kind == "source"`.
+   - Monitor an answer: `libresearch saved add NAME 'research "q"'` → a feed item per changed answer.
+
 3. **Over HTTP**, use the REST API ([references/api.md](references/api.md)):
    ```bash
    curl -fsS "$S/api/v1/search?q=gobject&category=code&limit=5&fields=url,title"
@@ -83,6 +99,8 @@ libresearch is a private metasearch engine written in C on GLib/GObject. It quer
 
 7b. **Personal index** — read [references/personal-index.md](references/personal-index.md). The optional `index` module (`make INDEX=1`, `modules.index.enabled: true`) saves the pages libresearch reads into a local full-text index searched as the engine `index` (`-e index`); `libresearch index stats|add|forget|purge` manages it. It is browsing history: never widen what it stores or run it on a public instance without the user asking.
 
+7c. **Research module** — read [references/research.md](references/research.md). Opt-in like ai (`make AI=1`, `modules.research.enabled: true`); provider/model resolve like the ai module; `pages`, `deep`, `timeout`, `max_tokens`, `cache_max_age` tune runs. With the ai module active, its deep-research button hands off to `/research`. Same rule: never set `allow_files`/`allow_public` without the user asking.
+
 8. **Themes, bangs, lenses** — read [references/themes.md](references/themes.md). Themes define 26 Catppuccin-named colour roles under `:root[data-theme="NAME"]`; the default is `catppuccin-mocha` with the `mauve` accent. Bangs and lenses are configuration (`bangs:`, `lenses:`).
 
 9. **Building and testing the source** — read [references/build.md](references/build.md). `make -j8 && make tests` must stay warning-free and green; add or update a test with every behaviour change; update the matching `docs/*.org` in the same change; run `make generate` after editing the configuration schema.
@@ -92,6 +110,7 @@ libresearch is a private metasearch engine written in C on GLib/GObject. It quer
 ## Output Format
 
 - Research answers: the findings with the fetched URLs as citations; note when engines were blocked or results thin.
+- Research mode: the answer as the instance wrote it (say which model), its numbered sources, and any `dropped_citations`; for an org note, where the file was written.
 - LQL research: the query you ran (so it can be re-run), the rows or the part of them that matters, and the fetched URLs as citations; say when filters were checked locally only or a model function was refused.
 - Configuration work: the YAML (or `-s` overrides) changed, plus `libresearch config check` output.
 - Engine, plugin or theme work: the new file, where it was installed, and the command proving it works (`libresearch search -e ID …`, `libresearch modules`).
@@ -126,6 +145,20 @@ libresearch fetch --plain -m 6000 https://blogs.gnome.org/...
 ```
 
 The plan shows which engines received `(site:gnome.org OR site:gtk.org)` and which leave it to the local check; the answer lists the dated articles and cites the pages fetched.
+
+### Example: a cited answer for the user's notes
+
+**Input:** "Research how GObject toggle references are used and put it in my notes."
+
+**Result:**
+
+```bash
+libresearch modules | grep research
+libresearch research --deep -f org 'what are GObject toggle references used for' \
+    > ~/Documents/notes/00_inbox/gobject_toggle_references.org
+```
+
+Reply with the file path, the model that wrote it, the cited sources, and any removed citations; the org file already carries the notes header (`#+title:` … `#+version:`), `* Answer`, `* Sources` and `* Searches`.
 
 ### Example: adding an engine
 

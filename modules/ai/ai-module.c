@@ -5,8 +5,8 @@
 #include <ai-glib.h>
 #include <string.h>
 
-#include "ai-policy.h"
 #include "ai-render.h"
+#include "ai-setup.h"
 
 /*
  * The "ai" module (built with `make AI=1`, opt-in: modules.ai.enabled).
@@ -152,9 +152,7 @@ struct _LrsAiModule
 	LrsModule        parent_instance;
 	Settings         settings;
 	LrsContext      *context;      /* borrowed while active */
-	AiConfig        *ai_config;
-	AiProviderType   provider_type;
-	gchar           *model;        /* resolved, NULL = provider native */
+	LrsAiSetup       setup;        /* provider, model, file policy */
 	GHashTable      *chats;        /* id -> Chat */
 	GHashTable      *rates;        /* client -> RateWindow */
 	guint            busy;
@@ -341,6 +339,35 @@ research_label(
 	return g_strdup_printf("Deep research: read the top %u page%s", picked->len, picked->len == 1 ? "" : "s");
 }
 
+/*
+ * When the research module is active it owns deep research: the panel's
+ * button becomes a link to its /research page (with the question filled
+ * in) instead of a second, older research flow beside it.
+ */
+static gboolean
+research_handoff(
+	LrsAiModule  *self
+){
+	LrsModule *research;
+
+	if (self->context == NULL)
+		return FALSE;
+	research = lrs_module_manager_find(lrs_context_get_modules(self->context), "research");
+	return research != NULL && lrs_module_is_active(research);
+}
+
+/* The handoff link to /research for @query. */
+static void
+append_research_link(
+	GString      *out,
+	const gchar  *query
+){
+	g_autofree gchar *encoded = g_uri_escape_string(query != NULL ? query : "", NULL, FALSE);
+
+	g_string_append_printf(out, "<p class=\"ai-research\"><a class=\"ai-research-link\" href=\"/research?q=%s\">"
+	                       "Deep research: read the pages, get a cited answer</a></p>", encoded);
+}
+
 /* ------------------------------------------------------------------------ */
 /* Rate limit: starts and questions per client per minute                   */
 /* ------------------------------------------------------------------------ */
@@ -448,8 +475,11 @@ render_body(
 				mount_url, chat->id, chat->id);
 		else
 			g_string_append(out, "<p class=\"ai-note\">This conversation has reached its question limit.</p>");
-		/* a summary can be followed by deep research (a new conversation) */
-		if (!chat->research && self->settings.research && self->context != NULL) {
+		/* a summary can be followed by deep research (a new conversation),
+		 * or by the research module's page when it is active */
+		if (!chat->research && self->settings.research && research_handoff(self)) {
+			append_research_link(out, chat->query);
+		} else if (!chat->research && self->settings.research && self->context != NULL) {
 			g_autofree gchar *label = research_label(self, chat->pool);
 
 			g_string_append_printf(out,
@@ -474,20 +504,7 @@ new_provider(
 	LrsAiModule  *self,
 	GError      **error
 ){
-	g_autoptr(GObject) provider = NULL;
-
-	provider = ai_provider_factory_new(self->provider_type, self->ai_config, error);
-	if (provider == NULL)
-		return NULL;
-	if (self->model != NULL) {
-		if (AI_IS_CLI_CLIENT(provider))
-			ai_cli_client_set_model(AI_CLI_CLIENT(provider), self->model);
-		else if (AI_IS_CLIENT(provider))
-			ai_client_set_model(AI_CLIENT(provider), self->model);
-	}
-	if (!lrs_ai_policy_apply(provider, self->settings.allow_files, self->settings.workdir, error))
-		return NULL;
-	return g_steal_pointer(&provider);
+	return lrs_ai_setup_new_provider(&self->setup, error);
 }
 
 /* Ends the answer in flight: done, or failed with @error. */
@@ -725,8 +742,7 @@ render_panel(
 	/* a conversation over a snapshot of the results */
 	chat = chat_new(self, response->query->text, response->results, FALSE);
 
-	label = g_strdup_printf("%s%s%s", ai_provider_type_to_string(self->provider_type),
-	                        self->model != NULL ? " \xc2\xb7 " : "", self->model != NULL ? self->model : "");
+	label = lrs_ai_setup_describe(&self->setup);
 	out = g_string_new(NULL);
 	{
 		g_autofree gchar *label_html = lrs_text_escape_html(label);
@@ -749,7 +765,9 @@ render_panel(
 		g_string_append_printf(out, "<button type=\"submit\" class=\"ai-go\">Summarize %u results with AI</button>",
 		                       chat->sources->len);
 	g_string_append(out, "</form>");
-	if (self->settings.research && !self->settings.auto_summary && self->context != NULL) {
+	if (self->settings.research && !self->settings.auto_summary && research_handoff(self)) {
+		append_research_link(out, chat->query);
+	} else if (self->settings.research && !self->settings.auto_summary && self->context != NULL) {
 		g_autofree gchar *research = research_label(self, chat->pool);
 
 		g_string_append_printf(out,
@@ -817,7 +835,9 @@ get_css(
 		".ai-sources li { margin: 0.15rem 0; }\n"
 		".ai-sources small { margin-left: 0.4rem; font-size: 0.72rem; }\n"
 		".ai-sources .ai-read { color: var(--green); }\n"
-		".ai-sources .ai-unread { color: var(--overlay1); }\n");
+		".ai-sources .ai-unread { color: var(--overlay1); }\n"
+		".ai-research-link { display: block; padding: 0.5rem 1rem; text-align: center; font-weight: 600;"
+		" color: var(--accent); border: 1px solid var(--accent-line); border-radius: 999px; }\n");
 }
 
 /* Finds the conversation named by the request, refreshing its use time. */
@@ -1216,93 +1236,12 @@ function_provider_init(LqlFunctionProviderInterface *iface)
 /* LrsModule                                                                */
 /* ------------------------------------------------------------------------ */
 
-/* Reads an integer member within [min, max]; FALSE with an error if not. */
-static gboolean
-read_int(
-	YamlMapping  *config,
-	const gchar  *key,
-	gint64        min,
-	gint64        max,
-	gint64       *out,
-	GError      **error
-){
-	const gchar *text = yaml_mapping_get_string_member(config, key);
-	gchar *end = NULL;
-	gint64 value;
-
-	if (text == NULL)
-		return TRUE;
-	value = g_ascii_strtoll(text, &end, 10);
-	if (end == text || *end != '\0' || value < min || value > max) {
-		g_set_error(error, LRS_ERROR, LRS_ERROR_CONFIG,
-		            "modules.ai.%s must be an integer from %" G_GINT64_FORMAT " to %" G_GINT64_FORMAT,
-		            key, min, max);
-		return FALSE;
-	}
-	*out = value;
-	return TRUE;
-}
-
-static gboolean
-read_bool(
-	YamlMapping  *config,
-	const gchar  *key,
-	gboolean     *out,
-	GError      **error
-){
-	const gchar *text = yaml_mapping_get_string_member(config, key);
-
-	if (text == NULL)
-		return TRUE;
-	if (g_ascii_strcasecmp(text, "true") == 0 || g_ascii_strcasecmp(text, "yes") == 0 ||
-	    g_ascii_strcasecmp(text, "on") == 0) {
-		*out = TRUE;
-		return TRUE;
-	}
-	if (g_ascii_strcasecmp(text, "false") == 0 || g_ascii_strcasecmp(text, "no") == 0 ||
-	    g_ascii_strcasecmp(text, "off") == 0) {
-		*out = FALSE;
-		return TRUE;
-	}
-	g_set_error(error, LRS_ERROR, LRS_ERROR_CONFIG, "modules.ai.%s must be true or false", key);
-	return FALSE;
-}
-
-static gboolean
-read_probability(
-	YamlMapping  *config,
-	const gchar  *key,
-	gdouble      *out,
-	GError      **error
-){
-	const gchar *text = yaml_mapping_get_string_member(config, key);
-	gchar *end = NULL;
-	gdouble value;
-
-	if (text == NULL)
-		return TRUE;
-	value = g_ascii_strtod(text, &end);
-	if (end == text || *end != '\0' || value < 0.0 || value > 1.0) {
-		g_set_error(error, LRS_ERROR, LRS_ERROR_CONFIG, "modules.ai.%s must be a number from 0 to 1", key);
-		return FALSE;
-	}
-	*out = value;
-	return TRUE;
-}
-
-static void
-read_string(
-	YamlMapping  *config,
-	const gchar  *key,
-	gchar       **out
-){
-	const gchar *text = yaml_mapping_get_string_member(config, key);
-
-	if (text == NULL)
-		return;
-	g_free(*out);
-	*out = g_strdup(text);
-}
+/* the readers of lrs_ai_config_*(), with this module's section */
+#define SECTION "modules.ai"
+#define read_int(c, k, lo, hi, o, e) lrs_ai_config_read_int((c), SECTION, (k), (lo), (hi), (o), (e))
+#define read_bool(c, k, o, e) lrs_ai_config_read_bool((c), SECTION, (k), (o), (e))
+#define read_probability(c, k, o, e) lrs_ai_config_read_probability((c), SECTION, (k), (o), (e))
+#define read_string(c, k, o) lrs_ai_config_read_string((c), (k), (o))
 
 static gboolean
 lrs_ai_module_configure(
@@ -1318,28 +1257,17 @@ lrs_ai_module_configure(
 		"research", "research_pages", "research_chars", "research_min_relevance", "research_max_tokens", NULL
 	};
 	Settings s = { 0 };
-	g_autoptr(GList) members = NULL;
-	GList *l;
 
 	settings_defaults(&s);
 	if (config != NULL) {
-		/* an unknown key is a typo the operator wants to hear about */
-		members = yaml_mapping_get_members(config);
-		for (l = members; l != NULL; l = l->next) {
-			if (!g_strv_contains(known, l->data)) {
-				g_set_error(error, LRS_ERROR, LRS_ERROR_CONFIG, "modules.ai: unknown key '%s'",
-				            (const gchar *)l->data);
-				settings_clear(&s);
-				return FALSE;
-			}
-		}
 		read_string(config, "provider", &s.provider);
 		read_string(config, "model", &s.model);
 		read_string(config, "app", &s.app);
 		read_string(config, "ai_config", &s.ai_config);
 		read_string(config, "system_prompt", &s.system_prompt);
 		read_string(config, "workdir", &s.workdir);
-		if (!read_bool(config, "allow_files", &s.allow_files, error) ||
+		if (!lrs_ai_config_check_keys(config, SECTION, known, error) ||
+		    !read_bool(config, "allow_files", &s.allow_files, error) ||
 		    !read_bool(config, "allow_public", &s.allow_public, error) ||
 		    !read_bool(config, "auto_summary", &s.auto_summary, error) ||
 		    !read_int(config, "max_results", 1, 30, &s.max_results, error) ||
@@ -1374,9 +1302,6 @@ lrs_ai_module_activate(
 ){
 	LrsAiModule *self = LRS_AI_MODULE(module);
 	Settings *s = &self->settings;
-	g_autoptr(GObject) probe = NULL;
-	g_autoptr(GError) local = NULL;
-	g_autofree gchar *model = NULL;
 
 	/* AI costs money and sends results to a third party: a public
 	 * instance must say it wants that */
@@ -1387,46 +1312,19 @@ lrs_ai_module_activate(
 		return FALSE;
 	}
 
-	/* ai-glib configuration: its usual files, then modules.ai.ai_config */
-	g_clear_object(&self->ai_config);
-	self->ai_config = ai_config_new();
-	if (s->ai_config[0] != '\0' && !ai_config_load_from_file(self->ai_config, s->ai_config, &local)) {
-		g_set_error(error, LRS_ERROR, LRS_ERROR_CONFIG, "modules.ai.ai_config: %s", local->message);
-		return FALSE;
-	}
-
-	/* the provider and model the app scope (ai-tui) uses, unless overridden */
-	if (!ai_provider_factory_resolve_defaults(self->ai_config, s->app,
-	                                          s->provider[0] != '\0' ? s->provider : "default",
-	                                          s->model[0] != '\0' ? s->model : "default",
-	                                          &self->provider_type, &model, &local)) {
-		g_set_error(error, LRS_ERROR, LRS_ERROR_CONFIG, "modules.ai: %s", local->message);
-		return FALSE;
-	}
-	g_free(self->model);
-	self->model = g_steal_pointer(&model);
-
-	/* agent CLIs run in a private empty directory */
-	if (s->workdir[0] == '\0') {
-		g_free(s->workdir);
-		s->workdir = g_build_filename(g_get_user_runtime_dir(), "libresearch", "ai-empty", NULL);
-	}
-	if (g_mkdir_with_parents(s->workdir, 0700) != 0) {
-		g_set_error(error, LRS_ERROR, LRS_ERROR_CONFIG, "modules.ai: cannot create %s", s->workdir);
-		return FALSE;
-	}
-
-	/* refuse now, not at the first question, a provider the file policy
-	 * cannot hold */
-	probe = new_provider(self, error);
-	if (probe == NULL)
+	/* the provider and model of the app scope (ai-tui) unless overridden,
+	 * the private working directory, and a probe of the file policy */
+	if (!lrs_ai_setup_init(&self->setup, SECTION, s->ai_config, s->app, s->provider, s->model,
+	                       s->allow_files, s->workdir, error))
 		return FALSE;
 
 	self->context = context;
 	self->sweep_id = g_timeout_add_seconds(60, sweep, self);
-	g_message("ai: using %s%s%s for summaries%s", ai_provider_type_to_string(self->provider_type),
-	          self->model != NULL ? " / " : "", self->model != NULL ? self->model : "",
-	          s->allow_files ? " (local file access allowed)" : "");
+	{
+		g_autofree gchar *using = lrs_ai_setup_describe(&self->setup);
+
+		g_message("ai: using %s for summaries%s", using, s->allow_files ? " (local file access allowed)" : "");
+	}
 	return TRUE;
 }
 
@@ -1462,8 +1360,7 @@ lrs_ai_module_finalize(GObject *object)
 		g_source_remove(self->sweep_id);
 	g_hash_table_unref(self->chats);
 	g_hash_table_unref(self->rates);
-	g_clear_object(&self->ai_config);
-	g_free(self->model);
+	lrs_ai_setup_clear(&self->setup);
 	settings_clear(&self->settings);
 	G_OBJECT_CLASS(lrs_ai_module_parent_class)->finalize(object);
 }

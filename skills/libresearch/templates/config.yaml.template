@@ -32,3 +32,13 @@ lenses:
 #   - { trigger: aw, name: ArchWiki, url: "https://wiki.archlinux.org/index.php?search={query}" }
 # modules:
 #   infobox-hash: { enabled: true }
+#   # research mode (make AI=1): search, read the pages, a cited answer
+#   research:
+#     enabled: true
+#     provider: ollama          # empty: ai-tui's provider; local keeps page text on this machine
+#     model: gemma4:12b         # empty: ai-tui's model
+#     pages: 6                  # pages read per run (max_pages caps requests)
+#     deep: false               # follow-up searches by default
+#     timeout: 240              # seconds per model answer
+#     max_tokens: 3000          # raise for thinking models
+#     cache_max_age: 604800     # use personal index copies this fresh; -1 never

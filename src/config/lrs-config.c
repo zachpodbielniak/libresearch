@@ -124,6 +124,9 @@ static const LrsConfigKey schema[] = {
 	  "Rows remembered per saved query for its feed (first-seen dates); 0 keeps every row", LRS_CONFIG_KEY_NONE },
 	{ "saved.allow_public", LRS_CONFIG_TYPE_BOOL, "false", 0, 0, NULL,
 	  "Serve saved queries on a server.public instance (one list shared by every visitor)", LRS_CONFIG_KEY_NONE },
+	{ "saved.research_min_interval", LRS_CONFIG_TYPE_INT, "21600", 0, 2592000, NULL,
+	  "Seconds a saved research query's feed is served from its last run before it researches again; 0 every fetch",
+	  LRS_CONFIG_KEY_NONE },
 
 	/* rate_limit */
 	{ "rate_limit.enabled", LRS_CONFIG_TYPE_BOOL, "false", 0, 0, NULL,
@@ -1700,6 +1703,36 @@ lrs_config_generate_defaults(void)
 		"#     research_chars: 12000      # characters kept per page read\n"
 		"#     research_min_relevance: 0.7  # with decide: only pages judged at least this relevant\n"
 		"#     research_max_tokens: 3000  # length cap of a deep research answer\n"
+		"#\n"
+		"#   # Research mode, a private answer engine: search, read the best pages,\n"
+		"#   # a model writes an answer citing them [n] (docs/research.org). /research,\n"
+		"#   # `libresearch research`, /api/v1/research and the LQL command\n"
+		"#   # `research \"question\"`. Built only with `make AI=1`; opt-in.\n"
+		"#   research:\n"
+		"#     enabled: true\n"
+		"#     provider: \"\"               # empty: apps.ai-tui's provider (e.g. ollama for local-only)\n"
+		"#     model: \"\"                  # empty: apps.ai-tui's model\n"
+		"#     app: ai-tui                # ai-glib app scope whose defaults apply\n"
+		"#     ai_config: \"\"              # extra ai-glib config file\n"
+		"#     allow_files: false         # let agent CLIs read and write local files\n"
+		"#     allow_public: false        # required to run on a server.public instance\n"
+		"#     workdir: \"\"                # agent CLI working directory; empty: a private empty dir\n"
+		"#     system_prompt: \"\"          # empty uses the built-in research instructions\n"
+		"#     pages: 6                   # pages read per run\n"
+		"#     max_pages: 12              # the most a query or request may ask for (up to 20)\n"
+		"#     page_chars: 12000          # characters kept per page read\n"
+		"#     min_relevance: 0.7         # with decide: only pages judged at least this relevant\n"
+		"#     max_per_domain: 2          # sources from one host; 0: no limit\n"
+		"#     concurrency: 4             # pages fetched at once\n"
+		"#     deep: false                # deep by default (follow-up searches)\n"
+		"#     deep_queries: 3            # follow-up searches a deep run makes (1-6)\n"
+		"#     max_tokens: 3000           # answer length cap\n"
+		"#     timeout: 240               # seconds per model answer\n"
+		"#     cache_max_age: 604800      # use a personal index copy this fresh (s); -1: never\n"
+		"#     per_minute: 3              # web runs per client per minute\n"
+		"#     max_busy: 2                # runs at once, every surface\n"
+		"#     ttl: 3600                  # seconds a web run is kept for its page\n"
+		"#     max_runs: 50               # web runs kept\n"
 		"#\n"
 		"#   # Typed AI decisions on results: hides and demotes results a decision model\n"
 		"#   # judges irrelevant (docs/decide.org). Built only with `make AI=1`; opt-in.\n"

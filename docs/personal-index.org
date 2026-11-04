@@ -3,8 +3,8 @@
 #+authors: Zach Podbielniak
 #+categories: libresearch documentation
 #+created: 2026-11-01T00:00:00-04:00
-#+updated: 2026-11-01T00:00:00-04:00
-#+version: 0.6.0
+#+updated: 2026-11-04T00:00:00-05:00
+#+version: 0.9.0
 
 * Overview
 The =index= module keeps a *personal index*: a full-text index, on your machine, of the pages libresearch has read for you. It becomes an engine of its own, =index=, so pages you already read come back in later web, news and code searches, ranked with the other engines' results.
@@ -121,6 +121,7 @@ With =save_button: true= every result's facts row ends in a small *save* button,
 3. *Engine* (=modules/index/index-engine.c=): an =LrsEngine= with =search_local=, contributed through =LrsEngineProvider=. The search service runs local engines from an idle callback instead of sending HTTP, and never caches their answers.
 4. *Save button*: the module is an =LrsWebExtension= with =render_result_actions= (HTML appended to each result's facts row) and the =save= action.
 5. *CLI*: the module's action signals =stats=, =save-page=, =forget= and =purge=, emitted by =libresearch index= through GObject, so the CLI links nothing of the module.
+6. *Research*: the =get-page= action signal (=url=, =max_age_seconds= → an =LrsExtractResult= or =NULL=, from =lrs_index_store_get()=) gives other modules a stored copy instead of a fetch. The [[file:research.org][research]] module asks it before reading each source and uses a copy updated within =modules.research.cache_max_age= seconds (a week; =-1= never asks); such sources are marked =from_index=. Pages research does fetch are saved as usual through =page-read= (with =auto_save=).
 
 #+begin_src sql
 CREATE TABLE documents (

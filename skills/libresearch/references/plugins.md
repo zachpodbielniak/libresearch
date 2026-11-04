@@ -48,8 +48,9 @@ Web extensions: the daemon refuses cross-site POSTs, rate-limits POSTs, adds `Ca
 - Scalar functions: local and quick (main loop). `LQL_FUNCTION_FLAG_NEEDS_ROW` to read `lql_function_call_get_row()`; `LQL_FUNCTION_FLAG_VOLATILE` if answers can change.
 - Anything remote must be a **batch** function: one request per stage, answer with exactly one of `lql_batch_call_return_values()` (one value per row, in order) or `lql_batch_call_return_error()`; ref the call across the async work, honour its cancellable.
 - Model guard rails: call `lrs_lql_check_model_call(call, "service", &error)` first and return its error (confidential runs); `lql_function_set_max_rows(f, lrs_config_get_int(config, "lql.max_model_rows"))`; describe rows with `lrs_lql_describe_row(row, max_chars)` only; no tools or files; validate the answer count; refuse `server.public` unless `allow_public`.
+- Source commands (`LqlSourceProvider.get_source_commands`, a source reached by its own name with arguments, like `research "q"`): return them only while active; declare `get_parameters`; search with the run's `lrs_lql_executor_get_base()` / `lrs_lql_executor_get_lens()`; if a fetch takes minutes implement `get_extra_time_ms` from the module's own config (never the query). Example: `modules/research/`.
 - Sources of results: `lrs_lql_search_columns()`, `lrs_lql_search_table_new()`, `lrs_lql_search_row(result)` give rows identical to `search`. Bad parameters → `LQL_ERROR_ARGUMENT`; backend failure → `LQL_ERROR_SOURCE`.
-- Examples: template `templates/plugin.c.template`; real ones `modules/ai/`, `modules/decide/` (batch), `modules/index/` (source + scalar). Language and embedding API: the `/lql` skill.
+- Examples: template `templates/plugin.c.template`; real ones `modules/ai/`, `modules/decide/` (batch), `modules/index/` (source + scalar), `modules/research/` (source command, web extension, shares `modules/ai/ai-setup.c`). Language and embedding API: the `/lql` skill.
 
 Infobox content is plain text (renderers escape it). Results added by a filter need an http(s) URL, a title and engines.
 

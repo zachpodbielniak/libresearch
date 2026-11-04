@@ -1,0 +1,262 @@
+#+title: Research mode
+#+description: The research module: a private answer engine that searches, reads the best pages and has a model write an answer citing them, on the web page, the CLI, the REST API, LQL and feeds
+#+authors: Zach Podbielniak
+#+categories: libresearch documentation
+#+created: 2026-11-04T00:00:00-05:00
+#+updated: 2026-11-04T00:00:00-05:00
+#+version: 0.9.0
+
+* Overview
+Research mode answers a question from the web with every statement cited, like a hosted answer engine but running on your own machine with your own model. One /run/:
+1. searches the question like any other query (your engines, lens and preferences);
+2. picks the best results: by relevance when the [[file:decide.org][decide]] module judged them, otherwise the ones that look on topic first, at most a few per site, never the same page twice;
+3. reads those pages through the SSRF-guarded fetcher, or takes a fresh copy from the [[file:personal-index.org][personal index]];
+4. has the model write an answer from those pages only, citing them as =[1]=, =[2]=, ...;
+5. checks every citation without asking a model: a citation of a source that does not exist is removed and counted, and each source is marked cited or not.
+
+A /deep/ run adds a round between 1 and 2: the model reads the first results and writes up to three follow-up searches (other angles, primary sources, recent data, opposing views), which run at once and add their own pages.
+
+It is the opt-in =research= module, and it is reachable five ways, all backed by the same engine:
+| Surface                     | What                                                                 |
+|-----------------------------+----------------------------------------------------------------------|
+| =/research=                 | the web page: a question box, a /deep/ switch, the answer as it is written |
+| =libresearch research=      | the CLI: text, Markdown, org (for your notes), JSON or YAML          |
+| =/api/v1/research=          | the REST API: the =libresearch.research/1= document, or any of those formats |
+| =research "question"=       | an LQL source command: the answer and its sources as rows            |
+| saved queries               | a saved =research= query is an RSS feed with one item per distinct answer |
+
+With a local provider (Ollama) nothing leaves your machine but the searches themselves.
+
+* Enabling
+It is built only with =make AI=1= (it links ai-glib, like the [[file:ai.org][ai]] and [[file:decide.org][decide]] modules) and loaded only when the configuration says so:
+#+begin_src sh
+make AI=1                 # builds build/release/modules/research.so
+make AI=1 INDEX=1         # also the personal index, which research reads from
+sudo make AI=1 install
+#+end_src
+#+begin_src yaml
+modules:
+  research:
+    enabled: true
+    provider: ollama          # empty: the provider apps.ai-tui uses
+    model: gemma4:12b         # empty: the model apps.ai-tui uses
+#+end_src
+=libresearch modules= shows whether it loaded and why not. No Fedora packages are needed beyond those of =AI=1= (see [[file:ai.org][ai.org]]).
+
+* Which model answers
+The provider and model resolve exactly as for the ai module: =modules.research.provider= and =model= when set, otherwise ai-glib's =apps.ai-tui= defaults (its =config.yaml=, plus =modules.research.ai_config= if given). The same file policy applies: the model never gets tools, and agent CLIs (claude-code, opencode, ...) run in a private empty directory with their file tools denied, or are refused unless =allow_files: true= ([[file:ai.org::*Local files and commands][ai.org: Local files and commands]]).
+
+Choosing a model:
+- a run makes one model call (two when deep) with up to =pages × page_chars= characters of page text, 72 000 by default: pick a model with a context window that holds it, or lower =page_chars=;
+- thinking models spend tokens before they write: if a run fails with "the model answered with no text", raise =max_tokens=;
+- local models take minutes on a laptop; =timeout= is per model answer (240 s by default) and the LQL time limit is lengthened to fit (see below).
+
+* How a run works
+** Searching
+The question is searched with the run's /base query/: on the web page the visitor's category and engines, on the API and CLI the request's search parameters (=category=, =engines=, =lang=, =time_range=, ...), in LQL the =engines:= parameter and the run's defaults. Bangs that redirect fail the run (research needs results). If the search reaches a /confidential/ engine (one with a token, or =confidential: true=, see [[file:engines.org][engines.org]]) the run stops there: those results are never sent to the AI provider.
+
+** Choosing sources
+From the ranked results the run takes =pages= sources (=modules.research.pages=, 6; a request may ask for up to =max_pages=, 12; never more than 20):
+- with relevance judgments (the decide module ran), results judged at least =min_relevance= first, in rank order;
+- without them, results that look on topic first: not a site's front page, and sharing a telling word (four letters or more, not a stop word) with the question; the rest only fill what is left;
+- never the same URL twice, at most =max_per_domain= per host (2; 0 for no limit), and only http(s) pages.
+
+A deep run then gives the follow-up searches up to =pages= more sources, shared among the searches that answered, under the same caps.
+
+** Reading
+Sources are read =concurrency= at a time (4). For each, the personal index is asked first (when the =index= module is active and =cache_max_age= is not -1): a copy saved within =cache_max_age= seconds (a week) is used as is and marked /from index/. Otherwise the page is fetched through the SSRF guard ([[file:security.org][security.org]]): public addresses only, every redirect checked, =safe_fetch.max_bytes= and =timeout_ms= enforced, and the readable text extracted. Pages read this way are saved to the index as usual (its =auto_save=). A page that cannot be read (an error, a block, not HTML or text) keeps its search snippet and is marked /snippet only/. At most =page_chars= characters (12 000) of each page are kept.
+
+** Planning (deep runs)
+The model gets the question and the first eight results (title, URL, snippet) and answers with a JSON array of search queries, of which the first =deep_queries= (3) new ones run. A planning failure only makes the run shallow; it is logged.
+
+** Writing
+The model gets the question and the numbered sources: each source's title and URL, then its text (or "page not readable; search snippet only"). Its built-in instructions (=system_prompt= replaces them) ask for a direct answer first, short headings, a citation after every factual statement, disagreements called out with both sides cited, and a closing "Gaps" section; never an invented source, URL or quotation. A streaming provider's answer appears on the web page as it is written.
+
+** Citations and the check
+Citations are =[n]= and groups such as =[1, 3]=. When the answer is complete:
+- groups become separate citations (=[1][3]=), which every renderer links;
+- a citation of a source that does not exist (=[9]= with eight sources, =[0]=) is removed and counted (=dropped_citations=; the page says "1 citation removed");
+- each source is marked =cited= or not; uncited sources are still listed (the model read them).
+The check makes no claim about whether a cited page supports the sentence; it guarantees only that every citation points to a page the model was given.
+
+* Configuration (modules.research)
+| Key              | Default        | Meaning                                                           |
+|------------------+----------------+-------------------------------------------------------------------|
+| =enabled=        | false          | load the module (it is opt-in)                                    |
+| =provider=       | ""             | ai-glib provider; empty: =apps.<app>='s                           |
+| =model=          | ""             | model; empty: =apps.<app>='s                                      |
+| =app=            | ai-tui         | the ai-glib app scope whose defaults apply                        |
+| =ai_config=      | ""             | an extra ai-glib config file                                      |
+| =allow_files=    | false          | let agent CLIs read and write local files                         |
+| =allow_public=   | false          | required on a =server.public= instance                            |
+| =workdir=        | ""             | agent CLI working directory; empty: a private empty directory     |
+| =system_prompt=  | ""             | replaces the built-in research instructions                       |
+| =pages=          | 6              | pages read per run (1 to =max_pages=)                             |
+| =max_pages=      | 12             | the most a query or request may ask for (up to 20)                |
+| =page_chars=     | 12000          | characters kept per page read (500 to 50000)                      |
+| =min_relevance=  | 0.7            | with decide: the relevance a judged result needs                  |
+| =max_per_domain= | 2              | sources from one host; 0: no limit                                |
+| =concurrency=    | 4              | pages fetched at once (1 to 16)                                   |
+| =deep=           | false          | deep runs by default                                              |
+| =deep_queries=   | 3              | follow-up searches a deep run makes (1 to 6)                      |
+| =max_tokens=     | 3000           | answer length cap (also the planning budget)                      |
+| =timeout=        | 240            | seconds each model answer may take                                |
+| =cache_max_age=  | 604800         | seconds a personal index copy stays fresh; 0: any age; -1: never use the index |
+| =per_minute=     | 3              | web runs started per client per minute                            |
+| =max_busy=       | 2              | runs at once, every surface together                              |
+| =ttl=            | 3600           | seconds a web run is kept for its page                            |
+| =max_runs=       | 50             | web runs kept (the least recently used goes first)                |
+Unknown keys are refused when the module is configured, as are =pages= above =max_pages= and out-of-range values; =libresearch modules= shows the error. The commented block in =data/default-config.yaml= lists every key and is tested to be accepted.
+
+Elsewhere: =saved.research_min_interval= (21600 seconds) is how long a saved research query's feed serves its last answer before it researches again (see [[*Saved queries and feeds][Saved queries and feeds]]).
+
+* The web page: /research
+=/research= shows a question box (=?q== prefills it, and the results page links here) and a /deep/ switch. Nothing runs until the visitor presses *Research*: the form posts to the module's =/x/research/start=, and the fragment it returns polls =/x/research/poll= every 900 ms while the run works, showing the phase ("Reading pages: 3 of 6"), the follow-up searches of a deep run, the answer as it streams in, and the sources with their marks (page read, read from the personal index, snippet only, not cited). When done it shows the model, the time, the number of citations removed, and downloads as org, Markdown and JSON (=/x/research/export?r=ID&format=org|markdown|json|yaml|text=).
+
+The answer is rendered from the model's Markdown with a small, escaping renderer (the ai module's): no HTML from the model or the pages reaches the page, citations link to their source (http(s) only), and Markdown links are allowed to http(s) URLs only.
+
+With the ai module active, its panel on the results page links here ("Deep research: read the pages, get a cited answer") instead of running its own older deep research, and the research module adds no panel of its own; without it, the research module adds a small "Research this" link.
+
+Runs live in memory for =ttl= seconds after their last poll, at most =max_runs= of them. Without JavaScript the page explains that the answer needs htmx and points to the CLI and the API.
+
+* The command line: libresearch research
+#+begin_src sh
+libresearch research 'how does io_uring compare to epoll for small reads'
+libresearch research --deep -P 10 'state of wayland color management 2026'
+libresearch research -f org 'gobject toggle references' > ~/Documents/notes/00_inbox/toggle_refs.org
+libresearch research -f markdown 'best practices for GTest fixtures'
+libresearch research --json -C code 'yaml parsers in C' | yq '.sources[].url'
+libresearch --server http://127.0.0.1:8087 research 'what is LQL'
+#+end_src
+| Option            | Meaning                                                           |
+|-------------------+-------------------------------------------------------------------|
+| =-d=, =--deep=    | run follow-up searches the model writes                           |
+| =-P=, =--pages N= | pages to read (default =pages=, up to =max_pages=)                |
+| =-f FORMAT=       | =text= (default), =markdown=, =org=, =json= or =yaml= (=--json=, =--yaml= too) |
+| search options    | =-C=, =-e=, =-t=, =-l=, ... shape the searches as for =search=     |
+Progress goes to stderr ("research: reading pages 2/6") when stderr is a terminal and =--quiet= is not given; the answer goes to stdout when it is complete. With =--server= (or =LIBRESEARCH_SERVER=) the server researches and the answer is written out locally, so every format works remotely too. =org=, =markdown= and =text= are research formats only; other commands refuse them.
+
+Exit codes: 0 an answer, 2 usage, 4 the module is not loaded or active, 5 the search, a fetch or the model failed.
+
+** Formats
+- =text=: the question, the answer, then =[n] title= and its URL per source, "(not cited)" where so.
+- =markdown=: =# question=, the answer with =[n]= linked (=[[1]](url)=), =## Sources= as a numbered list.
+- =org=: a file that drops straight into a notes repository: a header with =#+title:=, =#+description:=, =#+authors:= (libresearch and the model), =#+categories: research=, =#+created:= and =#+updated:= (ISO 8601 with the offset) and =#+version:=; =* Answer= with the Markdown turned into org (headings from =**= down, =*bold*=, =~code~=, source blocks, rules), citations as =[[url][n]]=; =* Sources= with =[[url][title]]= links; and =* Searches= for a deep run.
+- =json= / =yaml=: the =libresearch.research/1= document (below).
+
+* The REST API: /api/v1/research
+=GET /api/v1/research?q=QUESTION= runs one research and answers when it is complete.
+| Parameter | Meaning                                                                 |
+|-----------+-------------------------------------------------------------------------|
+| =q=       | the question (required, up to 2000 bytes)                               |
+| =pages=   | pages to read, 1 to 20 (capped at =max_pages=)                          |
+| =deep=    | =1=, =true= or =on= for a deep run                                      |
+| =format=  | =json= (default), =yaml=, =org=, =markdown= or =text=                   |
+| search    | =category=, =engines=, =lang=, =time_range=, =safesearch=, =nocache=: the searches' defaults |
+The JSON document:
+#+begin_src json
+{
+  "schema": "libresearch.research/1",
+  "question": "what are GObject toggle references used for",
+  "answer": "GObject toggle references ... [1] ...",
+  "model": "ollama · gemma4:e4b",
+  "elapsed_ms": 157661,
+  "deep": true,
+  "dropped_citations": 0,
+  "queries": ["what are GObject toggle references used for", "GObject add_toggle_ref practical example use case"],
+  "sources": [
+    { "n": 1, "title": "GObject.Object.add_toggle_ref", "url": "https://docs.gtk.org/gobject/method.Object.add_toggle_ref.html",
+      "host": "docs.gtk.org", "excerpt": "...", "query": "what are GObject toggle references used for",
+      "read": true, "from_index": false, "cited": true, "engines": ["duckduckgo"] }
+  ]
+}
+#+end_src
+Errors use the API's error document: 400 =invalid_argument= (missing =q=, bad =pages= or =format=), 403 =research_failed= for a confidential search, 404 =not_found= when the module is not active, 502 =research_failed= when the search or the model failed, 503 when =max_busy= runs are already going, 504 =timeout= when the LQL time limit ran out. The route is rate limited like =/api/v1/query= (=rate_limit.query_per_minute=), and needs the API token when one is configured.
+
+* LQL: the research command
+=research "question"= is a source command, like =search=, that the module adds to the LQL environment while it is active:
+#+begin_src
+research "what is LQL"
+research "rust async runtimes", pages: 8, deep: TRUE
+research "yaml parsers in C", engines: ["github", "crates"]
+research "rust async runtimes", deep: TRUE | filter kind == "source" and not cited | fields n, url
+#+end_src
+| Parameter | Type             | Meaning                                                      |
+|-----------+------------------+--------------------------------------------------------------|
+| =pages=   | Int              | pages to read, capped at =max_pages=                         |
+| =deep=    | Boolean          | follow-up searches (=TRUE= / =FALSE=; default =deep=)        |
+| =engines= | Array or String  | only these engines, as for =search=                          |
+It produces one table: an /answer/ row first, then one row per numbered source.
+| Column              | Type      | answer row                       | source rows                         |
+|---------------------+-----------+----------------------------------+-------------------------------------|
+| =kind=              | String    | ="answer"=                       | ="source"=                          |
+| =n=                 | Int       | NULL                             | the citation number, from 1         |
+| =title=             | String    | the question                     | the page's title                    |
+| =url=, =host=       | String    | NULL                             | the page and its host               |
+| =text=              | String    | the answer, Markdown with =[n]=  | NULL                                |
+| =excerpt=           | String    | NULL                             | the start of the text read, or the snippet |
+| =read=              | Boolean   | NULL                             | the page's text was read            |
+| =from_index=        | Boolean   | NULL                             | read from the personal index        |
+| =cited=             | Boolean   | NULL                             | the answer cites it                 |
+| =query=             | String    | NULL                             | the search that found it            |
+| =engines=           | Array     | NULL                             | the engines that returned it        |
+| =model=             | String    | provider and model               | NULL                                |
+| =elapsed_ms=        | Int       | how long the run took            | NULL                                |
+| =deep=              | Boolean   | a deep run                       | NULL                                |
+| =queries=           | Array     | every search run, question first | NULL                                |
+| =dropped_citations= | Int       | citations removed by the check   | NULL                                |
+While the first row is still the answer, every presenter treats the table as an answer: =/query= shows the answer with its citations linked and the sources below it, RSS makes it one item, and the CLI's and API's research formats write it. Reshape it (=| filter kind == "source"=) and it is an ordinary table again.
+
+*Time.* A run takes minutes, far longer than =lql.timeout_ms= (30 s). The command asks for extra time (=lql_source_get_extra_time_ms()=, liblql 0.9): the model's =timeout= once (twice when deep) plus two minutes for searching and reading. The stages after it keep the usual limit. The amount comes from the module's settings, never from the query.
+
+*Guard rails.* The command refuses when the run already touched a confidential engine, the question is not one String, =pages= is not a positive Int, or =max_busy= runs are going. Model functions later in the pipeline (=ai_summarize()=, ...) see the rows like any others.
+
+* Saved queries and feeds
+A saved query whose text is a =research= command is a monitored question: its feed (=/feeds/NAME?key=...=, see [[file:saved-queries.org][saved-queries.org]]) has *one* item, the answer: the question as its title, the answer followed by its numbered sources as the description, and a =urn:sha256:= guid computed from the answer's text alone. When a later run writes a different answer the guid changes, so a feed reader shows a new item, dated when that answer was first seen.
+
+Each run reads pages and asks a model, and feed readers poll every few minutes, so the daemon serves a research feed's last answer again for =saved.research_min_interval= seconds (six hours by default; 0 researches on every fetch). Editing the saved query invalidates it. =libresearch saved feed NAME= always runs the query.
+#+begin_src sh
+libresearch saved add io-uring 'research "io_uring security issues this year", deep: TRUE'
+libresearch saved show io-uring        # the feed URL to subscribe to
+#+end_src
+
+* Privacy and cost
+- What leaves the machine: the searches (to the engines, as for any search), the page fetches (to the sites), and the question with the pages' text to the AI provider. With a local provider (Ollama) the last stays local.
+- Confidential results (tokens' repositories, business records) are never researched: a run that reaches a confidential engine stops before the provider sees anything, in every surface.
+- Hosted providers bill per token: a run sends roughly =pages × page_chars= characters plus the answer; a deep run doubles the sources and adds a planning call.
+- Runs are limited: =per_minute= web runs per client, =max_busy= runs at once, the daemon's rate limits on =/api/v1/research=, =/feeds/= and module POSTs, and =saved.research_min_interval= for feeds.
+
+* Public instances
+Like every AI module, research refuses to activate on a =server.public= instance unless =allow_public: true=: it spends money (or your GPU) and sends page text to a third party on visitors' behalf. If you allow it, lower =per_minute=, =max_busy= and =pages=, and keep the API token.
+
+* How it works
+| Piece                                 | Where                                     |
+|---------------------------------------+-------------------------------------------|
+| the run (search, pick, read, plan, write, check) | =modules/research/research-run.c= (=LrsResearchRun=) |
+| settings, the LQL command, =/x/research= | =modules/research/research-module.c=   |
+| rows and HTML                         | =modules/research/research-render.c=      |
+| provider, file policy, one answer, config readers | =modules/ai/ai-setup.c= (shared with ai) |
+| prompts, Markdown renderer            | =modules/ai/ai-render.c= (shared with ai)  |
+| the table as text/markdown/org/json/yaml, from JSON | =src/lql/lrs-lql-research.c=      |
+| =/research=, =/api/v1/research=, =/query= rendering | =clients/web/web-research.c=       |
+| feeds: one item, the rerun interval   | =src/lql/lrs-lql-feed.c=, =clients/web/web-saved.c= |
+| =libresearch research=                | =clients/cli/main.c=                      |
+| the index lookup                      | =modules/index= (=get-page= action signal) |
+
+=LrsResearchRun= is a GObject: =lrs_research_run_start()= / =_finish()=, a =changed= signal whenever its phase, progress or answer moves, and =phase=, =done= and =total= properties, which the CLI reads without linking the module (it connects to the module's =run-started= signal). Its pieces (=lrs_research_check_citations()=, =lrs_research_parse_queries()=, =lrs_research_pick_sources()=) are exported for the tests.
+
+* Troubleshooting
+| Symptom                                               | Cause and fix                                              |
+|-------------------------------------------------------+------------------------------------------------------------|
+| "the research module is not loaded" / "not active"    | build with =make AI=1=, set =modules.research.enabled: true=; =libresearch modules= shows activation errors |
+| "unknown command 'research'" in LQL                   | the module is not active on that instance                  |
+| "the model answered with no text"                     | a thinking model ran out of tokens: raise =max_tokens=      |
+| "the query ran longer than its time limit"            | raise =timeout= (it lengthens the LQL limit) or use a faster model, fewer =pages= |
+| "research is busy"                                    | =max_busy= runs are going; wait, or raise it               |
+| "reached a confidential engine"                       | by design; leave token-bearing engines out (=engines=)     |
+| every source "snippet only"                           | the sites block fetching, or =safe_fetch= limits; check =libresearch fetch URL= |
+| off-topic sources                                     | run decide (relevance), narrow =engines=, or add terms to the question |
+| a feed does not change                                | =saved.research_min_interval= has not passed               |
+
+* Testing
+=make AI=1 tests= runs =test-research= hermetically: a fixture engine, a fixture article, a missing page, and ai-glib's Ollama client pointed at a fixture =/api/chat= whose canned answer serves both the planner (a JSON array) and the writer (citations including a nonexistent =[9]=). It covers the citation check, the planner parser, source picking, every format, refusals, the documented config block, the API, the LQL command and =/query=, deep runs, a model that answers with no text, confidential engines, the web flow with export, feeds and their rerun interval, the ai panel handoff, and (with =INDEX=1=) reading from the personal index. =test-cli= covers the command's help, formats and refusal.

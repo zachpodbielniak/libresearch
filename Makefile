@@ -43,7 +43,7 @@ WEB_OBJS := $(patsubst %.c,$(OBJDIR)/%.o,$(WEB_SRCS))
 # modules linking ai-glib (ai, decide) are built only with AI=1. Their
 # objects are kept so test-ai can link them directly; each module's
 # exported entry points live in its *-entry.c, left out of test-ai.
-AI_MODULE_NAMES := ai decide
+AI_MODULE_NAMES := ai decide research
 MODULE_NAMES := $(notdir $(patsubst %/,%,$(sort $(dir $(wildcard modules/*/*.c)))))
 ifneq ($(AI),1)
     MODULE_NAMES := $(filter-out $(AI_MODULE_NAMES),$(MODULE_NAMES))
@@ -63,7 +63,7 @@ MODULE_SOS   := $(foreach m,$(MODULE_NAMES),$(OUTDIR)/modules/$(m).so)
 
 TEST_SRCS := $(sort $(wildcard tests/test-*.c))
 ifneq ($(AI),1)
-    TEST_SRCS := $(filter-out tests/test-ai.c,$(TEST_SRCS))
+    TEST_SRCS := $(filter-out tests/test-ai.c tests/test-research.c,$(TEST_SRCS))
 endif
 ifneq ($(INDEX),1)
     TEST_SRCS := $(filter-out tests/test-index.c,$(TEST_SRCS))

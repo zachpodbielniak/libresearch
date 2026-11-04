@@ -49,6 +49,7 @@
 #include "core/lrs-search-service.h"
 #include "core/lrs-serialize.h"
 #include "lql/lrs-lql.h"
+#include "lql/lrs-lql-research.h"
 #include "core/lrs-saved.h"
 
 #undef LRS_INSIDE

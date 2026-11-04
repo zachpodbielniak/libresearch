@@ -88,6 +88,7 @@ enum
 	SIGNAL_FORGET,
 	SIGNAL_PURGE,
 	SIGNAL_STATS,
+	SIGNAL_GET_PAGE,
 	N_SIGNALS
 };
 
@@ -248,6 +249,17 @@ real_purge(
 	if (removed < 0)
 		g_message("index: purge failed: %s", error->message);
 	return removed;
+}
+
+static LrsExtractResult *
+real_get_page(
+	LrsIndexModule  *self,
+	const gchar     *url,
+	gint64           max_age_seconds
+){
+	if (self->store == NULL || url == NULL)
+		return NULL;
+	return lrs_index_store_get(self->store, url, max_age_seconds);
 }
 
 static gchar *
@@ -879,6 +891,22 @@ lrs_index_module_class_init(LrsIndexModuleClass *klass)
 	signals[SIGNAL_STATS] = g_signal_new_class_handler("stats", G_TYPE_FROM_CLASS(klass),
 		G_SIGNAL_RUN_LAST | G_SIGNAL_ACTION, G_CALLBACK(real_stats), NULL, NULL, NULL,
 		G_TYPE_STRING, 0);
+
+	/**
+	 * LrsIndexModule::get-page:
+	 * @self: the module
+	 * @url: a page's URL
+	 * @max_age_seconds: the oldest copy accepted; 0 for any age
+	 *
+	 * An indexed copy of a page, for modules that would otherwise fetch
+	 * it again (research).
+	 *
+	 * Returns: (transfer full) (nullable): the page, %NULL when it is not
+	 *   indexed or too old
+	 */
+	signals[SIGNAL_GET_PAGE] = g_signal_new_class_handler("get-page", G_TYPE_FROM_CLASS(klass),
+		G_SIGNAL_RUN_LAST | G_SIGNAL_ACTION, G_CALLBACK(real_get_page), NULL, NULL, NULL,
+		LRS_TYPE_EXTRACT_RESULT, 2, G_TYPE_STRING, G_TYPE_INT64);
 }
 
 static void

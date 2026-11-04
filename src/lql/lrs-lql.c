@@ -201,6 +201,45 @@ lrs_lql_executor_get_search_text(
 }
 
 /**
+ * lrs_lql_executor_get_base:
+ * @executor: (nullable): the executor running a query
+ *
+ * The defaults every search of the run starts from (the request's search
+ * parameters and the visitor's preferences), for module sources that
+ * search too (research).
+ *
+ * Returns: (transfer none) (nullable): the base query, %NULL for none
+ */
+LrsQuery *
+lrs_lql_executor_get_base(
+	LqlExecutor  *executor
+){
+	RunState *run;
+
+	g_return_val_if_fail(executor == NULL || LQL_IS_EXECUTOR(executor), NULL);
+	run = executor != NULL ? g_object_get_data(G_OBJECT(executor), RUN_DATA_KEY) : NULL;
+	return run != NULL ? run->base : NULL;
+}
+
+/**
+ * lrs_lql_executor_get_lens:
+ * @executor: (nullable): the executor running a query
+ *
+ * Returns: (transfer none) (nullable): the lens the run's searches use,
+ *   %NULL for none
+ */
+LrsLens *
+lrs_lql_executor_get_lens(
+	LqlExecutor  *executor
+){
+	RunState *run;
+
+	g_return_val_if_fail(executor == NULL || LQL_IS_EXECUTOR(executor), NULL);
+	run = executor != NULL ? g_object_get_data(G_OBJECT(executor), RUN_DATA_KEY) : NULL;
+	return run != NULL ? run->lens : NULL;
+}
+
+/**
  * lrs_lql_check_model_call:
  * @call: a batch function call about to send rows to @service
  * @service: what the rows would go to ("the AI provider")
@@ -1275,6 +1314,7 @@ lrs_lql_environment_new(
 	LrsConfig *config;
 	g_autoptr(GPtrArray) providers = NULL;
 	g_autoptr(GPtrArray) sources = NULL;
+	g_autoptr(GPtrArray) source_providers = NULL;
 	guint i;
 
 	g_return_val_if_fail(LRS_IS_CONTEXT(context), NULL);
@@ -1309,6 +1349,16 @@ lrs_lql_environment_new(
 
 		if (!lql_environment_register_source(environment, g_ptr_array_index(sources, i), &error))
 			g_warning("lql: module %s: %s", lrs_module_get_name(g_ptr_array_index(sources, i)), error->message);
+	}
+	/* families of sources, and source commands of their own ("research") */
+	source_providers = lrs_module_manager_get_implementors(lrs_context_get_modules(context),
+	                                                       LQL_TYPE_SOURCE_PROVIDER);
+	for (i = 0; i < source_providers->len; i++) {
+		g_autoptr(GError) error = NULL;
+
+		if (!lql_environment_add_source_provider(environment, g_ptr_array_index(source_providers, i), &error))
+			g_warning("lql: module %s: %s", lrs_module_get_name(g_ptr_array_index(source_providers, i)),
+			          error->message);
 	}
 
 	/* limits */

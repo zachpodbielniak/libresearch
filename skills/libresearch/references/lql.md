@@ -110,11 +110,13 @@ API errors: `{"error":{"code":"invalid_query"|"search_failed","message","detail"
 | `jev_relevance`, `jev_ask`, `jev_classify` | decide | same, with the TypeSafe backend |
 | `fetch personal_index, match: "w"[, limit: N]` | index | search rows from the personal index (limit 1-1000, default 50) |
 | `in_personal_index([url])` | index | Boolean |
+| `research "q"[, pages: N, deep: TRUE, engines: [...]]` | research | a source command: an answer row (`kind = "answer"`, `text`) then source rows (`kind = "source"`, `n`, `url`, `read`, `cited`, ...); see [research.md](research.md) |
 
 Guard rails (do not work around them):
 - **Row cap:** model functions get at most `lql.max_model_rows` (20) rows per stage; more is a limit error before any request. Put `limit` first.
 - **Confidential:** if any search touched a confidential engine (tokens, `!venture`, `!fj` with a token), model functions refuse; nothing is sent. Do not re-run the rows through another path to a model.
 - **Public instances:** ai/decide functions exist only with `modules.<m>.allow_public: true`.
+- **Research:** `research` refuses runs that already touched a confidential engine and lengthens the time limit itself (the module's model `timeout`); booleans in LQL are `TRUE`/`FALSE`.
 - **Time:** `lql.timeout_ms` (30 s) bounds a query; for agent-CLI providers over many rows use `-s lql.timeout_ms=120000`.
 - `ai_ask` is per row; there is no aggregate model answer (LQL aggregates are synchronous). Arguments are taken once per stage: pass constants.
 - `libresearch modules` shows which modules (and so functions) are active.

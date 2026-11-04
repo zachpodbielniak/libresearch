@@ -450,6 +450,12 @@ section_lql(
 		"<p>The <a href=\"/query\">query page</a> has an editor and can explain a query: which "
 		"operators each engine receives and what is checked here. Machines use "
 		"<code>/api/v1/query?q=...</code> (add <code>&amp;format=rss</code> for a feed).</p>");
+	if (web_ext_find(app, "research") != NULL)
+		g_string_append(out,
+			"<p><strong>Research.</strong> <a href=\"/research\">Research mode</a> answers a question from "
+			"the web: it searches, reads the best pages and has the model write an answer that cites them. "
+			"In LQL it is the source <code>research \"question\", deep: TRUE</code>; machines use "
+			"<code>/api/v1/research?q=...</code>.</p>");
 	if (web_saved_available(app))
 		g_string_append(out,
 			"<p><strong>Saved queries.</strong> <em>Save</em> next to a query's row count keeps it on the "

@@ -3,8 +3,8 @@
 #+authors: Zach Podbielniak
 #+categories: libresearch documentation
 #+created: 2026-10-28T00:00:00-04:00
-#+updated: 2026-11-03T00:00:00-05:00
-#+version: 0.8.0
+#+updated: 2026-11-04T00:00:00-05:00
+#+version: 0.9.0
 
 * What libresearch is
 libresearch is a private metasearch engine written in C on GLib/GObject. It asks many search engines at once, merges and ranks their answers, adds instant answers (calculator, conversions, Wikipedia, dictionary), and serves the result three ways: a web interface, a REST API, and a command-line tool built to be driven by scripts and LLM agents. It runs on a laptop for one person or on a server for many.
@@ -23,6 +23,7 @@ It is in the spirit of omnisearch, rebuilt as a reusable library (=libresearch-1
 | AI decisions     | opt-in =decide= module (=make AI=1=): relevance filtering with TypeSafe Jev, Ollama or Laya decision models | [[file:decide.org][decide.org]] |
 | personal index   | opt-in =index= module (=make INDEX=1=): the pages libresearch read, full-text searchable as the engine =index= (SQLite FTS5) | [[file:personal-index.org][personal-index.org]] |
 | LQL              | a pipeline query language over search results (=libresearch query=, =/api/v1/query=, =/query=): filters become each engine's own operators, the rest is checked locally | [[file:lql.org][lql.org]] |
+| research mode    | opt-in =research= module (=make AI=1=): a private answer engine: search, read the best pages, a cited answer (=/research=, =libresearch research=, =/api/v1/research=, the LQL command =research=, feeds) | [[file:research.org][research.org]] |
 | saved queries    | LQL queries saved by name, each with an RSS feed that remembers when rows first appeared, so a feed reader monitors the query (=/saved=, =/feeds/NAME=, =libresearch saved=) | [[file:saved-queries.org][saved-queries.org]] |
 
 * Reading order
@@ -37,7 +38,8 @@ It is in the spirit of omnisearch, rebuilt as a reusable library (=libresearch-1
 9. [[file:ai.org][ai.org]]: the optional AI assistant module and its file policy.
 10. [[file:decide.org][decide.org]]: the optional decision module (relevance filtering).
 11. [[file:personal-index.org][personal-index.org]]: the optional personal index module.
-12. [[file:testing.org][testing.org]]: the test suite and fixture workflow.
+12. [[file:research.org][research.org]]: the optional research module, cited answers from the web.
+13. [[file:testing.org][testing.org]]: the test suite and fixture workflow.
 13. [[file:troubleshooting.org][troubleshooting.org]]: when engines fail or plugins will not load.
 
 * Thirty-second tour

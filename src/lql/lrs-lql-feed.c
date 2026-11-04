@@ -25,6 +25,11 @@
  *
  * Feed readers decide what is new by guid, so a monitored query shows the
  * rows that appeared since the last poll.
+ *
+ * A research answer (lrs_lql_table_is_research()) is one item, not one
+ * per row: the question as its title, the answer and its numbered sources
+ * as its description, and a guid that is the hash of the answer's text,
+ * so a saved research query shows a new item whenever the answer changes.
  */
 
 /* English day and month names for RFC 822 dates: strftime's %a and %b
@@ -191,6 +196,14 @@ lrs_lql_row_guid(
 	g_autofree gchar *digest = NULL;
 
 	g_return_val_if_fail(table != NULL && row != NULL, NULL);
+	/* a research answer is the same item while its text is the same: a
+	 * changed answer is a new item (its timing and model do not count) */
+	if (lrs_lql_table_is_research(table) && row == lql_table_get_row(table, 0)) {
+		LqlValue *text = lql_record_get(row, "text");
+
+		digest = g_compute_checksum_for_string(G_CHECKSUM_SHA256, lql_value_get_string(text), -1);
+		return g_strconcat("urn:sha256:", digest, NULL);
+	}
 	link = row_link(table, row, &link_text);
 	if (link != NULL)
 		return g_steal_pointer(&link);
@@ -306,6 +319,7 @@ lrs_lql_result_to_rss(
 ){
 	GString *out;
 	LqlTable *table;
+	gboolean research;
 	guint i;
 
 	g_return_val_if_fail(self != NULL && title != NULL, NULL);
@@ -317,15 +331,17 @@ lrs_lql_result_to_rss(
 	xml_element(out, "  ", "description", description != NULL ? description : title);
 	xml_element(out, "  ", "generator", "libresearch " LRS_VERSION_STRING);
 
-	/* one item per row */
+	/* one item per row; a research answer is one item */
 	table = self->table;
-	for (i = 0; table != NULL && self->explain == NULL && i < lql_table_get_n_rows(table); i++) {
+	research = table != NULL && lrs_lql_table_is_research(table);
+	for (i = 0; table != NULL && self->explain == NULL && i < (research ? 1 : lql_table_get_n_rows(table)); i++) {
 		LqlRecord *row = lql_table_get_row(table, i);
 		LqlValue *published = lql_record_get(row, "published");
 		g_autofree gchar *link_text = NULL;
 		g_autofree gchar *item_link = row_link(table, row, &link_text);
 		g_autofree gchar *item_title = row_title(table, row, link_text, i);
-		g_autofree gchar *item_description = row_description(table, row);
+		g_autofree gchar *item_description = research ? lrs_lql_research_plain_answer(table) :
+		                                                row_description(table, row);
 		g_autofree gchar *guid = lrs_lql_row_guid(table, row);
 		g_autofree gchar *guid_escaped = g_markup_escape_text(guid, -1);
 		g_autofree gchar *date = NULL;

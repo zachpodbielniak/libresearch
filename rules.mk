@@ -192,7 +192,7 @@ $(OBJDIR)/tests/%.o: tests/%.c $(VERSION_H) | $(HTMX_GLIB_LIB) $(YAML_GLIB_LIB) 
 	@$(MKDIR_P) $(dir $@)
 	@echo "  CC      $<"
 	$(Q)$(CC) $(CFLAGS) $(CFLAGS_HTMX_GLIB) $(CFLAGS_AI) $(CFLAGS_INDEX) -Itests -Iclients/web -Iclients/cli \
-	    -Imodules/ai -Imodules/decide -Imodules/index \
+	    -Imodules/ai -Imodules/decide -Imodules/index -Imodules/research \
 	    -DLRS_TEST_SRCDIR=\"$(CURDIR)/tests\" \
 	    -DLRS_TEST_BUILDDIR=\"$(CURDIR)/$(OUTDIR)\" -c $< -o $@
 
@@ -213,7 +213,7 @@ $(OUTDIR)/tests/test-%: $(OBJDIR)/tests/test-%.o $(TEST_SUPPORT_OBJS) $(WEB_LIB_
 $(AI_MODULE_OBJS): $(OBJDIR)/%.o: %.c $(VERSION_H) | $(YAML_GLIB_LIB) $(LQL_LIB) $(AI_GLIB_LIB)
 	@$(MKDIR_P) $(dir $@)
 	@echo "  CC      $<"
-	$(Q)$(CC) $(CFLAGS) $(CFLAGS_AI) -I$(dir $<) -c $< -o $@
+	$(Q)$(CC) $(CFLAGS) $(CFLAGS_AI) -I$(dir $<) -Imodules/ai -c $< -o $@
 
 # The one copy of ai-glib (see config.mk): its whole archive and its
 # mcp-glib in a shared library; yaml-glib stays undefined, resolved from
@@ -236,10 +236,19 @@ $(OUTDIR)/modules/decide.so: $(filter $(OBJDIR)/modules/decide/%,$(AI_MODULE_OBJ
 	@echo "  MODULE  $@"
 	$(Q)$(CC) -shared -o $@ $(filter %.o,$^) $(AI_SHARED) -Wl,-rpath,'$$ORIGIN/..' $(LDFLAGS_SAN)
 
+# research shares the ai module's provider setup, file policy and
+# rendering (ai-setup, ai-policy, ai-render), compiled into it as well.
+AI_SHARED_SRC_OBJS := $(OBJDIR)/modules/ai/ai-setup.o $(OBJDIR)/modules/ai/ai-policy.o $(OBJDIR)/modules/ai/ai-render.o
+
+$(OUTDIR)/modules/research.so: $(filter $(OBJDIR)/modules/research/%,$(AI_MODULE_OBJS)) $(AI_SHARED_SRC_OBJS) $(AI_SHARED)
+	@$(MKDIR_P) $(dir $@)
+	@echo "  MODULE  $@"
+	$(Q)$(CC) -shared -o $@ $(filter %.o,$^) $(AI_SHARED) -Wl,-rpath,'$$ORIGIN/..' $(LDFLAGS_SAN)
+
 # test-ai links the modules' objects directly (minus their entry points),
 # so it can test their internals as well as load the .so files like the
 # daemon does.
-$(OUTDIR)/tests/test-ai: $(OBJDIR)/tests/test-ai.o $(AI_MODULE_TEST_OBJS) $(TEST_SUPPORT_OBJS) $(WEB_LIB_OBJS) \
+$(OUTDIR)/tests/test-ai $(OUTDIR)/tests/test-research: $(OUTDIR)/tests/test-%: $(OBJDIR)/tests/test-%.o $(AI_MODULE_TEST_OBJS) $(TEST_SUPPORT_OBJS) $(WEB_LIB_OBJS) \
                         $(CLI_LIB_OBJS) $(WEB_RES_OBJ) $(LIB_OBJS) $(LIB_RES_OBJ) \
                         $(DEP_LIBS) $(HTMX_GLIB_LIB) $(AI_SHARED)
 	@$(MKDIR_P) $(dir $@)

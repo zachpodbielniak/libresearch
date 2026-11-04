@@ -565,6 +565,8 @@ render_query_page(
 		                       save != NULL ? save : "");
 		if (n == 0)
 			g_string_append(out, "<div class=\"notice\">No rows.</div>");
+		else if (web_research_render_answer(out, table))
+			; /* a research answer: the text with its sources */
 		else if (lql_table_has_column(table, "url") && lql_table_has_column(table, "title"))
 			render_cards(out, table, job->prefs);
 		else

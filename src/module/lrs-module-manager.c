@@ -35,7 +35,7 @@ static const GType *
 hook_interfaces(
 	guint  *n
 ){
-	static GType types[8];
+	static GType types[9];
 	static gsize initialized = 0;
 
 	if (g_once_init_enter(&initialized)) {
@@ -47,6 +47,7 @@ hook_interfaces(
 		types[5] = LRS_TYPE_WEB_EXTENSION;
 		types[6] = LQL_TYPE_FUNCTION_PROVIDER;
 		types[7] = LQL_TYPE_SOURCE;
+		types[8] = LQL_TYPE_SOURCE_PROVIDER;
 		g_once_init_leave(&initialized, 1);
 	}
 	*n = G_N_ELEMENTS(types);

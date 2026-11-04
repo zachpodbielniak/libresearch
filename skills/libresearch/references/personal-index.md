@@ -49,6 +49,10 @@ libresearch query 'fetch personal_index, match: "gobject" | sort published DESC 
 libresearch query 'gtk list view | filter not in_personal_index() | fields title, url'
 ```
 
+## Research reads from it
+
+The research module asks the index (its `get-page` action signal → `lrs_index_store_get()`) before fetching each source and uses a copy updated within `modules.research.cache_max_age` s (a week; -1 = never); those sources are `from_index: true`. Pages research fetches are saved through `page-read` as usual.
+
 ## Constraints
 
 - It is browsing history on disk: never enable `allow_public` or turn off `exclude` entries without the user asking.

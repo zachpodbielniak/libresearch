@@ -3,8 +3,8 @@
 #+authors: Zach Podbielniak
 #+categories: libresearch documentation
 #+created: 2026-10-28T00:00:00-04:00
-#+updated: 2026-11-01T00:00:00-04:00
-#+version: 0.6.0
+#+updated: 2026-11-04T00:00:00-05:00
+#+version: 0.9.0
 
 * Overview
 =libresearch-1.0= is the whole engine: the CLI and the web server are thin clients of it. Include only =<libresearch.h>=, link with =pkg-config --cflags --libs libresearch-1.0=. Everything is GLib/GObject; asynchronous operations follow the GIO =_async= / =_finish= convention on the thread-default main context. Public symbols carry GObject-Introspection annotations; =make GIR=1 gir= builds =Libresearch-1.0.gir= / =.typelib=.
@@ -175,8 +175,16 @@ if (result == NULL) {
 | =lrs_lql_describe_row(row, max_chars)=           | the text a model is shown for a row: title, URL and snippet for a search row, otherwise every non-empty field |
 | =lrs_lql_executor_is_confidential(executor)=     | whether a search of the running query was confidential        |
 | =lrs_lql_executor_get_search_text(executor)=     | the text of the query's first search (=decide_relevance()='s default), or NULL |
+| =lrs_lql_executor_get_base(executor)=, =_get_lens(executor)= | the run's search defaults and lens, for module sources that search themselves (research) |
+| =lrs_lql_table_is_research(table)=               | whether a table is (still) a research answer: first row =kind= ="answer"= with a =text= |
+| =lrs_lql_research_format(table, format, &e)=     | a research answer as =LRS_RESEARCH_FORMAT_TEXT=, =_MARKDOWN=, =_ORG=, =_JSON= or =_YAML= |
+| =lrs_lql_research_to_json(table)= / =lrs_lql_research_table_from_json(node, &e)= | the =libresearch.research/1= document and back |
+| =lrs_lql_research_plain_answer(table)=           | the answer and its numbered sources as plain text (feed descriptions) |
+| =lrs_lql_research_build_query(question, pages, deep)= | the LQL that researches a question                       |
+| =lrs_research_format_from_string()=, =lrs_research_format_content_type()= | format names (=md= too) and media types |
+| =lrs_extract_result_new(url)=                    | an empty page result, for pages read from somewhere other than the network (the index) |
 | =lrs_engine_status_to_json(status)=              | one engine status as in =engines[]= of the documents          |
-Constants: =LRS_LQL_SEARCH_COMMAND= (="search"=), =LRS_LQL_PREFIX= (="lql:"=), =LRS_QUERY_SCHEMA= (="libresearch.query/1"=). LQL errors use =LQL_ERROR= (=LQL_ERROR_SOURCE= for a failed search, =LQL_ERROR_LIMIT= for a limit); =lql.enabled: false= is =LRS_ERROR_INVALID_ARGUMENT=.
+Constants: =LRS_LQL_SEARCH_COMMAND= (="search"=), =LRS_LQL_RESEARCH_COMMAND= (="research"=, added by the research module), =LRS_LQL_PREFIX= (="lql:"=), =LRS_QUERY_SCHEMA= (="libresearch.query/1"=). LQL errors use =LQL_ERROR= (=LQL_ERROR_SOURCE= for a failed search, =LQL_ERROR_LIMIT= for a limit); =lql.enabled: false= is =LRS_ERROR_INVALID_ARGUMENT=.
 
 * Errors
 Library errors use the =LRS_ERROR= domain with =LrsError= codes (=lrs_error_code_to_string()= gives the stable API names). Cancellation is =G_IO_ERROR_CANCELLED=. =g_return_*= guards catch programming errors only; untrusted input is validated with real errors (=lrs_query_validate=, configuration loading, engine definitions).

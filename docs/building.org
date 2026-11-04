@@ -3,8 +3,8 @@
 #+authors: Zach Podbielniak
 #+categories: libresearch documentation
 #+created: 2026-10-28T00:00:00-04:00
-#+updated: 2026-11-01T00:00:00-04:00
-#+version: 0.6.0
+#+updated: 2026-11-04T00:00:00-05:00
+#+version: 0.9.0
 
 * Dependencies
 ** Fedora packages
@@ -33,13 +33,15 @@ With =INDEX=1= (the personal index, [[file:personal-index.org][personal-index.or
 | =deps/htmx-glib= | htmx-glib  | =make static=   | libresearchd and tests               |
 | =deps/crispy=    | crispy     | =make lib=      | library (script plugins, config.c)   |
 | =deps/libre-query-language= | liblql (LQL) | =make lib= only | library, CLI, daemon (whole-archive into =libresearch-1.0.so=) |
-| =deps/ai-glib=   | ai-glib (+ its mcp-glib) | =make static=, then one private =libresearch-ai-glib.so= | =modules/ai/ai.so=, =modules/decide/decide.so= and =test-ai=, only with =AI=1= |
+| =deps/ai-glib=   | ai-glib (+ its mcp-glib) | =make static=, then one private =libresearch-ai-glib.so= | =modules/ai/ai.so=, =modules/decide/decide.so=, =modules/research/research.so=, =test-ai= and =test-research=, only with =AI=1= |
 
 #+begin_src sh
 git submodule update --init --recursive   # --recursive fetches ai-glib's own submodules
 make deps            # force-rebuild the vendored archives after a submodule bump
 #+end_src
-=deps/libre-query-language= is LQL, the query language behind =libresearch query= ([[file:lql.org][lql.org]]). The submodule is pinned to a release tag (currently =v0.1.1=); bump it by checking out a newer tag in the submodule and committing the new pointer, then =make deps=. Only its =lib= target is built (=liblql-1.0.a=, into =build/<type>/= of its tree, =-sanitize= with =SANITIZE=1=): the library needs GLib alone, so none of LQL's own vendored dependencies or its =lql= program are built. Its archive is linked whole-archive into =libresearch-1.0.so= (like yaml-glib), so every =lql_*= symbol the public API exposes is in the shared library and modules resolve them from the host.
+=deps/libre-query-language= is LQL, the query language behind =libresearch query= ([[file:lql.org][lql.org]]). The submodule is pinned to a release (currently =v0.9.0=; the =research= module needs =lql_source_get_extra_time_ms()= from 0.9); bump it by checking out a newer tag in the submodule and committing the new pointer, then =make deps=. Only its =lib= target is built (=liblql-1.0.a=, into =build/<type>/= of its tree, =-sanitize= with =SANITIZE=1=): the library needs GLib alone, so none of LQL's own vendored dependencies or its =lql= program are built. Its archive is linked whole-archive into =libresearch-1.0.so= (like yaml-glib), so every =lql_*= symbol the public API exposes is in the shared library and modules resolve them from the host.
+
+=research.so= also compiles in the ai module's shared pieces (=modules/ai/ai-setup.c=, =ai-policy.c=, =ai-render.c=), so it works with or without =ai.so= loaded; both link the one =libresearch-ai-glib.so=. LQL's optional =lql -i= needs =ncurses-devel=, but libresearch builds only LQL's library, so no new Fedora package is required.
 
 Archives are otherwise built once, when missing. Exactly one copy of each library is linked. ai-glib in particular registers GObject types, so all AI modules share one copy: =build/<type>/libresearch-ai-glib.so= (installed as =$(LIBDIR)/libresearch/libresearch-ai-glib.so=, found by the modules through =$ORIGIN/..=). Two modules each linking the static archive would register its types twice, and the second would hang at start-up.
 
