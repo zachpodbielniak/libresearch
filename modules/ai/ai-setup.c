@@ -257,7 +257,19 @@ answer_on_done(
 			g_task_return_error(task, g_steal_pointer(&error));
 		return;
 	}
-	g_task_return_pointer(task, ai_response_get_text(response), g_free);
+	/* an answer with no text (a thinking model out of tokens) is a failure,
+	 * so callers always get text or an error */
+	{
+		gchar *text = ai_response_get_text(response);
+
+		if (text == NULL || text[strspn(text, " \t\r\n")] == '\0') {
+			g_free(text);
+			g_task_return_new_error(task, LRS_ERROR, LRS_ERROR_PARSE,
+			                        "the model answered with no text (out of tokens? try a larger max_tokens)");
+			return;
+		}
+		g_task_return_pointer(task, text, g_free);
+	}
 }
 
 /**
@@ -323,7 +335,8 @@ lrs_ai_answer_async(
  * @result: the result given to the callback
  * @error: return location for a #GError
  *
- * Returns: (transfer full) (nullable): the answer's text, %NULL on error
+ * Returns: (transfer full) (nullable): the answer's text, never empty;
+ *   %NULL with @error set on failure, including an answer with no text
  */
 gchar *
 lrs_ai_answer_finish(

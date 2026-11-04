@@ -494,6 +494,34 @@ org_inline(
 	}
 }
 
+/* A Markdown horizontal rule: three or more of one of "-", "*", "_". */
+static gboolean
+is_rule(
+	const gchar  *line
+){
+	g_autofree gchar *copy = g_strdelimit(g_strdup(line), "\t", ' ');
+	gchar *bare = g_strstrip(copy);
+	gchar set[3];
+	gsize n = strlen(bare);
+
+	if (n < 3 || (bare[0] != '-' && bare[0] != '*' && bare[0] != '_'))
+		return FALSE;
+	set[0] = bare[0];
+	set[1] = ' ';
+	set[2] = '\0';
+	return strspn(bare, set) == n;
+}
+
+/* The heading level of a Markdown line, 0 when it is not a heading. */
+static gsize
+heading_level(
+	const gchar  *line
+){
+	gsize hashes = strspn(line, "#");
+
+	return hashes > 0 && hashes <= 6 && line[hashes] == ' ' ? hashes : 0;
+}
+
 /* The answer's Markdown as org body text under a level-1 heading. */
 static void
 markdown_to_org(
@@ -503,11 +531,22 @@ markdown_to_org(
 ){
 	g_auto(GStrv) lines = g_strsplit(markdown, "\n", -1);
 	gboolean code = FALSE;
+	gsize top = 6;
 	guint i;
+
+	/* the answer's shallowest heading becomes "**", the rest follow it,
+	 * so no level is skipped and none climbs beside "* Answer" */
+	for (i = 0; lines[i] != NULL; i++) {
+		if (g_str_has_prefix(lines[i], "```"))
+			code = !code;
+		else if (!code && heading_level(lines[i]) > 0)
+			top = MIN(top, heading_level(lines[i]));
+	}
+	code = FALSE;
 
 	for (i = 0; lines[i] != NULL; i++) {
 		const gchar *line = lines[i];
-		gsize hashes = strspn(line, "#");
+		gsize hashes = heading_level(line);
 
 		if (g_str_has_prefix(line, "```")) {
 			if (!code) {
@@ -524,16 +563,18 @@ markdown_to_org(
 			g_string_append_printf(out, "%s\n", line);
 			continue;
 		}
-		/* "## Heading" under "* Answer" becomes "** Heading"; "#" too, so
-		 * no heading of the answer climbs beside "* Answer" */
-		if (hashes > 0 && hashes <= 6 && line[hashes] == ' ') {
-			g_string_append_len(out, "******", (gssize)MAX(hashes, 2));
+		if (hashes > 0) {
+			g_string_append_len(out, "*******", (gssize)MIN(hashes - top + 2, 7));
 			g_string_append_c(out, ' ');
 			org_inline(out, line + hashes + 1, table);
 			g_string_append_c(out, '\n');
 			continue;
 		}
-		/* a line starting with "*" would be an org heading */
+		if (is_rule(line)) {
+			g_string_append(out, "-----\n");
+			continue;
+		}
+		/* a line starting with "* " would be an org heading */
 		if (line[0] == '*' && line[1] == ' ') {
 			g_string_append(out, "- ");
 			org_inline(out, line + 2, table);
@@ -632,7 +673,8 @@ lrs_lql_research_format(
 
 	case LRS_RESEARCH_FORMAT_ORG: {
 		g_autoptr(GDateTime) now = g_date_time_new_now_local();
-		g_autofree gchar *stamp = g_date_time_format_iso8601(now);
+		/* ISO 8601 with the offset as +hh:mm, as notes headers want */
+		g_autofree gchar *stamp = g_date_time_format(now, "%Y-%m-%dT%H:%M:%S%:z");
 		g_autofree gchar *one_line = g_strdelimit(g_strdup(question), "\r\n", ' ');
 		g_autofree gchar *authors = model != NULL ? g_strdup_printf("libresearch (%s)", model)
 		                                          : g_strdup("libresearch");

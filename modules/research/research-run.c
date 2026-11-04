@@ -149,9 +149,59 @@ source_host(
 	return host != NULL ? g_ascii_strdown(host, -1) : g_strdup("");
 }
 
+/* Words too common to tell whether a result is about the question. */
+static const gchar * const stop_words[] = {
+	"about", "after", "also", "been", "before", "being", "best", "does", "doing", "each", "from", "have",
+	"into", "just", "like", "more", "most", "much", "only", "other", "over", "should", "some", "such", "than",
+	"that", "their", "them", "then", "there", "these", "they", "this", "used", "using", "very", "what", "when",
+	"where", "which", "while", "will", "with", "would", "your", NULL
+};
+
+/* The question's telling words: folded, four letters or more, no stop words. */
+static GStrv
+question_words(
+	const gchar  *question
+){
+	g_auto(GStrv) tokens = question != NULL ? g_str_tokenize_and_fold(question, NULL, NULL) : NULL;
+	g_autoptr(GStrvBuilder) builder = g_strv_builder_new();
+	guint i;
+
+	for (i = 0; tokens != NULL && tokens[i] != NULL; i++)
+		if (g_utf8_strlen(tokens[i], -1) >= 4 && !g_strv_contains(stop_words, tokens[i]))
+			g_strv_builder_add(builder, tokens[i]);
+	return g_strv_builder_end(builder);
+}
+
+/* Whether @r looks like it answers anything: not a site's front page, and
+ * (when the question has telling words) sharing one of them. */
+static gboolean
+on_topic(
+	LrsResult    *r,
+	GStrv         words
+){
+	g_autoptr(GUri) uri = g_uri_parse(r->url, G_URI_FLAGS_NONE, NULL);
+	g_autofree gchar *text = NULL;
+	g_autofree gchar *folded = NULL;
+	const gchar *path;
+	guint i;
+
+	path = uri != NULL ? g_uri_get_path(uri) : NULL;
+	if (uri != NULL && (path == NULL || path[0] == '\0' || strcmp(path, "/") == 0) && g_uri_get_query(uri) == NULL)
+		return FALSE;
+	if (words == NULL || words[0] == NULL)
+		return TRUE;
+	text = g_strjoin(" ", r->title != NULL ? r->title : "", r->snippet != NULL ? r->snippet : "", r->url, NULL);
+	folded = g_utf8_casefold(text, -1);
+	for (i = 0; words[i] != NULL; i++)
+		if (strstr(folded, words[i]) != NULL)
+			return TRUE;
+	return FALSE;
+}
+
 /**
  * lrs_research_pick_sources:
  * @pool: (element-type LrsResult): ranked results, best first
+ * @question: (nullable): the question, to prefer results about it
  * @taken: (element-type utf8 gboolean): normalized URLs already chosen;
  *   the picked ones are added
  * @per_host: (element-type utf8 guint): sources chosen per host; updated
@@ -161,40 +211,52 @@ source_host(
  *
  * The next sources of a run from @pool: relevant ones first when a
  * relevance filter judged them (lrs_ai_research_select()), never a URL
- * already taken, and no more than @max_per_domain from one host.
+ * already taken, and no more than @max_per_domain from one host. Without
+ * judgments, results that look on topic come first: not a site's front
+ * page, and sharing a telling word with @question; the others only fill
+ * what is left.
  *
  * Returns: (transfer container) (element-type LrsResult): the picks
  */
 GPtrArray *
 lrs_research_pick_sources(
-	GPtrArray   *pool,
-	GHashTable  *taken,
-	GHashTable  *per_host,
-	guint        max,
-	guint        max_per_domain,
-	gdouble      min_relevance
+	GPtrArray    *pool,
+	const gchar  *question,
+	GHashTable   *taken,
+	GHashTable   *per_host,
+	guint         max,
+	guint         max_per_domain,
+	gdouble       min_relevance
 ){
 	GPtrArray *out = g_ptr_array_new_with_free_func((GDestroyNotify)lrs_result_unref);
 	g_autoptr(GPtrArray) ranked = NULL;
+	g_auto(GStrv) words = question_words(question);
+	gboolean judged = FALSE;
+	guint pass;
 	guint i;
 
 	/* every qualifying result in preference order, then the caps */
-	ranked = lrs_ai_research_select(pool, pool->len, min_relevance, NULL);
-	for (i = 0; i < ranked->len && out->len < max; i++) {
-		LrsResult *r = g_ptr_array_index(ranked, i);
-		const gchar *key = r->normalized_url != NULL ? r->normalized_url : r->url;
-		g_autofree gchar *host = NULL;
-		guint count;
+	ranked = lrs_ai_research_select(pool, pool->len, min_relevance, &judged);
+	for (pass = judged ? 1 : 0; pass < 2; pass++) {
+		for (i = 0; i < ranked->len && out->len < max; i++) {
+			LrsResult *r = g_ptr_array_index(ranked, i);
+			const gchar *key = r->normalized_url != NULL ? r->normalized_url : r->url;
+			g_autofree gchar *host = NULL;
+			guint count;
 
-		if (r->url == NULL || !lrs_url_is_http(r->url) || g_hash_table_contains(taken, key))
-			continue;
-		host = source_host(r);
-		count = GPOINTER_TO_UINT(g_hash_table_lookup(per_host, host));
-		if (max_per_domain > 0 && count >= max_per_domain)
-			continue;
-		g_hash_table_add(taken, g_strdup(key));
-		g_hash_table_replace(per_host, g_steal_pointer(&host), GUINT_TO_POINTER(count + 1));
-		g_ptr_array_add(out, lrs_result_ref(r));
+			if (r->url == NULL || !lrs_url_is_http(r->url) || g_hash_table_contains(taken, key))
+				continue;
+			/* the first pass takes only results that look on topic */
+			if (pass == 0 && !on_topic(r, words))
+				continue;
+			host = source_host(r);
+			count = GPOINTER_TO_UINT(g_hash_table_lookup(per_host, host));
+			if (max_per_domain > 0 && count >= max_per_domain)
+				continue;
+			g_hash_table_add(taken, g_strdup(key));
+			g_hash_table_replace(per_host, g_steal_pointer(&host), GUINT_TO_POINTER(count + 1));
+			g_ptr_array_add(out, lrs_result_ref(r));
+		}
 	}
 	return out;
 }
@@ -676,7 +738,7 @@ follow_ups_done(
 
 		if (response == NULL)
 			continue;
-		picked = lrs_research_pick_sources(response->results, self->taken, self->per_host, share,
+		picked = lrs_research_pick_sources(response->results, g_ptr_array_index(self->queries, i + 1), self->taken, self->per_host, share,
 		                                   self->options.max_per_domain, self->options.min_relevance);
 		add_sources(self, picked, g_ptr_array_index(self->queries, i + 1));
 		budget -= MIN(budget, picked->len);
@@ -799,7 +861,9 @@ start_planning(
 	g_string_free(prompt, TRUE);
 
 	set_phase(self, LRS_RESEARCH_PHASE_PLANNING, 0);
-	lrs_ai_answer_async(self->provider, messages, PLAN_SYSTEM_PROMPT, 512, self->options.timeout, NULL, NULL,
+	/* the answer's budget: thinking models spend tokens before they write */
+	lrs_ai_answer_async(self->provider, messages, PLAN_SYSTEM_PROMPT, self->options.max_tokens, self->options.timeout,
+	                    NULL, NULL,
 	                    self->cancellable, on_plan_written, g_object_ref(self));
 	g_list_free_full(messages, g_object_unref);
 }
@@ -826,7 +890,7 @@ on_searched(
 	}
 	for (i = 0; i < response->results->len; i++)
 		g_ptr_array_add(self->pool, lrs_result_ref(g_ptr_array_index(response->results, i)));
-	picked = lrs_research_pick_sources(self->pool, self->taken, self->per_host, self->options.pages,
+	picked = lrs_research_pick_sources(self->pool, self->question, self->taken, self->per_host, self->options.pages,
 	                                   self->options.max_per_domain, self->options.min_relevance);
 	add_sources(self, picked, self->question);
 	if (self->options.deep && self->options.deep_queries > 0 && self->pool->len > 0)

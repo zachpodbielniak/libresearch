@@ -106,7 +106,7 @@ test_pick_sources(void)
 		g_ptr_array_add(pool, lrs_result_new(urls[i], urls[i], NULL));
 
 	/* two per host, no duplicate, http(s) only */
-	first = lrs_research_pick_sources(pool, taken, per_host, 10, 2, 0.7);
+	first = lrs_research_pick_sources(pool, NULL, taken, per_host, 10, 2, 0.7);
 	g_assert_cmpuint(first->len, ==, 4);
 	g_assert_cmpstr(((LrsResult *)g_ptr_array_index(first, 0))->url, ==, "https://a.example/1");
 	g_assert_cmpstr(((LrsResult *)g_ptr_array_index(first, 1))->url, ==, "https://a.example/2");
@@ -114,7 +114,7 @@ test_pick_sources(void)
 	g_assert_cmpstr(((LrsResult *)g_ptr_array_index(first, 3))->url, ==, "https://c.example/1");
 
 	/* a later round sees what is taken */
-	second = lrs_research_pick_sources(pool, taken, per_host, 10, 2, 0.7);
+	second = lrs_research_pick_sources(pool, NULL, taken, per_host, 10, 2, 0.7);
 	g_assert_cmpuint(second->len, ==, 0);
 
 	/* judged results: the relevant ones first, in rank order */
@@ -123,9 +123,29 @@ test_pick_sources(void)
 	((LrsResult *)g_ptr_array_index(pool, 3))->relevance = 0.9;
 	((LrsResult *)g_ptr_array_index(pool, 6))->relevance = 0.8;
 	((LrsResult *)g_ptr_array_index(pool, 0))->relevance = 0.1;
-	judged = lrs_research_pick_sources(pool, taken, per_host, 1, 0, 0.7);
+	judged = lrs_research_pick_sources(pool, NULL, taken, per_host, 1, 0, 0.7);
 	g_assert_cmpuint(judged->len, ==, 1);
 	g_assert_cmpstr(((LrsResult *)g_ptr_array_index(judged, 0))->url, ==, "https://b.example/1");
+
+	/* unjudged: on-topic results first, front pages and strays only fill */
+	{
+		g_autoptr(GPtrArray) mixed = g_ptr_array_new_with_free_func((GDestroyNotify)lrs_result_unref);
+		g_autoptr(GPtrArray) picked = NULL;
+
+		g_ptr_array_add(mixed, lrs_result_new("https://www.youtube.com/", "YouTube", NULL));
+		g_ptr_array_add(mixed, lrs_result_new("https://help.example/account", "Use your account", "sign in"));
+		g_ptr_array_add(mixed, lrs_result_new("https://docs.gtk.org/gobject/toggle.html",
+		                                      "add_toggle_ref", "Toggle references bind a proxy"));
+		g_hash_table_remove_all(taken);
+		g_hash_table_remove_all(per_host);
+		picked = lrs_research_pick_sources(mixed, "What are GObject toggle references used for?", taken, per_host,
+		                                   2, 0, 0.7);
+		g_assert_cmpuint(picked->len, ==, 2);
+		g_assert_cmpstr(((LrsResult *)g_ptr_array_index(picked, 0))->url, ==,
+		                "https://docs.gtk.org/gobject/toggle.html");
+		/* the fill keeps rank order */
+		g_assert_cmpstr(((LrsResult *)g_ptr_array_index(picked, 1))->url, ==, "https://www.youtube.com/");
+	}
 }
 
 /* The research document: JSON in, every format out. */
@@ -165,6 +185,14 @@ test_formats(void)
 	org = lrs_lql_research_format(table, LRS_RESEARCH_FORMAT_ORG, &error);
 	g_assert_no_error(error);
 	g_assert_true(g_str_has_prefix(org, "#+title: What is GObject?\n#+description: "));
+	{
+		/* the offset as +hh:mm */
+		const gchar *created = strstr(org, "#+created: ");
+		const gchar *eol = created != NULL ? strchr(created, '\n') : NULL;
+
+		g_assert_nonnull(eol);
+		g_assert_true(eol[-3] == ':');
+	}
 	g_assert_nonnull(strstr(org, "#+authors: libresearch (ollama \xc2\xb7 test-model)\n"));
 	g_assert_nonnull(strstr(org, "#+created: "));
 	g_assert_nonnull(strstr(org, "#+version: 1.0.0\n"));
@@ -193,6 +221,21 @@ test_formats(void)
 	g_assert_cmpuint(json_array_get_length(json_object_get_array_member(json_node_get_object(again), "sources")), ==, 2);
 	yaml = lrs_lql_research_format(table, LRS_RESEARCH_FORMAT_YAML, NULL);
 	g_assert_nonnull(strstr(yaml, "libresearch.research/1"));
+
+	/* headings start at "**" whatever level the model used; rules stay rules */
+	{
+		static const gchar *deep_headings =
+			"{\"schema\":\"libresearch.research/1\",\"question\":\"q\",\"answer\":"
+			"\"### Top\\ntext\\n#### Inner\\n***\\n* item\",\"sources\":[]}";
+		g_autoptr(JsonParser) p2 = json_parser_new();
+		g_autoptr(LqlTable) t2 = NULL;
+		g_autofree gchar *org2 = NULL;
+
+		g_assert_true(json_parser_load_from_data(p2, deep_headings, -1, NULL));
+		t2 = lrs_lql_research_table_from_json(json_parser_get_root(p2), NULL);
+		org2 = lrs_lql_research_format(t2, LRS_RESEARCH_FORMAT_ORG, NULL);
+		g_assert_nonnull(strstr(org2, "* Answer\n** Top\ntext\n*** Inner\n-----\n- item\n"));
+	}
 
 	/* names */
 	g_assert_true(lrs_research_format_from_string("md", &format) && format == LRS_RESEARCH_FORMAT_MARKDOWN);
@@ -518,6 +561,23 @@ test_deep(
 	g_assert_cmpuint(lrs_test_server_hits(f->server, "/fake"), ==, searches + 3);
 }
 
+/* A model that answers with no text (a thinking model out of tokens)
+ * fails the run cleanly, in planning and in writing. */
+static void
+test_empty_answer(
+	Fixture        *f,
+	gconstpointer   data
+){
+	g_autofree gchar *body = NULL;
+
+	(void)data;
+	lrs_test_server_add(f->server, "/api/chat", 200, "application/x-ndjson",
+		"{\"model\":\"test-model\",\"message\":{\"role\":\"assistant\",\"content\":\"\"},\"done\":true,"
+		"\"done_reason\":\"length\"}\n");
+	body = api(f, "what is gobject", "&deep=1", 502);
+	g_assert_nonnull(strstr(body, "no text"));
+}
+
 /* Confidential results never reach the model. */
 static void
 test_confidential(
@@ -776,6 +836,7 @@ main(
 	g_test_add("/research/api", Fixture, NULL, fixture_setup, test_api, fixture_teardown);
 	g_test_add("/research/lql", Fixture, NULL, fixture_setup, test_lql, fixture_teardown);
 	g_test_add("/research/deep", Fixture, NULL, fixture_setup, test_deep, fixture_teardown);
+	g_test_add("/research/empty-answer", Fixture, NULL, fixture_setup, test_empty_answer, fixture_teardown);
 	g_test_add("/research/confidential", Fixture, NULL, fixture_setup, test_confidential, fixture_teardown);
 	g_test_add("/research/web-flow", Fixture, NULL, fixture_setup, test_web_flow, fixture_teardown);
 	g_test_add("/research/feed", Fixture, NULL, fixture_setup, test_feed, fixture_teardown);

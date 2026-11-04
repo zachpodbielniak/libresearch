@@ -211,12 +211,13 @@ lrs_research_parse_queries(
 
 GPtrArray *
 lrs_research_pick_sources(
-	GPtrArray   *pool,
-	GHashTable  *taken,
-	GHashTable  *per_host,
-	guint        max,
-	guint        max_per_domain,
-	gdouble      min_relevance
+	GPtrArray    *pool,
+	const gchar  *question,
+	GHashTable   *taken,
+	GHashTable   *per_host,
+	guint         max,
+	guint         max_per_domain,
+	gdouble       min_relevance
 );
 
 G_END_DECLS
