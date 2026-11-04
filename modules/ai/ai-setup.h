@@ -102,6 +102,12 @@ lrs_ai_answer_finish(
 	GError       **error
 );
 
+gchar *
+lrs_ai_tidy_answer(
+	const gchar  *text,
+	gboolean      drop_sources
+);
+
 /* ------------------------------------------------------------------------ */
 /* Reading a module's settings                                              */
 /* ------------------------------------------------------------------------ */

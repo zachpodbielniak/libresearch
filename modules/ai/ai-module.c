@@ -530,8 +530,12 @@ finish_turn(
 		turn->error = g_strdup_printf("The assistant could not answer: %s", error->message);
 		g_message("ai: conversation %.8s: %s", chat->id, error->message);
 	} else {
-		/* the final text replaces whatever streamed in */
-		g_string_assign(turn->text, text != NULL ? text : "");
+		/* the final text, without the model's narration or a repeated
+		 * sources list (the panel shows the results), replaces whatever
+		 * streamed in */
+		g_autofree gchar *tidy = lrs_ai_tidy_answer(text, TRUE);
+
+		g_string_assign(turn->text, tidy);
 		chat->messages = g_list_append(chat->messages, ai_message_new_assistant(turn->text->str));
 	}
 	turn->done = TRUE;
