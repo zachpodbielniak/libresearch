@@ -16,6 +16,7 @@ Base: `http://127.0.0.1:8087` by default. OpenAPI 3.1: `GET /api/v1/openapi.yaml
 |---|---|
 | `GET /api/v1/search` | search (`libresearch.search/1`, same as CLI `--json`) |
 | `GET /api/v1/query?q=LQL` | run an LQL query (`libresearch.query/1`); see below and [lql.md](lql.md) |
+| `GET /api/v1/research?q=&deep=&pages=&format=` | research mode: a cited answer (`libresearch.research/1`, or `org`/`markdown`/`text`/`yaml`); needs the research module (404 otherwise); takes minutes; see [research.md](research.md) |
 | `GET /api/v1/infobox?q=` | instant answers only |
 | `GET /api/v1/fetch?url=&max_chars=&archive=` | readable page text (`libresearch.fetch/1`), SSRF-guarded; `archive=fallback\|only` uses the Wayback Machine (sets `archive_url`, `archived_at`) |
 | `GET /api/v1/autocomplete?q=` | `["q", ["suggestion", ...]]` |
@@ -27,6 +28,7 @@ Base: `http://127.0.0.1:8087` by default. OpenAPI 3.1: `GET /api/v1/openapi.yaml
 | `GET /api/v1/openapi.yaml` | OpenAPI document |
 | `GET /search?q=&format=json` | SearXNG-compatible JSON (also `csv`, `rss`; `categories`, `pageno`, `language` accepted) |
 | `GET /healthz` | `{"status":"ok","version":"..."}` |
+| `GET /research?q=` | the research page (HTML); the form posts to `/x/research/start`, polled at `/x/research/poll?r=ID`, exported at `/x/research/export?r=ID&format=org` |
 
 ### /api/v1/search parameters
 

@@ -115,7 +115,7 @@ static GOptionEntry global_entries[] = {
 
 static GOptionEntry output_entries[] = {
 	{ "format", 'f', 0, G_OPTION_ARG_STRING, &opt.format,
-	  "Output format: plain, json, jsonl, yaml, csv, rss (default plain)", "FORMAT" },
+	  "Output format: plain, json, jsonl, yaml, csv, rss (default plain); research: text, markdown, org, json, yaml", "FORMAT" },
 	{ "json", 'j', 0, G_OPTION_ARG_NONE, &opt.as_json, "Shorthand for --format json", NULL },
 	{ "jsonl", 0, 0, G_OPTION_ARG_NONE, &opt.as_jsonl, "Shorthand for --format jsonl", NULL },
 	{ "yaml", 'y', 0, G_OPTION_ARG_NONE, &opt.as_yaml, "Shorthand for --format yaml", NULL },

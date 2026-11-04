@@ -20,6 +20,8 @@ Full reference: `docs/saved-queries.org` in the source tree.
 
 A row whose own values change (a star count) gets a new hash guid and counts as new: keep volatile columns out of monitored queries, or give rows a `url`.
 
+A saved `research "q"` query (research module) is one item per distinct answer (guid = hash of the answer text); the daemon serves the last answer for `saved.research_min_interval` s (6 h) before researching again. See [research.md](research.md).
+
 ## Surfaces
 
 - Web: the **Save** link next to the row count on `/query`; `/saved` lists queries with Run, RSS feed, Edit, Delete and the copyable feed URL.
@@ -35,4 +37,4 @@ A row whose own values change (a star count) gets a new hash guid and counts as 
 
 ## Configuration
 
-`saved.enabled` (true), `saved.path` (empty: `$XDG_DATA_HOME/libresearch/saved.yaml`, mode 0600), `saved.max_queries` (100), `saved.max_seen` (1000 guids per query), `saved.allow_public` (false).
+`saved.enabled` (true), `saved.path` (empty: `$XDG_DATA_HOME/libresearch/saved.yaml`, mode 0600), `saved.max_queries` (100), `saved.max_seen` (1000 guids per query), `saved.allow_public` (false), `saved.research_min_interval` (21600 s; 0 = research on every poll).

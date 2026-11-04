@@ -4,14 +4,14 @@
 
 Fedora: `gcc make pkgconf-pkg-config glib2-devel libsoup3-devel json-glib-devel libxml2-devel libyaml-devel` (+ `gobject-introspection-devel` for `make gir`). `make list-packages` prints them. On Immutablue/Hyacinth Macaw add them to the image build; do not layer packages or start a usr-overlay without the user's approval.
 
-Submodules (`git submodule update --init --recursive`): `deps/yaml-glib` (`make lib`), `deps/htmx-glib` (`make static`, daemon only), `deps/crispy` (`make lib`), `deps/libre-query-language` (LQL, pinned to a tag; `make lib` only; whole-archive into `libresearch-1.0.so`), `deps/ai-glib` (`make static`, only with `AI=1`, linked only into `modules/ai/ai.so` and `test-ai`; needs `libdex-devel gstreamer1-devel gstreamer1-plugins-base-devel`). Archives build once when missing; `make deps` forces a rebuild after a submodule bump. `INDEX=1` builds the personal index module `modules/index/index.so` and `test-index` against system SQLite (Fedora `sqlite-devel`).
+Submodules (`git submodule update --init --recursive`): `deps/yaml-glib` (`make lib`), `deps/htmx-glib` (`make static`, daemon only), `deps/crispy` (`make lib`), `deps/libre-query-language` (LQL, pinned to a release, ≥0.9 for `get_extra_time_ms`; `make lib` only; whole-archive into `libresearch-1.0.so`), `deps/ai-glib` (`make static`, only with `AI=1`, one private `libresearch-ai-glib.so` linked into `ai.so`, `decide.so`, `research.so`, `test-ai` and `test-research`; needs `libdex-devel gstreamer1-devel gstreamer1-plugins-base-devel`). Archives build once when missing; `make deps` forces a rebuild after a submodule bump. `INDEX=1` builds the personal index module `modules/index/index.so` and `test-index` against system SQLite (Fedora `sqlite-devel`).
 
 ## Targets
 
 | Target | Effect |
 |---|---|
 | `make` / `make all` | library (.a/.so/.pc), `libresearch`, `libresearchd`, modules |
-| `make tests` | build + run the hermetic suite (11 suites; logs in `build/<type>/tests/*.log`) |
+| `make tests` | build + run the hermetic suite (13 suites; +`test-ai`, `test-research` with `AI=1`, +`test-index` with `INDEX=1`; logs in `build/<type>/tests/*.log`) |
 | `make DEBUG=1 SANITIZE=1 tests` | ASan + UBSan run |
 | `make test-valgrind` | valgrind run |
 | `make test-live` | opt-in live engine check (network) |

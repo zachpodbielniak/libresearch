@@ -44,6 +44,8 @@ Messages name file and key (`unknown key 'server.prot'`, `must be an integer bet
 | `requires module ... not installed/disabled`, `dependency cycle` | dependency problem |
 Plugin code edits need a restart.
 
+Research module: `unknown command 'research'` = not active; `the model answered with no text` = raise `modules.research.max_tokens`; time-limit errors = raise `modules.research.timeout` or use fewer `pages`; `research is busy` = `max_busy`. See [research.md](research.md).
+
 ## Web server
 
 | Symptom | Check |

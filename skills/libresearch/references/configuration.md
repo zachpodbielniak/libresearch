@@ -87,6 +87,7 @@ bangs:
 modules:
   infobox-hash: { enabled: true, uppercase: true }
   ai: { enabled: true, auto_summary: true }   # opt-in; needs `make AI=1`; see references/ai.md
+  research: { enabled: true, provider: ollama, model: gemma4:12b, pages: 6 }   # opt-in; `make AI=1`; references/research.md
 ```
 
 ## config.c
