@@ -561,6 +561,7 @@ on_answer_written(
 	g_autoptr(GTask) task = NULL;
 	g_autoptr(GError) error = NULL;
 	g_autofree gchar *text = NULL;
+	g_autofree gchar *tidy = NULL;
 	g_autofree gchar *checked = NULL;
 	g_autofree gboolean *cited = NULL;
 	guint i;
@@ -573,9 +574,11 @@ on_answer_written(
 		return;
 	}
 
-	/* the citation check, then the final answer replaces the stream */
+	/* tidy (no narration, no repeated sources list), the citation check,
+	 * then the final answer replaces the stream */
+	tidy = lrs_ai_tidy_answer(text, TRUE);
 	cited = g_new0(gboolean, MAX(self->sources->len, 1));
-	checked = lrs_research_check_citations(text, self->sources->len, cited, &self->dropped);
+	checked = lrs_research_check_citations(tidy, self->sources->len, cited, &self->dropped);
 	g_string_assign(self->answer, checked);
 	for (i = 0; i < self->sources->len; i++)
 		((LrsResearchSource *)g_ptr_array_index(self->sources, i))->cited = cited[i];
@@ -975,9 +978,11 @@ on_follow_up_written(
 		g_task_return_error(task, g_steal_pointer(&error));
 		return;
 	}
-	/* the same citation check as the answer, against the same sources */
+	/* the same tidying and citation check as the answer, against the
+	 * same sources */
 	{
-		g_autofree gchar *checked = lrs_research_check_citations(text, self->sources->len, NULL,
+		g_autofree gchar *tidy = lrs_ai_tidy_answer(text, TRUE);
+		g_autofree gchar *checked = lrs_research_check_citations(tidy, self->sources->len, NULL,
 		                                                         &follow_up->dropped);
 
 		g_string_assign(follow_up->answer, checked);

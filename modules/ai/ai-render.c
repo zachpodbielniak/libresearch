@@ -310,7 +310,9 @@ lrs_ai_research_system_prompt(void)
 	"answer in two or three sentences, then give the details under short headings. Cite "
 	"every factual statement with the numbers of the pages that support it, as [1], [2], "
 	"right after the statement. Where pages disagree, say so and cite each side. End with a "
-	"short \"Gaps\" section naming what the pages do not answer. Never invent a source, a "
+	"short \"Gaps\" section naming what the pages do not answer. Do not list the sources at "
+	"the end: the page shows them. Do not say what you are about to do; begin with the "
+	"answer itself. Never invent a source, a "
 	"URL or a quotation. You have no tools; do not try to open files, run commands or browse.";
 }
 

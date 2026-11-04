@@ -3,13 +3,13 @@
 #+authors: Zach Podbielniak
 #+categories: libresearch documentation
 #+created: 2026-10-28T00:00:00-04:00
-#+updated: 2026-11-04T00:00:00-05:00
-#+version: 0.9.1
+#+updated: 2026-11-04T12:00:00-05:00
+#+version: 0.9.2
 
 * Overview
 The =ai= module adds an *AI summary* panel to the results page. It sends the top results (and the readable text of the first few pages) to a language model through [[https://git.podbielniak.com/zachpodbielniak/ai-glib][ai-glib]], shows the answer with numbered citations that link to the results, and lets you ask follow-up questions about them.
 
-Beside the summary it offers *deep research*: it reads the pages the [[file:decide.org][decide]] module rated relevant (or the top pages when decide is not running) in full, and the model writes a longer, structured answer that cites every statement.
+Beside the summary it offers *deep research*: it reads the pages the [[file:decide.org][decide]] module rated relevant (or the top pages when decide is not running) in full, and the model writes a longer, structured answer that cites every statement. Every answer is tidied when it is complete: paragraphs at the start in which the model says what it is about to do, and a closing list of sources the panel already shows, are removed (see [[file:research.org::*Tidying and the citation check][Tidying and the citation check]]).
 
 It is a loadable module, off twice over:
 - it is only *built* with =make AI=1=, and

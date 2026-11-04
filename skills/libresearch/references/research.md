@@ -134,6 +134,7 @@ Plus `saved.research_min_interval` (21600). Validate with `libresearch config ch
 
 - Sources: relevance-ordered with decide; otherwise on-topic first (not a site's front page, shares a ≥4-letter word with the question). No duplicate URLs, ≤`max_per_domain` per host, http(s) only.
 - Reading: personal index copy if fresh (`from_index`), else the SSRF-guarded fetch; unreadable pages fall back to the snippet (`read: false`).
+- Tidying (before the check, also on follow-ups and ai panel answers): leading narration paragraphs (short, uncited, opening "I'll", "Let me", "Sure"…) and a closing `Sources:`/`## References` list of URLs or list items are removed; a single-paragraph answer is never emptied. The built-in prompt also tells the model not to do either.
 - Citation check: `[1, 3]` → `[1][3]`; citations of nonexistent sources removed and counted (`dropped_citations`); `cited` per source. It does not verify that a page supports the sentence: when it matters, `fetch` the cited page and check.
 - Confidential engines (tokens, `confidential: true`) end the run before the provider sees anything.
 

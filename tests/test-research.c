@@ -5,6 +5,7 @@
 #include "web-app.h"
 #include "research-run.h"
 #include "research-render.h"
+#include "ai-setup.h"
 
 #include <errno.h>
 #include <glib/gstdio.h>
@@ -26,6 +27,49 @@
 /* ------------------------------------------------------------------------ */
 /* The pieces                                                               */
 /* ------------------------------------------------------------------------ */
+
+/* Tidying: the model's narration and a repeated sources list go, the
+ * answer stays; nothing is removed that would leave the answer empty. */
+static void
+test_tidy(void)
+{
+	static const struct {
+		const gchar *in;
+		gboolean     drop_sources;
+		const gchar *out;
+	} cases[] = {
+		/* the screenshot case: narration first, a "Sources:" line last */
+		{ "I'll check the GObject implementation so the rules match the code.\n\n"
+		  "- A toggle ref is one strong ref [1][3].\n- Drop it with remove [5].\n\n"
+		  "Sources: [1] https://a.example/x [3] https://b.example/y [5] https://c.example/z\n",
+		  TRUE, "- A toggle ref is one strong ref [1][3].\n- Drop it with remove [5]." },
+		/* two narration paragraphs, a heading and a list of sources */
+		{ "Let me look at the pages.\n\nOkay, I have what I need.\n\nThe answer [1].\n\n"
+		  "## Sources\n\n1. Title - https://a.example/\n2. Other - https://b.example/\n",
+		  TRUE, "The answer [1]." },
+		/* kept with drop_sources FALSE */
+		{ "Sure, here it is.\n\nThe answer [1].\n\n**Sources:**\n- https://a.example/\n", FALSE,
+		  "The answer [1].\n\n**Sources:**\n- https://a.example/" },
+		/* a "Sources" heading followed by prose is a section, not a list */
+		{ "The answer [1].\n\n## Sources disagree\n\nPage one says yes [1], two says no [2].", TRUE,
+		  "The answer [1].\n\n## Sources disagree\n\nPage one says yes [1], two says no [2]." },
+		/* an opener that cites something is the answer */
+		{ "I'm told by the docs that it works [1].\n\nMore [2].", TRUE,
+		  "I'm told by the docs that it works [1].\n\nMore [2]." },
+		/* a lone paragraph is never removed */
+		{ "I'll check the docs.", TRUE, "I'll check the docs." },
+		/* a sources list with no cited answer before it stays */
+		{ "Sources:\n- https://a.example/\n", TRUE, "Sources:\n- https://a.example/" },
+		{ NULL, TRUE, "" },
+	};
+	guint i;
+
+	for (i = 0; i < G_N_ELEMENTS(cases); i++) {
+		g_autofree gchar *tidy = lrs_ai_tidy_answer(cases[i].in, cases[i].drop_sources);
+
+		g_assert_cmpstr(tidy, ==, cases[i].out);
+	}
+}
 
 /* Citations: groups split, out-of-range numbers dropped and counted. */
 static void
@@ -1034,6 +1078,7 @@ main(
 	/* refusals and failed page reads are logged by design */
 	lrs_test_allow_warnings();
 	g_test_add_func("/research/citations", test_citations);
+	g_test_add_func("/research/tidy", test_tidy);
 	g_test_add_func("/research/parse-queries", test_parse_queries);
 	g_test_add_func("/research/pick-sources", test_pick_sources);
 	g_test_add_func("/research/formats", test_formats);

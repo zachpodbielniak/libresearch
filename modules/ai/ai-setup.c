@@ -432,6 +432,170 @@ lrs_ai_answer_finish(
 }
 
 /* ------------------------------------------------------------------------ */
+/* Tidying an answer                                                        */
+/* ------------------------------------------------------------------------ */
+
+/* How a model announces what it is about to do. */
+static const gchar * const narration_openers[] = {
+	"i'll ", "i will ", "i'm going to ", "i am going to ", "i need to ", "i'm ", "i am ",
+	"let me ", "let's ", "first, i ", "first i ", "now i ", "next, i ", "next i ",
+	"okay", "ok,", "ok.", "alright", "sure", "certainly", "great,", NULL
+};
+
+/* TRUE when the paragraph [start, end) has a "[n]" citation in it. */
+static gboolean
+has_citation(
+	const gchar  *start,
+	const gchar  *end
+){
+	const gchar *p;
+
+	for (p = start; p + 2 < end; p++)
+		if (p[0] == '[' && g_ascii_isdigit(p[1]))
+			return TRUE;
+	return FALSE;
+}
+
+/* TRUE when the paragraph [start, end) is the model talking about its own
+ * next steps: it opens like narration, is short, is plain prose (not a
+ * heading, list or code) and cites nothing. */
+static gboolean
+is_narration(
+	const gchar  *start,
+	const gchar  *end
+){
+	g_autofree gchar *head = NULL;
+	guint i;
+
+	if (end - start > 400 || has_citation(start, end))
+		return FALSE;
+	if (*start == '#' || *start == '-' || *start == '*' || *start == '>' || *start == '`' ||
+	    *start == '|' || g_ascii_isdigit(*start))
+		return FALSE;
+	head = g_ascii_strdown(start, MIN(end - start, 32));
+	for (i = 0; narration_openers[i] != NULL; i++)
+		if (g_str_has_prefix(head, narration_openers[i]))
+			return TRUE;
+	return FALSE;
+}
+
+/* TRUE when @line (no newline) heads a list of sources: "Sources:",
+ * "**Sources**", "## References", "Citations -" and the like. */
+static gboolean
+is_sources_heading(
+	const gchar  *line,
+	gsize         len
+){
+	static const gchar * const words[] = { "sources", "references", "citations", "works cited", NULL };
+	g_autofree gchar *low = g_ascii_strdown(line, (gssize)len);
+	const gchar *p = low;
+	guint i;
+
+	while (*p == '#' || *p == '*' || *p == '_' || *p == ' ' || *p == '\t')
+		p++;
+	for (i = 0; words[i] != NULL; i++) {
+		gsize n = strlen(words[i]);
+
+		if (strncmp(p, words[i], n) != 0)
+			continue;
+		p += n;
+		while (*p == '*' || *p == '_' || *p == ' ' || *p == ':' || *p == '-')
+			p++;
+		/* the heading alone, or the list on the same line */
+		return *p == '\0' || *p == '[' || g_str_has_prefix(p, "http") || g_ascii_isdigit(*p);
+	}
+	return FALSE;
+}
+
+/* TRUE when @line (no newline) is an entry of a sources list: blank, a
+ * URL, a "[n]" or a list item. */
+static gboolean
+is_sources_entry(
+	const gchar  *line,
+	gsize         len
+){
+	g_autofree gchar *copy = g_strndup(line, len);
+	const gchar *p = g_strstrip(copy);
+
+	return *p == '\0' || strstr(p, "http://") != NULL || strstr(p, "https://") != NULL ||
+	       (p[0] == '[' && g_ascii_isdigit(p[1])) || g_str_has_prefix(p, "- ") ||
+	       g_str_has_prefix(p, "* ") || (g_ascii_isdigit(p[0]) && strchr(p, '.') != NULL);
+}
+
+/**
+ * lrs_ai_tidy_answer:
+ * @text: (nullable): the model's final answer
+ * @drop_sources: %TRUE to remove a list of sources at the end, for a page
+ *   that shows the sources itself
+ *
+ * Removes what an agent CLI writes around the answer: paragraphs at the
+ * start in which the model says what it is about to do ("I'll check the
+ * implementation first..."), and, with @drop_sources, a closing
+ * "Sources:" list that repeats the page's own sources. A narration
+ * paragraph is short, cites nothing and opens with a phrase such as
+ * "I'll", "Let me" or "Sure"; a closing list is a sources heading after
+ * which every line is a URL, a citation or a list item. When removing
+ * would leave nothing, @text comes back as it is.
+ *
+ * Returns: (transfer full): the tidied answer
+ */
+gchar *
+lrs_ai_tidy_answer(
+	const gchar  *text,
+	gboolean      drop_sources
+){
+	const gchar *start;
+	const gchar *end;
+	const gchar *line;
+
+	if (text == NULL)
+		return g_strdup("");
+	start = text;
+	end = text + strlen(text);
+
+	/* 1. leading narration, one paragraph at a time */
+	for (;;) {
+		const gchar *body = start;
+		const gchar *stop;
+		const gchar *next;
+
+		while (g_ascii_isspace(*body))
+			body++;
+		stop = strstr(body, "\n\n");
+		if (stop == NULL)
+			break; /* a single paragraph is the answer, whatever it says */
+		next = stop;
+		while (g_ascii_isspace(*next))
+			next++;
+		if (*next == '\0' || !is_narration(body, stop))
+			break;
+		start = next;
+	}
+
+	/* 2. a closing sources list: find its heading, check what follows */
+	if (drop_sources) {
+		const gchar *heading = NULL;
+
+		for (line = start; line < end;) {
+			const gchar *nl = memchr(line, '\n', (gsize)(end - line));
+			const gchar *stop = nl != NULL ? nl : end;
+
+			if (heading == NULL || !is_sources_entry(line, (gsize)(stop - line)))
+				heading = is_sources_heading(line, (gsize)(stop - line)) ? line : NULL;
+			line = nl != NULL ? nl + 1 : end;
+		}
+		if (heading != NULL && has_citation(start, heading))
+			end = heading;
+	}
+
+	while (end > start && g_ascii_isspace(end[-1]))
+		end--;
+	if (end == start)
+		return g_strdup(text);
+	return g_strndup(start, (gsize)(end - start));
+}
+
+/* ------------------------------------------------------------------------ */
 /* Reading a module's settings                                              */
 /* ------------------------------------------------------------------------ */
 

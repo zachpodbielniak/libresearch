@@ -3,8 +3,8 @@
 #+authors: Zach Podbielniak
 #+categories: libresearch documentation
 #+created: 2026-11-04T00:00:00-05:00
-#+updated: 2026-11-04T00:00:00-05:00
-#+version: 0.9.1
+#+updated: 2026-11-04T12:00:00-05:00
+#+version: 0.9.2
 
 * Overview
 Research mode answers a question from the web with every statement cited, like a hosted answer engine but running on your own machine with your own model. One /run/:
@@ -72,8 +72,13 @@ The model gets the question and the first eight results (title, URL, snippet) an
 ** Writing
 The model gets the question and the numbered sources: each source's title and URL, then its text (or "page not readable; search snippet only"). Its built-in instructions (=system_prompt= replaces them) ask for a direct answer first, short headings, a citation after every factual statement, disagreements called out with both sides cited, and a closing "Gaps" section; never an invented source, URL or quotation. A streaming provider's answer appears on the web page as it is written.
 
-** Citations and the check
-Citations are =[n]= and groups such as =[1, 3]=. When the answer is complete:
+** Tidying and the citation check
+When the answer is complete it is tidied first. Agent CLIs (grok-build, claude-code and others) tend to narrate, and some models repeat the sources even though the page lists them, so:
+- paragraphs at the start in which the model says what it is about to do ("I'll check the implementation so the rules match the code.", "Let me look at the pages.") are removed. Such a paragraph is short, cites nothing, is plain prose and opens with a phrase such as /I'll/, /I will/, /I'm going to/, /Let me/, /Okay/ or /Sure/. A paragraph that cites a source is the answer and stays, and an answer of one paragraph is never removed;
+- a closing list of sources is removed: a line such as =Sources:=, =**Sources**= or =## References= after which every line is a URL, a citation or a list item. A heading followed by prose ("Sources disagree") is a section of the answer and stays.
+The built-in instructions also ask the model not to do either, so the tidying is the safety net for models that do it anyway. While the answer streams, its narration shows; the final answer replaces the stream without it. The ai module's summary and deep research panel and the follow-up answers are tidied the same way.
+
+Then the citations are checked. Citations are =[n]= and groups such as =[1, 3]=:
 - groups become separate citations (=[1][3]=), which every renderer links;
 - a citation of a source that does not exist (=[9]= with eight sources, =[0]=) is removed and counted (=dropped_citations=; the page says "1 citation removed");
 - each source is marked =cited= or not; uncited sources are still listed (the model read them).
@@ -114,7 +119,7 @@ Unknown keys are refused when the module is configured, as are =pages= above =ma
 Elsewhere: =saved.research_min_interval= (21600 seconds) is how long a saved research query's feed serves its last answer before it researches again (see [[*Saved queries and feeds][Saved queries and feeds]]).
 
 * Follow-up questions
-Once an answer is written, the web page offers a question box under it: *Ask a follow-up about these sources*. A follow-up does not search again. The model gets the whole conversation, which is the numbered sources with their text, the answer, any earlier follow-ups and then the new question, under the same instructions. It therefore answers from the same pages and cites them the same way. Its answer streams into the page under the question, and the citation check runs on it too: a citation of a source that does not exist is removed.
+Once an answer is written, the web page offers a question box under it: *Ask a follow-up about these sources*. A follow-up does not search again. The model gets the whole conversation, which is the numbered sources with their text, the answer, any earlier follow-ups and then the new question, under the same instructions. It therefore answers from the same pages and cites them the same way. Its answer streams into the page under the question, and the tidying and the citation check run on it too: narration is removed, and so is a citation of a source that does not exist.
 - One follow-up at a time; up to =max_turns= (20) per run, then the box gives way to a note. =max_turns: 0= turns follow-ups off.
 - Each counts against =per_minute= (per client) and =max_busy= (in total), like a run.
 - Follow-ups live with the web run (=ttl=, =max_runs=). Exports include them: org and Markdown as =Follow-up: QUESTION= sections after the sources, JSON and YAML in =followups[]= (=question=, =answer=, =dropped_citations=), and LQL-shaped exports as rows of =kind= ="followup"= (the question in =title=, the answer in =text=).
@@ -452,4 +457,4 @@ Like every AI module, research refuses to activate on a =server.public= instance
 | a feed does not change                                | =saved.research_min_interval= has not passed               |
 
 * Testing
-=make AI=1 tests= runs =test-research= hermetically: a fixture engine, a fixture article, a missing page, and ai-glib's Ollama client pointed at a fixture =/api/chat= whose canned answer serves both the planner (a JSON array) and the writer (citations including a nonexistent =[9]=). It covers the citation check, the planner parser, source picking, every format, refusals, the documented config block, the API, the LQL command and =/query=, deep runs, a model that answers with no text, confidential engines, the web flow with export, feeds and their rerun interval, the ai panel handoff, Wayback copies of dead pages (and =archive_fallback: false=), follow-up questions (the conversation sent, the limit, exports), =local_only= refusals (hosted APIs, a public Ollama, cloud models, and on the ai module), and (with =INDEX=1=) reading from the personal index. =test-cli= covers the command's help, formats and refusal. =test-emacs= extracts the elisp block of [[*Emacs and cmacs][Emacs and cmacs]], byte-compiles it with warnings as errors and runs its ERT tests (=tests/emacs/=) against fake programs; it needs no AI build and is skipped without =emacs=.
+=make AI=1 tests= runs =test-research= hermetically: a fixture engine, a fixture article, a missing page, and ai-glib's Ollama client pointed at a fixture =/api/chat= whose canned answer serves both the planner (a JSON array) and the writer (citations including a nonexistent =[9]=). It covers the tidying of narration and repeated sources lists, the citation check, the planner parser, source picking, every format, refusals, the documented config block, the API, the LQL command and =/query=, deep runs, a model that answers with no text, confidential engines, the web flow with export, feeds and their rerun interval, the ai panel handoff, Wayback copies of dead pages (and =archive_fallback: false=), follow-up questions (the conversation sent, the limit, exports), =local_only= refusals (hosted APIs, a public Ollama, cloud models, and on the ai module), and (with =INDEX=1=) reading from the personal index. =test-cli= covers the command's help, formats and refusal. =test-emacs= extracts the elisp block of [[*Emacs and cmacs][Emacs and cmacs]], byte-compiles it with warnings as errors and runs its ERT tests (=tests/emacs/=) against fake programs; it needs no AI build and is skipped without =emacs=.
