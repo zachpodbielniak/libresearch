@@ -54,6 +54,13 @@ lrs_index_store_has(
 	const gchar    *uri
 );
 
+LrsExtractResult *
+lrs_index_store_get(
+	LrsIndexStore  *self,
+	const gchar    *uri,
+	gint64          max_age_seconds
+);
+
 GPtrArray *
 lrs_index_store_search(
 	LrsIndexStore  *self,

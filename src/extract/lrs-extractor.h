@@ -48,6 +48,11 @@ GType lrs_extract_result_get_type(void) G_GNUC_CONST;
 #define LRS_TYPE_EXTRACT_RESULT (lrs_extract_result_get_type())
 
 LrsExtractResult *
+lrs_extract_result_new(
+	const gchar  *url
+);
+
+LrsExtractResult *
 lrs_extract_result_ref(
 	LrsExtractResult  *self
 );

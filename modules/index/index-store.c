@@ -295,6 +295,49 @@ lrs_index_store_has(
 }
 
 /**
+ * lrs_index_store_get:
+ * @self: the store
+ * @uri: a page's URL
+ * @max_age_seconds: the oldest copy accepted, by its last update; 0 for
+ *   any age
+ *
+ * One indexed page by its URL, as an #LrsExtractResult (url, title,
+ * description, text), so a page read before need not be fetched again.
+ *
+ * Returns: (transfer full) (nullable): the page, %NULL when it is not
+ *   indexed, has no text, or is older than @max_age_seconds
+ */
+LrsExtractResult *
+lrs_index_store_get(
+	LrsIndexStore  *self,
+	const gchar    *uri,
+	gint64          max_age_seconds
+){
+	sqlite3_stmt *stmt = NULL;
+	LrsExtractResult *page = NULL;
+
+	g_return_val_if_fail(LRS_INDEX_IS_STORE(self), NULL);
+	if (uri == NULL || sqlite3_prepare_v2(self->db,
+	                                      "SELECT title, description, body FROM documents"
+	                                      " WHERE uri = ?1 AND body <> '' AND (?2 = 0 OR updated_at >= ?3)",
+	                                      -1, &stmt, NULL) != SQLITE_OK)
+		return NULL;
+	sqlite3_bind_text(stmt, 1, uri, -1, SQLITE_TRANSIENT);
+	sqlite3_bind_int64(stmt, 2, max_age_seconds);
+	sqlite3_bind_int64(stmt, 3, g_get_real_time() / G_USEC_PER_SEC - max_age_seconds);
+	if (sqlite3_step(stmt) == SQLITE_ROW) {
+		/* the same shape a fetch gives, minus what the index does not keep */
+		page = lrs_extract_result_new(uri);
+		page->title = g_strdup((const gchar *)sqlite3_column_text(stmt, 0));
+		page->description = g_strdup((const gchar *)sqlite3_column_text(stmt, 1));
+		page->text = g_strdup((const gchar *)sqlite3_column_text(stmt, 2));
+		page->length = g_utf8_strlen(page->text, -1);
+	}
+	sqlite3_finalize(stmt);
+	return page;
+}
+
+/**
  * lrs_index_store_match_query:
  * @text: a search query as typed
  *

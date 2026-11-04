@@ -42,6 +42,27 @@ static const gchar * const blocks[] = {
 };
 
 /**
+ * lrs_extract_result_new:
+ * @url: (nullable): the page's URL
+ *
+ * An empty page, for hosts and modules that read a page from somewhere
+ * other than the network (the personal index). Fill its public fields
+ * directly; they are freed with the result.
+ *
+ * Returns: (transfer full): a new #LrsExtractResult
+ */
+LrsExtractResult *
+lrs_extract_result_new(
+	const gchar  *url
+){
+	LrsExtractResult *result = g_new0(LrsExtractResult, 1);
+
+	result->ref_count = 1;
+	result->url = g_strdup(url);
+	return result;
+}
+
+/**
  * lrs_extract_result_ref:
  * @self: a #LrsExtractResult
  *
@@ -269,9 +290,7 @@ lrs_extractor_extract(
 		return NULL;
 	}
 
-	result = g_new0(LrsExtractResult, 1);
-	result->ref_count = 1;
-	result->url = g_strdup(url);
+	result = lrs_extract_result_new(url);
 	result->content_type = g_strdup(content_type);
 	data = g_bytes_get_data(body, &length);
 	charset = charset_from_type(content_type);
