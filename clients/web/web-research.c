@@ -18,7 +18,7 @@
  *   /api/v1/research   ?q= &pages=N &deep=1 &format=json|yaml|org|
  *                      markdown|text, plus the usual search parameters
  *                      (category, engines, lang, ...): runs the LQL
- *                      `research "q", pages: N, deep: true` and answers
+ *                      `research "q", pages: N, deep: TRUE` and answers
  *                      the "libresearch.research/1" document (or the
  *                      format asked for). Rate limited like /api/v1/query.
  *

@@ -8,7 +8,7 @@
 
 /*
  * The research module (an opt-in AI module) answers the LQL command
- * `research "question", pages: N, deep: true` with one table: an answer
+ * `research "question", pages: N, deep: TRUE` with one table: an answer
  * row (kind "answer") and one row per numbered source (kind "source"); the
  * columns are listed in modules/research/research-render.c. The core
  * knows that shape, not the module, so the CLI, the REST API, the /query
@@ -211,7 +211,7 @@ lrs_lql_research_build_query(
 	if (pages > 0)
 		g_string_append_printf(out, ", pages: %d", pages);
 	if (deep)
-		g_string_append(out, ", deep: true");
+		g_string_append(out, ", deep: TRUE");
 	return g_string_free(out, FALSE);
 }
 
@@ -524,9 +524,10 @@ markdown_to_org(
 			g_string_append_printf(out, "%s\n", line);
 			continue;
 		}
-		/* "## Heading" under "* Answer" becomes "** Heading" */
+		/* "## Heading" under "* Answer" becomes "** Heading"; "#" too, so
+		 * no heading of the answer climbs beside "* Answer" */
 		if (hashes > 0 && hashes <= 6 && line[hashes] == ' ') {
-			g_string_append_len(out, "******", (gssize)MIN(hashes + 1, 6));
+			g_string_append_len(out, "******", (gssize)MAX(hashes, 2));
 			g_string_append_c(out, ' ');
 			org_inline(out, line + hashes + 1, table);
 			g_string_append_c(out, '\n');

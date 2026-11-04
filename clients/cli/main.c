@@ -207,7 +207,7 @@ static const Command commands[] = {
 	  "  libresearch research -f markdown 'best practices for GTest fixtures'\n"
 	  "  libresearch research --json -C code 'yaml parsers in C' | yq '.sources[].url'\n"
 	  "  libresearch --server http://127.0.0.1:8087 research 'what is LQL'\n"
-	  "  libresearch query 'research \"rust async runtimes\", deep: true | filter kind == \"source\" | fields n, url, cited'\n" },
+	  "  libresearch query 'research \"rust async runtimes\", deep: TRUE | filter kind == \"source\" | fields n, url, cited'\n" },
 	{ "fetch", "URL", "Fetch a page and print its readable text (SSRF-guarded)", FALSE, TRUE,
 	  "  libresearch fetch https://docs.gtk.org/gobject/concepts.html\n"
 	  "  libresearch fetch --json -m 4000 https://example.org/article\n"
@@ -2231,6 +2231,11 @@ main(
 		return EXIT_USAGE;
 	}
 
+	if (opt.format != NULL && g_strcmp0(command->name, "research") != 0 &&
+	    !lrs_output_format_from_string(opt.format, &output_format)) {
+		g_printerr("libresearch: format '%s' is only for research\n", opt.format);
+		return EXIT_USAGE;
+	}
 	if (g_strcmp0(command->name, "search") == 0 || g_strcmp0(command->name, "infobox") == 0) {
 		g_autofree gchar *text = join_args(argc, argv, 2);
 
@@ -2240,11 +2245,6 @@ main(
 		g_autofree gchar *text = join_args(argc, argv, 2);
 
 		return cmd_query(text, NULL);
-	}
-	if (opt.format != NULL && g_strcmp0(command->name, "research") != 0 &&
-	    !lrs_output_format_from_string(opt.format, &output_format)) {
-		g_printerr("libresearch: format '%s' is only for research\n", opt.format);
-		return EXIT_USAGE;
 	}
 	if (g_strcmp0(command->name, "research") == 0) {
 		g_autofree gchar *text = join_args(argc, argv, 2);

@@ -154,6 +154,32 @@ test_meta(void)
 	g_assert_cmpint(run(NULL, NULL, "search", NULL), ==, 2);
 }
 
+/* research: its help and options, its formats, and a clear refusal when
+ * the module is not loaded (this binary may be built without AI=1). */
+static void
+test_research(
+	Fixture        *f,
+	gconstpointer   data
+){
+	g_autofree gchar *help = NULL;
+	g_autofree gchar *err = NULL;
+	g_autofree gchar *usage = NULL;
+	g_autofree gchar *format = NULL;
+
+	(void)data;
+	g_assert_cmpint(run(&help, NULL, "research", "--help", NULL), ==, 0);
+	g_assert_nonnull(strstr(help, "--deep"));
+	g_assert_nonnull(strstr(help, "--pages"));
+	g_assert_nonnull(strstr(help, "libresearch research -f org"));
+	g_assert_cmpint(run(NULL, &usage, "-c", f->config, "research", NULL), ==, 2);
+	g_assert_nonnull(strstr(usage, "needs a question"));
+	/* org, markdown and text are research's formats only */
+	g_assert_cmpint(run(NULL, &format, "-c", f->config, "search", "-f", "org", "x", NULL), ==, 2);
+	g_assert_nonnull(strstr(format, "only for research"));
+	g_assert_cmpint(run(NULL, &err, "-c", f->config, "research", "-f", "org", "what is x", NULL), ==, 4);
+	g_assert_nonnull(strstr(err, "research module is not"));
+}
+
 static void
 test_config_commands(void)
 {
@@ -655,5 +681,6 @@ main(
 	g_test_add("/cli/server-mode", Fixture, NULL, fixture_setup, test_server_mode, fixture_teardown);
 	g_test_add("/cli/query", Fixture, NULL, fixture_setup, test_query, fixture_teardown);
 	g_test_add("/cli/saved", Fixture, NULL, fixture_setup, test_saved, fixture_teardown);
+	g_test_add("/cli/research", Fixture, NULL, fixture_setup, test_research, fixture_teardown);
 	return g_test_run();
 }

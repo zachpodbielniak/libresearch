@@ -17,7 +17,7 @@
  * cites every statement as [n]. See research-run.c for one run.
  *
  * It brings:
- *   - the LQL source command `research "question", pages: N, deep: true`
+ *   - the LQL source command `research "question", pages: N, deep: TRUE`
  *     (an LqlSourceProvider), whose table the CLI (`libresearch
  *     research`), /api/v1/research, /query and saved-query feeds present
  *   - /x/research/{start,poll,export}, the fragments of the /research page
@@ -318,7 +318,7 @@ on_run_over(
 }
 
 /* ------------------------------------------------------------------------ */
-/* The LQL command: research "question", pages: N, deep: true               */
+/* The LQL command: research "question", pages: N, deep: TRUE               */
 /* ------------------------------------------------------------------------ */
 
 #define RESEARCH_TYPE_SOURCE (research_source_get_type())
@@ -374,7 +374,59 @@ source_get_parameters(
 	                                       "pages read (up to modules.research.max_pages)"));
 	g_ptr_array_add(params, lql_column_new("deep", LQL_VALUE_TYPE_BOOLEAN,
 	                                       "also run follow-up searches the model writes"));
+	g_ptr_array_add(params, lql_column_new("engines", LQL_VALUE_TYPE_ARRAY,
+	                                       "only these engines' results, as for search"));
 	return params;
+}
+
+/*
+ * The searches' base: the run's (the request's parameters and the
+ * visitor's preferences), with the engines parameter when given: an
+ * Array of Strings or one comma-separated String, as for search.
+ */
+static LrsQuery *
+request_base(
+	LqlFetchRequest  *request,
+	LqlExecutor      *executor,
+	GError          **error
+){
+	LrsQuery *run_base = lrs_lql_executor_get_base(executor);
+	LqlValue *engines = lql_fetch_request_get_param(request, "engines");
+	g_autoptr(LrsQuery) base = run_base != NULL ? lrs_query_copy(run_base) : lrs_query_new("");
+	g_autoptr(GStrvBuilder) builder = g_strv_builder_new();
+	g_auto(GStrv) ids = NULL;
+
+	if (engines == NULL || lql_value_is_null(engines))
+		return g_steal_pointer(&base);
+	if (lql_value_get_value_type(engines) == LQL_VALUE_TYPE_STRING) {
+		g_auto(GStrv) parts = g_strsplit(lql_value_get_string(engines), ",", -1);
+		guint i;
+
+		for (i = 0; parts[i] != NULL; i++)
+			if (g_strstrip(parts[i])[0] != '\0')
+				g_strv_builder_add(builder, parts[i]);
+	} else if (lql_value_get_value_type(engines) == LQL_VALUE_TYPE_ARRAY) {
+		GPtrArray *items = lql_value_get_array(engines);
+		guint i;
+
+		for (i = 0; i < items->len; i++) {
+			LqlValue *item = g_ptr_array_index(items, i);
+
+			if (lql_value_get_value_type(item) != LQL_VALUE_TYPE_STRING) {
+				g_set_error_literal(error, LQL_ERROR, LQL_ERROR_EVALUATION,
+				                    "research: engines must be Strings");
+				return NULL;
+			}
+			g_strv_builder_add(builder, lql_value_get_string(item));
+		}
+	} else {
+		g_set_error_literal(error, LQL_ERROR, LQL_ERROR_EVALUATION,
+		                    "research: engines must be an Array of Strings or a String");
+		return NULL;
+	}
+	ids = g_strv_builder_end(builder);
+	lrs_query_set_engines(base, (const gchar * const *)ids);
+	return g_steal_pointer(&base);
 }
 
 /* deep: the parameter, or the module's default. */
@@ -437,6 +489,7 @@ source_fetch_async(
 	LqlValue *pages = lql_fetch_request_get_param(request, "pages");
 	g_autoptr(GError) error = NULL;
 	g_autoptr(LrsResearchRun) run = NULL;
+	g_autoptr(LrsQuery) base = NULL;
 	gint64 n = 0;
 
 	g_task_set_source_tag(task, source_fetch_async);
@@ -463,8 +516,14 @@ source_fetch_async(
 		g_object_unref(task);
 		return;
 	}
+	base = request_base(request, executor, &error);
+	if (base == NULL) {
+		g_task_return_error(task, g_steal_pointer(&error));
+		g_object_unref(task);
+		return;
+	}
 	run = start_run(self->module, lql_value_get_string(lql_fetch_request_get_arg(request, 0)),
-	                lrs_lql_executor_get_base(executor), lrs_lql_executor_get_lens(executor), n,
+	                base, lrs_lql_executor_get_lens(executor), n,
 	                request_deep(self, request), cancellable, on_lql_run_done, task, &error);
 	if (run == NULL) {
 		g_task_return_new_error(task, LQL_ERROR, LQL_ERROR_SOURCE, "research: %s", error->message);
@@ -631,6 +690,12 @@ dispatch(
 		base = lrs_query_new(question);
 		if (category != NULL && lrs_category_from_string(category, &cat))
 			base->category = cat;
+		/* engines=a,b: only those engines, as on /search */
+		if (lrs_web_request_get_param(request, "engines") != NULL) {
+			g_auto(GStrv) ids = g_strsplit(lrs_web_request_get_param(request, "engines"), ",", -1);
+
+			lrs_query_set_engines(base, (const gchar * const *)ids);
+		}
 		web = g_new0(WebRun, 1);
 		web->cancellable = g_cancellable_new();
 		run = start_run(self, question, base, lrs_context_get_lens(self->context), 0,

@@ -249,24 +249,25 @@ lrs_research_parse_queries(
 	if (text == NULL)
 		return out;
 
-	/* a JSON array, as asked */
+	/* a JSON array, as asked: the first "[" to the first "]" that closes
+	 * a valid array (the model may write more brackets after it) */
 	start = strchr(text, '[');
-	end = strrchr(text, ']');
-	if (start != NULL && end != NULL && end > start) {
+	for (end = start != NULL ? strchr(start, ']') : NULL; end != NULL && raw->len == 0; end = strchr(end + 1, ']')) {
 		g_autoptr(JsonParser) parser = json_parser_new();
 		g_autofree gchar *json = g_strndup(start, (gsize)(end - start + 1));
+		JsonArray *array;
 
-		if (json_parser_load_from_data(parser, json, -1, NULL) &&
-		    JSON_NODE_HOLDS_ARRAY(json_parser_get_root(parser))) {
-			JsonArray *array = json_node_get_array(json_parser_get_root(parser));
+		if (!json_parser_load_from_data(parser, json, -1, NULL) ||
+		    !JSON_NODE_HOLDS_ARRAY(json_parser_get_root(parser)))
+			continue;
+		array = json_node_get_array(json_parser_get_root(parser));
+		for (i = 0; i < json_array_get_length(array); i++) {
+			JsonNode *item = json_array_get_element(array, i);
 
-			for (i = 0; i < json_array_get_length(array); i++) {
-				JsonNode *item = json_array_get_element(array, i);
-
-				if (JSON_NODE_HOLDS_VALUE(item) && json_node_get_value_type(item) == G_TYPE_STRING)
-					g_ptr_array_add(raw, g_strdup(json_node_get_string(item)));
-			}
+			if (JSON_NODE_HOLDS_VALUE(item) && json_node_get_value_type(item) == G_TYPE_STRING)
+				g_ptr_array_add(raw, g_strdup(json_node_get_string(item)));
 		}
+		break;
 	}
 
 	/* otherwise one search per line */
