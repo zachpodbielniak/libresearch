@@ -3,8 +3,8 @@
 #+authors: Zach Podbielniak
 #+categories: libresearch documentation
 #+created: 2026-10-28T00:00:00-04:00
-#+updated: 2026-11-04T00:00:00-05:00
-#+version: 0.9.0
+#+updated: 2026-11-07T20:58:37-05:00
+#+version: 0.9.3
 
 * Overview
 =libresearch-1.0= is the whole engine: the CLI and the web server are thin clients of it. Include only =<libresearch.h>=, link with =pkg-config --cflags --libs libresearch-1.0=. Everything is GLib/GObject; asynchronous operations follow the GIO =_async= / =_finish= convention on the thread-default main context. Public symbols carry GObject-Introspection annotations; =make GIR=1 gir= builds =Libresearch-1.0.gir= / =.typelib=.
@@ -128,11 +128,13 @@ lrs_query_add_constraint(query, recent);
 | =lrs_constraint_matches_fields(c, url, title, snippet, published, extra, &known)= | the same on loose fields                 |
 | =lrs_constraint_to_string=, =lrs_constraint_kind_to_string= | the operator form (=-site:x=), the kind's name             |
 | =LrsQuery.constraints=, =lrs_query_add_constraint(query, c)= | the query's constraints (=NULL= when none)                  |
+| =lrs_query_extract_operators(query)=             | moves typed operators (=site:=, =-site:=, =filetype:=, =intitle:=, =inurl:=, =intext:=, =after:=, =before:=) out of the text into constraints; returns how many; leaves an operators-only text alone. The search service calls it after bangs |
 | =lrs_result_get_published_time(result, &usec)=   | the result's =published= parsed to a time, if it can be       |
 | =lrs_parse_published(text, now, &usec)=          | the date parser behind it: ISO 8601, RFC 2822, ="Oct 1, 2026"=, ="1 Oct 2026"=, ="3 days ago"= and ="yesterday"= (relative to =now=), UNIX seconds or milliseconds |
 | =lrs_engine_applies_constraint(engine, c)=       | whether the engine expresses =c= itself, so it may vouch for results that cannot decide; the =applies_constraint= vfunc of =LrsEngineClass= (default =FALSE=) |
 | =lrs_declarative_engine_render_query(engine, query)= | the text a YAML engine sends: the query text plus its rendered operators (={query_raw}=) |
 | =lrs_declarative_engine_approximates_time(engine, query)= | whether the engine narrows an AFTER constraint with its =time_range= parameter |
+| =lrs_declarative_engine_supports_time_range(engine, range)= | whether its =time_range= map has a value for =range=; when not, the search service notes "time range ... not applied" on the engine's =ok= status |
 | =lrs_declarative_engine_has_operators(engine)=   | whether its definition has an =operators:= block              |
 An engine written in C applies constraints by overriding =applies_constraint= and adding the operators to its request in =build_message=; the default (=FALSE=) is always correct, because the search service checks every result.
 

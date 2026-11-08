@@ -136,6 +136,11 @@ lrs_query_add_constraint(
 	LrsConstraint  *constraint
 );
 
+guint
+lrs_query_extract_operators(
+	LrsQuery  *self
+);
+
 gboolean
 lrs_query_validate(
 	const LrsQuery  *self,

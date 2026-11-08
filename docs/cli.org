@@ -3,8 +3,8 @@
 #+authors: Zach Podbielniak
 #+categories: libresearch documentation
 #+created: 2026-10-28T00:00:00-04:00
-#+updated: 2026-11-04T00:00:00-05:00
-#+version: 0.9.1
+#+updated: 2026-11-07T20:58:37-05:00
+#+version: 0.9.3
 
 * Overview
 =libresearch COMMAND [OPTIONS] [ARGS]=. Every command runs in-process by default, building the same engine stack =libresearchd= uses from the same configuration. With =--server URL= (or =LIBRESEARCH_SERVER=) it calls a running =libresearchd= instead and prints exactly what the local run would.
@@ -52,7 +52,7 @@ libresearch search 'gobject signals !'         # lucky: redirect is the first re
 | =-e, --engines IDS=   | only these engines (=libresearch engines= lists ids); names disabled engines too |
 | =-p, --page N=        | page 1..50                                           |
 | =-n, --limit N=       | at most N results (1..100)                           |
-| =-t, --time-range R=  | =any=, =day=, =week=, =month=, =year=               |
+| =-t, --time-range R=  | =any=, =day=, =week=, =month=, =year=; an engine without a date filter (no =time_range= map, e.g. =bing=) answers unfiltered and says so: a =~ bing: time range 'month' not applied ...= line in text output, the status =message= in JSON |
 | =-l, --lang TAG=      | e.g. =en-US=, =de-DE=                                |
 | =--safesearch LEVEL=  | =off=, =moderate=, =strict=                         |
 | =--no-cache=          | always ask the engines                               |
@@ -251,6 +251,8 @@ NO_COLOR=1 libresearch search emacs              # plain
 - The search document's =schema= member is =libresearch.search/1=; additions are backwards compatible, breaking changes bump the number.
 - =engines[]= reports every selected engine's outcome (=ok=, =empty=, =blocked=, =timeout=, =fetch-error=, =parse-mismatch=, =suspended=, =cancelled=), so callers can tell "no results" from "nothing answered".
 - =redirect= is set for bangs and lucky searches; no results are returned then.
+- An =ok= or =empty= engine may still carry a =message=: a note about the answer, such as a time range it could not apply. Text output prints these as =~ ENGINE: MESSAGE= lines after the results; =!= lines are engines that did not answer.
+- The text header shows the searched words, then the constraints typed operators became (=# "weekly" site:selfh.st (web, page 1): ...=); the JSON =query.q= is the searched words.
 
 * For LLM agents
 A dependable research loop:
@@ -260,7 +262,9 @@ A dependable research loop:
 3. Read them: =libresearch fetch --plain -m 6000 URL= (or =--json= to keep the metadata). Add =--archive= so dead links are read from the Wayback Machine, and cite the =archive_url= when it is set.
 4. Answer, citing the URLs you read.
 
-For narrowing and reshaping (only these sites, only recent, only well-starred repositories, counts per host), use LQL, and plan before running:
+Plain searches understand =site:=, =-site:=, =filetype:=, =intitle:=, =inurl:=, =intext:=, =after:YYYY-MM-DD= and =before:YYYY-MM-DD= in the text: they become constraints that every engine either sends or has checked locally (see "Operators typed in a plain search" in [[file:lql.org][lql.org]]). =-t= narrows only engines with a date filter; a =~= line names the ones that ignored it, so use =after:= when dates must hold.
+
+For anything beyond that (only well-starred repositories, OR groups, counts per host, reshaping), use LQL, and plan before running:
 1. =libresearch query --explain 'search "QUERY" | filter site("docs.gtk.org") and published >= now() - 30d'= shows which engines receive which operators and what is checked locally.
 2. =libresearch query -f jsonl 'search "QUERY" | filter ... | fields url, title, snippet'= runs it.
 3. Exit 2 means the query is wrong: read the caret excerpt on stderr and fix the text.

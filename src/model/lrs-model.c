@@ -141,6 +141,181 @@ lrs_query_add_constraint(
 	g_ptr_array_add(self->constraints, lrs_constraint_ref(constraint));
 }
 
+/*
+ * Splits query text into whitespace-separated tokens; a double quote
+ * opens a span in which whitespace does not split, so "a b" and
+ * intitle:"a b" each stay one token.
+ */
+static GPtrArray *
+split_operator_tokens(
+	const gchar  *text
+){
+	GPtrArray *tokens = g_ptr_array_new_with_free_func(g_free);
+	const gchar *p = text;
+
+	while (*p != '\0') {
+		const gchar *start;
+		gboolean quoted = FALSE;
+
+		while (*p != '\0' && g_ascii_isspace(*p))
+			p++;
+		if (*p == '\0')
+			break;
+		start = p;
+		while (*p != '\0' && (quoted || !g_ascii_isspace(*p))) {
+			if (*p == '"')
+				quoted = !quoted;
+			p++;
+		}
+		g_ptr_array_add(tokens, g_strndup(start, (gsize)(p - start)));
+	}
+	return tokens;
+}
+
+/*
+ * Turns one "key:value" token into a constraint, or returns NULL when it
+ * is ordinary text: an unknown key, an empty value, a stray quote, a
+ * site: with a path (a constraint is a host, so "site:github.com/x" is
+ * left to the engines) or an after:/before: that is not YYYY-MM-DD.
+ */
+static LrsConstraint *
+operator_token_constraint(
+	const gchar  *token
+){
+	static const struct { const gchar *key; LrsConstraintKind kind; } keys[] = {
+		{ "site", LRS_CONSTRAINT_SITE },
+		{ "filetype", LRS_CONSTRAINT_FILETYPE },
+		{ "ext", LRS_CONSTRAINT_FILETYPE },
+		{ "intitle", LRS_CONSTRAINT_INTITLE },
+		{ "inurl", LRS_CONSTRAINT_INURL },
+		{ "intext", LRS_CONSTRAINT_INTEXT },
+		{ "inbody", LRS_CONSTRAINT_INTEXT },
+		{ "after", LRS_CONSTRAINT_AFTER },
+		{ "before", LRS_CONSTRAINT_BEFORE }
+	};
+	g_autofree gchar *key = NULL;
+	g_autofree gchar *value = NULL;
+	const gchar *colon;
+	LrsConstraint *constraint;
+	gboolean negated;
+	gsize len;
+	guint i;
+
+	/* "-key:value" negates; a quoted token is a phrase, not an operator */
+	negated = token[0] == '-';
+	if (negated)
+		token++;
+	colon = strchr(token, ':');
+	if (token[0] == '"' || colon == NULL || colon == token)
+		return NULL;
+	key = g_ascii_strdown(token, (gssize)(colon - token));
+
+	/* the value, with one pair of surrounding quotes removed */
+	value = g_strdup(colon + 1);
+	len = strlen(value);
+	if (len >= 2 && value[0] == '"' && value[len - 1] == '"') {
+		memmove(value, value + 1, len - 2);
+		value[len - 2] = '\0';
+	}
+	if (value[0] == '\0' || strchr(value, '"') != NULL)
+		return NULL;
+
+	for (i = 0; i < G_N_ELEMENTS(keys); i++) {
+		if (strcmp(key, keys[i].key) == 0)
+			break;
+	}
+	if (i == G_N_ELEMENTS(keys))
+		return NULL;
+
+	switch (keys[i].kind) {
+	case LRS_CONSTRAINT_SITE:
+		if (strpbrk(value, "/:?#") != NULL || strchr(value, '.') == NULL)
+			return NULL;
+		constraint = lrs_constraint_new(LRS_CONSTRAINT_SITE, value);
+		break;
+	case LRS_CONSTRAINT_AFTER:
+	case LRS_CONSTRAINT_BEFORE: {
+		g_autofree gchar *iso = NULL;
+		g_autoptr(GDateTime) when = NULL;
+
+		/* dates only, and an after:/before: range is never negated */
+		if (negated || strlen(value) != 10)
+			return NULL;
+		iso = g_strdup_printf("%sT00:00:00Z", value);
+		when = g_date_time_new_from_iso8601(iso, NULL);
+		if (when == NULL)
+			return NULL;
+		constraint = lrs_constraint_new_time(keys[i].kind, g_date_time_to_unix_usec(when));
+		break;
+	}
+	default:
+		constraint = lrs_constraint_new(keys[i].kind, value);
+		break;
+	}
+	lrs_constraint_set_negated(constraint, negated);
+	return constraint;
+}
+
+/**
+ * lrs_query_extract_operators:
+ * @self: a #LrsQuery
+ *
+ * Moves search operators typed in the query text into constraints, so a
+ * plain search behaves like the LQL predicates: "site:x.org", "-site:x.org",
+ * "filetype:pdf" (or "ext:"), "intitle:", "inurl:", "intext:" (or
+ * "inbody:"), each optionally negated with "-", plus "after:YYYY-MM-DD" and
+ * "before:YYYY-MM-DD". Engines with a template for a kind receive it as
+ * their own operator; the search service checks the rest on the results.
+ *
+ * Quoted phrases and every other word stay in the text. Nothing changes
+ * when the text would be left empty (a search needs words), and tokens
+ * past %LRS_QUERY_MAX_CONSTRAINTS stay in the text as typed.
+ *
+ * Returns: the number of operators moved into constraints
+ */
+guint
+lrs_query_extract_operators(
+	LrsQuery  *self
+){
+	g_autoptr(GPtrArray) tokens = NULL;
+	g_autoptr(GPtrArray) found = NULL;
+	g_autoptr(GString) rest = NULL;
+	guint existing;
+	guint i;
+
+	g_return_val_if_fail(self != NULL, 0);
+	if (self->text == NULL || strchr(self->text, ':') == NULL)
+		return 0;
+
+	/* sort the tokens into constraints and the words that remain */
+	tokens = split_operator_tokens(self->text);
+	found = g_ptr_array_new_with_free_func((GDestroyNotify)lrs_constraint_unref);
+	rest = g_string_new(NULL);
+	existing = self->constraints != NULL ? self->constraints->len : 0;
+	for (i = 0; i < tokens->len; i++) {
+		const gchar *token = g_ptr_array_index(tokens, i);
+		LrsConstraint *constraint = NULL;
+
+		if (existing + found->len < LRS_QUERY_MAX_CONSTRAINTS)
+			constraint = operator_token_constraint(token);
+		if (constraint != NULL) {
+			g_ptr_array_add(found, constraint);
+			continue;
+		}
+		if (rest->len > 0)
+			g_string_append_c(rest, ' ');
+		g_string_append(rest, token);
+	}
+
+	/* only operators: leave the query as typed */
+	if (found->len == 0 || rest->len == 0)
+		return 0;
+	lrs_query_set_text(self, rest->str);
+	for (i = 0; i < found->len; i++)
+		lrs_query_add_constraint(self, g_ptr_array_index(found, i));
+	return found->len;
+}
+
 /**
  * lrs_query_set_text:
  * @self: a #LrsQuery

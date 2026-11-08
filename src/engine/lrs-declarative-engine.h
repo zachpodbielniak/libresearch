@@ -78,6 +78,12 @@ lrs_declarative_engine_approximates_time(
 );
 
 gboolean
+lrs_declarative_engine_supports_time_range(
+	LrsDeclarativeEngine  *self,
+	LrsTimeRange           time_range
+);
+
+gboolean
 lrs_declarative_engine_has_operators(
 	LrsDeclarativeEngine  *self
 );

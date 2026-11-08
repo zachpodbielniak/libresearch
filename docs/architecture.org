@@ -3,8 +3,8 @@
 #+authors: Zach Podbielniak
 #+categories: libresearch documentation
 #+created: 2026-10-28T00:00:00-04:00
-#+updated: 2026-11-04T00:00:00-05:00
-#+version: 0.9.0
+#+updated: 2026-11-07T20:58:37-05:00
+#+version: 0.9.3
 
 * Shape
 libresearch is one library with thin surfaces. Every surface (HTML pages, REST API, SearXNG-compatible endpoint, CLI, embedders) builds an =LrsQuery= and calls the same operation, =lrs_search_service_search_async()=. The CLI's =--server= mode calls the REST API, whose JSON it parses back into the same =LrsSearchResponse=, so local and remote runs print identical output.
@@ -43,7 +43,7 @@ libresearch is one library with thin surfaces. Every surface (HTML pages, REST A
 =lrs_search_service_search_async()= in =src/core/lrs-search-service.c=:
 1. *Validate* the query (=lrs_query_validate=): non-empty UTF-8, at most 1024 bytes, page 1..50, limit at most 100, a safe language tag.
 2. *Rewrite*: modules implementing =LrsQueryRewriter= transform the text, in priority order.
-3. *Bangs*: a redirecting bang (=!w=) ends the search with =response->redirect=; a selecting bang (=!img=, =!rs=) changes the category or engines; a lone =!= means "first result" (lucky).
+3. *Bangs*: a redirecting bang (=!w=) ends the search with =response->redirect=; a selecting bang (=!img=, =!rs=) changes the category or engines; a lone =!= means "first result" (lucky). Then operators typed in the text (=site:=, =filetype:=, =intitle:=, =after:=, ...) become constraints (=lrs_query_extract_operators=), checked like LQL's (see [[file:lql.org][lql.org]]).
 4. *Select engines*: the category, enabled state (an explicit engine list may name disabled engines), the visitor's exclusions, paging support, and health. Suspended engines are reported as =suspended= and not queried. No eligible engine is an error (=no_engines=).
 5. *Fetch* every engine concurrently, each with its own deadline (=timeout_ms= or =search.timeout_ms=), size cap and retry policy. A fresh cached response is used instead when available. Once one engine has answered with results, the ones still running get at most =search.straggler_ms= (1500) more: a cut-off engine is reported as =timeout= ("cut off N ms after the first engine answered") and does not count toward its suspension. One slow engine therefore no longer holds every search of its category to the full timeout. Local engines (=search_local=, the personal index) answer from an idle callback instead.
 
