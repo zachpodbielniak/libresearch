@@ -97,6 +97,8 @@ Engine states: `ok`, `empty`, `blocked`, `timeout`, `fetch-error`, `parse-mismat
 
 Tips:
 - `-C code` for programming; `-C news -t week` for recent events; `-e github,crates` to restrict.
+- Typed operators are enforced in plain searches: `site:`, `-site:`, `filetype:`/`ext:`, `intitle:`, `inurl:`, `intext:`/`inbody:`, `after:YYYY-MM-DD`, `before:YYYY-MM-DD` become constraints (engines that cannot send one have it checked on their results). Quoted phrases stay in the text.
+- `-t` narrows only engines with a date filter (`ddg`, `brave`, ...); an `ok` engine that ignored it carries a `message` (text output: a `~ ENGINE: ...` line). Use `after:` when the date must hold.
 - `libresearch infobox` for arithmetic (`'2^16 - 1'`), units (`'10 km to mi'`), currency (`'100 usd to eur'`), colours (`'#ff8800'`), UNIX time (`'unix 1700000000'`), definitions (`'define X'`).
 - Bangs: `!gh`/`!rs`/`!py`/`!js` (code engines inside libresearch), `!img`, `!news`, `!w` (redirect URL only).
 - Exit 3 = this machine is being blocked; retry later or use `--server` to a hosted instance.

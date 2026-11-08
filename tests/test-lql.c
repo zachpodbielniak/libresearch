@@ -197,6 +197,67 @@ test_constraint_strings(void)
 	}
 }
 
+/*
+ * Operators typed in a plain query's text: which become constraints,
+ * what text remains, and what is left alone.
+ */
+static void
+test_extract_operators(void)
+{
+	static const struct { const gchar *text; const gchar *rest; const gchar *constraints; } cases[] = {
+		{ "site:selfh.st weekly", "weekly", "site:selfh.st" },
+		{ "weekly site:WWW.Selfh.st", "weekly", "site:selfh.st" },
+		{ "gtk -site:reddit.com filetype:.PDF", "gtk", "-site:reddit.com filetype:pdf" },
+		{ "lists intitle:\"list view\" inurl:gtk4", "lists", "intitle:list view inurl:gtk4" },
+		{ "x inbody:widget ext:md", "x", "intext:widget filetype:md" },
+		{ "news after:2026-10-01 before:2026-11-01", "news", "after:2026-10-01 before:2026-11-01" },
+		/* quoted phrases and other words stay; so does a quoted operator */
+		{ "site:selfh.st \"Self-Host Weekly\" 2026", "\"Self-Host Weekly\" 2026", "site:selfh.st" },
+		{ "\"site:selfh.st is a site\" x", "\"site:selfh.st is a site\" x", "" },
+		/* not operators: unknown keys, URLs, paths, bad dates, empty values */
+		{ "https://example.org/a x", "https://example.org/a x", "" },
+		{ "site:github.com/gnome gtk", "site:github.com/gnome gtk", "" },
+		{ "site:localhost x", "site:localhost x", "" },
+		{ "after:yesterday -after:2026-01-01 x", "after:yesterday -after:2026-01-01 x", "" },
+		{ "intitle: x", "intitle: x", "" },
+		{ "time 10:30", "time 10:30", "" },
+		/* nothing but operators: the text is left as typed */
+		{ "site:selfh.st", "site:selfh.st", "" },
+	};
+	guint i;
+
+	for (i = 0; i < G_N_ELEMENTS(cases); i++) {
+		g_autoptr(LrsQuery) query = lrs_query_new(cases[i].text);
+		g_autoptr(GString) got = g_string_new(NULL);
+		guint n = lrs_query_extract_operators(query);
+		guint j;
+
+		for (j = 0; query->constraints != NULL && j < query->constraints->len; j++) {
+			g_autofree gchar *text = lrs_constraint_to_string(g_ptr_array_index(query->constraints, j));
+
+			g_string_append_printf(got, "%s%s", got->len > 0 ? " " : "", text);
+		}
+		g_assert_cmpstr(query->text, ==, cases[i].rest);
+		g_assert_cmpstr(got->str, ==, cases[i].constraints);
+		g_assert_cmpuint(n, ==, query->constraints != NULL ? query->constraints->len : 0);
+		/* a second pass finds nothing more */
+		g_assert_cmpuint(lrs_query_extract_operators(query), ==, 0);
+	}
+
+	/* never past LRS_QUERY_MAX_CONSTRAINTS: the extra tokens stay text */
+	{
+		g_autoptr(GString) text = g_string_new("x");
+		g_autoptr(LrsQuery) query = NULL;
+
+		for (i = 0; i < LRS_QUERY_MAX_CONSTRAINTS + 2; i++)
+			g_string_append_printf(text, " inurl:a%u", i);
+		query = lrs_query_new(text->str);
+		g_assert_cmpuint(lrs_query_extract_operators(query), ==, LRS_QUERY_MAX_CONSTRAINTS);
+		g_assert_cmpstr(query->text, ==, "x inurl:a32 inurl:a33");
+		g_assert_true(lrs_query_validate(query, NULL));
+	}
+}
+
 /* ------------------------------------------------------------------------ */
 /* Per-engine translation (golden)                                          */
 /* ------------------------------------------------------------------------ */
@@ -645,6 +706,103 @@ test_run_vouching(
 	 * proves nothing, so every row it returned passes */
 	g_assert_cmpuint(lql_table_get_n_rows(vouched), ==, 4);
 	g_assert_cmpuint(lql_table_get_n_rows(unvouched), ==, 0);
+}
+
+/* A plain (non-LQL) search through the search service. */
+static LrsSearchResponse *
+plain_search(
+	Fixture       *f,
+	const gchar   *text,
+	const gchar   *engine,
+	LrsTimeRange   time_range
+){
+	g_autoptr(LrsSearchService) service = lrs_search_service_new(f->context);
+	g_autoptr(LrsQuery) query = lrs_query_new(text);
+	g_autoptr(GError) error = NULL;
+	const gchar *ids[] = { engine, NULL };
+	GAsyncResult *result = NULL;
+	LrsSearchResponse *response;
+
+	lrs_query_set_engines(query, ids);
+	query->time_range = time_range;
+	lrs_search_service_search_async(service, query, NULL, NULL, lrs_test_store_result, &result);
+	lrs_test_wait(&result);
+	response = lrs_search_service_search_finish(service, result, &error);
+	g_object_unref(result);
+	g_assert_no_error(error);
+	return response;
+}
+
+/*
+ * Operators typed in a plain search act like the LQL predicates: the
+ * engine gets the base text, and results are checked locally.
+ */
+static void
+test_run_plain_operators(
+	Fixture        *f,
+	gconstpointer   data
+){
+	g_autoptr(LrsSearchResponse) site = plain_search(f, "lists site:gnome.org", "plain", LRS_TIME_RANGE_ANY);
+	g_autoptr(LrsSearchResponse) not_site = plain_search(f, "lists -site:reddit.com filetype:pdf", "plain",
+	                                                     LRS_TIME_RANGE_ANY);
+	g_autoptr(LrsSearchResponse) after = plain_search(f, "lists after:2026-10-01", "plain", LRS_TIME_RANGE_ANY);
+	g_autoptr(LrsSearchResponse) as_typed = plain_search(f, "site:gnome.org", "plain", LRS_TIME_RANGE_ANY);
+
+	(void)data;
+	g_assert_cmpstr(site->query->text, ==, "lists");
+	g_assert_cmpuint(site->query->constraints->len, ==, 1);
+	g_assert_cmpuint(site->results->len, ==, 1);
+	g_assert_cmpstr(((LrsResult *)g_ptr_array_index(site->results, 0))->url, ==,
+	                "https://blogs.gnome.org/gtk/list-views");
+	g_assert_cmpuint(not_site->results->len, ==, 1);
+	g_assert_cmpstr(((LrsResult *)g_ptr_array_index(not_site->results, 0))->url, ==,
+	                "https://example.org/paper.pdf");
+	/* dated after the day only; the undated reddit row is dropped */
+	g_assert_cmpuint(after->results->len, ==, 2);
+	/* nothing but an operator: searched as typed, nothing filtered */
+	g_assert_null(as_typed->query->constraints);
+	g_assert_cmpuint(as_typed->results->len, ==, 4);
+}
+
+/*
+ * A time range an engine has no "time_range" value for is reported on
+ * its status (and shown as a "~" line), never silently ignored.
+ */
+static void
+test_run_time_range_note(
+	Fixture        *f,
+	gconstpointer   data
+){
+	g_autoptr(LrsSearchResponse) unfiltered = plain_search(f, "lists", "plain", LRS_TIME_RANGE_MONTH);
+	g_autoptr(LrsSearchResponse) dated = plain_search(f, "lists", "dated", LRS_TIME_RANGE_MONTH);
+	g_autoptr(LrsSearchResponse) any = plain_search(f, "lists", "plain", LRS_TIME_RANGE_ANY);
+	LrsEngineStatus *s = g_ptr_array_index(unfiltered->statuses, 0);
+	g_autofree gchar *text = lrs_serialize_plain(unfiltered, NULL, FALSE);
+
+	(void)data;
+	g_assert_cmpint(s->state, ==, LRS_ENGINE_STATE_OK);
+	g_assert_cmpstr(s->message, ==, "time range 'month' not applied: the engine has no date filter");
+	g_assert_nonnull(strstr(text, "~ plain: time range 'month' not applied"));
+	g_assert_null(((LrsEngineStatus *)g_ptr_array_index(dated->statuses, 0))->message);
+	g_assert_null(((LrsEngineStatus *)g_ptr_array_index(any->statuses, 0))->message);
+}
+
+/* Explain shows a plain search's typed operators as constraints too. */
+static void
+test_run_explain_typed_operators(
+	Fixture        *f,
+	gconstpointer   data
+){
+	g_autoptr(GError) error = NULL;
+	g_autoptr(LrsLqlResult) result = run(f->context, "search \"lists site:gnome.org\", engines: [\"ops\", \"plain\"]",
+	                                     TRUE, &error);
+
+	(void)data;
+	g_assert_no_error(error);
+	g_assert_nonnull(strstr(result->explain, "search: \"lists\""));
+	g_assert_nonnull(strstr(result->explain, "constraint site:gnome.org"));
+	g_assert_nonnull(strstr(result->explain, "ops            lists site:gnome.org"));
+	g_assert_nonnull(strstr(result->explain, "[checked locally: site:gnome.org]"));
 }
 
 /* The search row: column order and types, inferred extras. */
@@ -1126,6 +1284,7 @@ main(
 	lrs_test_init(&argc, &argv);
 	g_test_add_func("/lql/constraint/matches", test_constraint_matches);
 	g_test_add_func("/lql/constraint/strings", test_constraint_strings);
+	g_test_add_func("/lql/constraint/extract-operators", test_extract_operators);
 	g_test_add_func("/lql/translation/golden", test_translation_golden);
 	g_test_add_func("/lql/translation/plain-engine", test_translation_plain_engine);
 	g_test_add_func("/lql/detect", test_detect);
@@ -1134,6 +1293,16 @@ main(
 	g_test_add_func("/lql/pushdown", test_pushdown);
 	g_test_add("/lql/run/fallback", Fixture, NULL, fixture_setup, test_run_fallback, fixture_teardown);
 	g_test_add("/lql/run/vouching", Fixture, NULL, fixture_setup, test_run_vouching, fixture_teardown);
+	g_test_add("/lql/run/plain-operators", Fixture, NULL, fixture_setup, test_run_plain_operators,
+	           fixture_teardown);
+	g_test_add("/lql/run/time-range-note", Fixture,
+	           "  dated:\n    categories: [web]\n    format: json\n"
+	           "    url: \"@BASE@/plain?q={query}&tf={time_range}\"\n"
+	           "    time_range: { day: d, week: w, month: m, year: y }\n"
+	           "    results: results\n    fields: { url: url, title: title }\n",
+	           fixture_setup, test_run_time_range_note, fixture_teardown);
+	g_test_add("/lql/run/explain-typed-operators", Fixture, NULL, fixture_setup, test_run_explain_typed_operators,
+	           fixture_teardown);
 	g_test_add("/lql/run/columns", Fixture, NULL, fixture_setup, test_run_columns, fixture_teardown);
 	g_test_add("/lql/run/errors", Fixture, NULL, fixture_setup, test_run_errors, fixture_teardown);
 	g_test_add_func("/lql/run/disabled", test_run_disabled);

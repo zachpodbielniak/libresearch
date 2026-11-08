@@ -1470,6 +1470,29 @@ lrs_declarative_engine_approximates_time(
 }
 
 /**
+ * lrs_declarative_engine_supports_time_range:
+ * @self: a #LrsDeclarativeEngine
+ * @time_range: a recency restriction
+ *
+ * Returns: %TRUE when the engine's "time_range" map has a non-empty value
+ *   for @time_range (always %TRUE for %LRS_TIME_RANGE_ANY), so the request
+ *   it sends is narrowed by date; %FALSE means its results ignore it
+ */
+gboolean
+lrs_declarative_engine_supports_time_range(
+	LrsDeclarativeEngine  *self,
+	LrsTimeRange           time_range
+){
+	const gchar *mapped;
+
+	g_return_val_if_fail(LRS_IS_DECLARATIVE_ENGINE(self), FALSE);
+	if (time_range == LRS_TIME_RANGE_ANY)
+		return TRUE;
+	mapped = g_hash_table_lookup(self->time_range_map, lrs_time_range_to_string(time_range));
+	return mapped != NULL && mapped[0] != '\0';
+}
+
+/**
  * lrs_declarative_engine_has_operators:
  * @self: a #LrsDeclarativeEngine
  *

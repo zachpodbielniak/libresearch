@@ -943,6 +943,9 @@ build_query(
 	constraints = request_constraints(request);
 	for (i = 0; i < constraints->len; i++)
 		lrs_query_add_constraint(query, g_ptr_array_index(constraints, i));
+	/* operators typed in the search text too, as the search service does,
+	 * so explain shows what a run sends */
+	lrs_query_extract_operators(query);
 
 	if (!lrs_query_validate(query, error))
 		return NULL;

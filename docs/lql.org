@@ -149,6 +149,20 @@ After merging and the lens, and before result filters (modules such as decide), 
 
 This is why a =site:= filter works with =mojeek= (no =site:= template) and why the same query gives consistent rows whichever engines answer.
 
+* Operators typed in a plain search
+A plain search (=libresearch search=, the web search box, =/api/v1/search=) does not need LQL for the common operators: after bangs, the search service moves operator tokens out of the text into constraints (=lrs_query_extract_operators()=), so they get the same per-engine translation and local fallback as the predicates above. The text search "=site:selfh.st weekly=" is searched as =weekly= with the constraint =site:selfh.st=, and results from other hosts are dropped even from an engine that ignores =site:=. The LQL =search= source does the same with its text, so =--explain= shows what a run sends.
+
+| Typed                                   | Constraint                     |
+|-----------------------------------------+--------------------------------|
+| =site:x.org=, =-site:x.org=             | SITE (a host; =www.= dropped)  |
+| =filetype:pdf=, =ext:pdf= (and =-=)     | FILETYPE                       |
+| =intitle:t=, =intitle:"a b"= (and =-=)  | INTITLE                        |
+| =inurl:t= (and =-=)                     | INURL                          |
+| =intext:t=, =inbody:t= (and =-=)        | INTEXT                         |
+| =after:2026-10-01=, =before:2026-11-01= | AFTER / BEFORE (midnight UTC; undated results are dropped unless an engine narrowed by date) |
+
+Left in the text as typed: quoted phrases (engines receive them verbatim), words with an unknown key (=10:30=, URLs), a =site:= with a path, scheme or no dot (=site:github.com/gnome=, =site:localhost=; a constraint is a host), dates that are not =YYYY-MM-DD=, negated dates, empty values, and tokens beyond the 32-constraint cap. A query made only of operators is searched as typed, because a search needs words.
+
 * Explain
 =--explain= (CLI), =explain=1= (API) or the checkbox on =/query= plans the query without running it:
 

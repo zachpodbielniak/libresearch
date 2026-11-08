@@ -5,6 +5,7 @@
 #include "core/lrs-serialize.h"
 #include "core/lrs-url.h"
 #include "engine/lrs-engine.h"
+#include "model/lrs-constraint.h"
 
 #include <yaml-glib.h>
 #include <string.h>
@@ -1031,14 +1032,20 @@ lrs_serialize_plain(
 		g_string_append_printf(out, "%sredirect:%s %s%s%s\n", PAINT(SGR_BOLD), RESET,
 		                       PAINT(SGR_GREEN), response->redirect, RESET);
 
-	/* header: the query in bold, the counts dim */
+	/* header: the query in bold (then its constraints), the counts dim */
 	{
 		g_autofree gchar *query_line = one_line(response->query->text);
 		g_autofree gchar *hidden = lrs_search_response_describe_hidden(response);
+		g_autoptr(GString) constraints = g_string_new(NULL);
 
-		g_string_append_printf(out, "%s# \"%s\"%s%s (%s, page %u): %u results%s%s, %u/%u engines answered, %"
+		for (i = 0; response->query->constraints != NULL && i < response->query->constraints->len; i++) {
+			g_autofree gchar *text = lrs_constraint_to_string(g_ptr_array_index(response->query->constraints, i));
+
+			g_string_append_printf(constraints, " %s", text);
+		}
+		g_string_append_printf(out, "%s# \"%s\"%s%s%s (%s, page %u): %u results%s%s, %u/%u engines answered, %"
 		                       G_GINT64_FORMAT " ms%s\n",
-		                       PAINT(SGR_BOLD), query_line, RESET, PAINT(SGR_DIM),
+		                       PAINT(SGR_BOLD), query_line, constraints->str, RESET, PAINT(SGR_DIM),
 		                       lrs_category_to_string(response->query->category),
 		                       response->query->page, response->results->len,
 		                       hidden != NULL ? ", " : "", hidden != NULL ? hidden : "", answered,
@@ -1125,20 +1132,27 @@ lrs_serialize_plain(
 		                       relevance != NULL ? ")" : "", title, r->url, RESET);
 	}
 
-	/* engines that did not answer: blocked/suspended yellow, failures red */
+	/* engines that did not answer: blocked/suspended yellow, failures red;
+	 * engines that replied with a note (a time range they could not
+	 * apply) get a "~" line in yellow */
 	{
 		gboolean header = FALSE;
 
 		for (i = 0; i < response->statuses->len; i++) {
 			LrsEngineStatus *s = g_ptr_array_index(response->statuses, i);
 			g_autofree gchar *message = one_line(s->message);
+			gboolean replied = s->state == LRS_ENGINE_STATE_OK || s->state == LRS_ENGINE_STATE_EMPTY;
 			gboolean soft;
 
-			if (s->state == LRS_ENGINE_STATE_OK || s->state == LRS_ENGINE_STATE_EMPTY)
+			if (replied && message[0] == '\0')
 				continue;
 			if (!header) {
 				g_string_append_c(out, '\n');
 				header = TRUE;
+			}
+			if (replied) {
+				g_string_append_printf(out, "%s~ %s: %s%s\n", PAINT(SGR_YELLOW), s->engine_id, message, RESET);
+				continue;
 			}
 			soft = s->state == LRS_ENGINE_STATE_BLOCKED || s->state == LRS_ENGINE_STATE_SUSPENDED ||
 			       s->state == LRS_ENGINE_STATE_CANCELLED;

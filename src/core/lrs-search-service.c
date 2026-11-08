@@ -17,7 +17,9 @@
  *   2. query rewriters from modules, in priority order (transform)
  *   3. bangs: a redirecting bang ends the search with response->redirect;
  *      a selecting bang changes the category and/or engine list; a lone
- *      "!" asks for the first result ("lucky")
+ *      "!" asks for the first result ("lucky"); then operators typed in
+ *      the text (site:, filetype:, intitle:, after:, ...) become
+ *      constraints (lrs_query_extract_operators)
  *   4. engine selection: category, enabled state (an explicit engine list
  *      may name disabled engines), user exclusions, paging support, and
  *      health (suspended engines are reported, not queried)
@@ -670,6 +672,13 @@ finish_job(
 	if (!cached && !job->cut_off)
 		lrs_engine_health_record(lrs_context_get_health(op->context), lrs_engine_get_id(job->engine),
 		                         state, status->elapsed_ms, status->message);
+	/* an answer that ignored the requested time range says so, since
+	 * nothing downstream can tell its results apart */
+	if ((state == LRS_ENGINE_STATE_OK || state == LRS_ENGINE_STATE_EMPTY) && status->message == NULL &&
+	    query->time_range != LRS_TIME_RANGE_ANY && LRS_IS_DECLARATIVE_ENGINE(job->engine) &&
+	    !lrs_declarative_engine_supports_time_range(LRS_DECLARATIVE_ENGINE(job->engine), query->time_range))
+		status->message = g_strdup_printf("time range '%s' not applied: the engine has no date filter",
+		                                  lrs_time_range_to_string(query->time_range));
 	if (lrs_config_get_bool(config, "privacy.log_queries"))
 		g_message("engine %s: %s (%u results, %" G_GINT64_FORMAT " ms) for '%s'",
 		          lrs_engine_get_id(job->engine), lrs_engine_state_to_string(state),
@@ -948,6 +957,10 @@ lrs_search_service_search_async(
 		if (bang->engines != NULL)
 			lrs_query_set_engines(work, (const gchar * const *)bang->engines);
 	}
+
+	/* 3b. operators typed in the text (site:, filetype:, ...) become
+	 * constraints, so engines translate them and the rest are checked */
+	lrs_query_extract_operators(work);
 	if (!lrs_query_validate(work, &error)) {
 		g_task_return_error(task, error);
 		g_object_unref(task);
