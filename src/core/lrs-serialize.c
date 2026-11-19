@@ -304,6 +304,14 @@ lrs_search_response_to_json(
 		json_builder_add_string_value(b, g_ptr_array_index(response->suggestions, i));
 	json_builder_end_array(b);
 
+	/* what degraded the answer without failing it (a filter that could
+	 * not run), one line each */
+	json_builder_set_member_name(b, "warnings");
+	json_builder_begin_array(b);
+	for (i = 0; i < response->warnings->len; i++)
+		json_builder_add_string_value(b, g_ptr_array_index(response->warnings, i));
+	json_builder_end_array(b);
+
 	add_string_or_null(b, "redirect", response->redirect);
 	json_builder_set_member_name(b, "elapsed_ms");
 	json_builder_add_int_value(b, response->elapsed_ms);
@@ -503,6 +511,9 @@ lrs_search_response_from_json(
 		if (s != NULL)
 			g_ptr_array_add(response->suggestions, g_strdup(s));
 	}
+	array = obj_array(root, "warnings");
+	for (i = 0; array != NULL && i < json_array_get_length(array); i++)
+		lrs_search_response_add_warning(response, json_array_get_string_element(array, i));
 	response->redirect = g_strdup(obj_string(root, "redirect"));
 	response->elapsed_ms = obj_int(root, "elapsed_ms");
 	if (json_object_has_member(root, "created"))
@@ -1050,6 +1061,14 @@ lrs_serialize_plain(
 		                       response->query->page, response->results->len,
 		                       hidden != NULL ? ", " : "", hidden != NULL ? hidden : "", answered,
 		                       response->statuses->len, response->elapsed_ms, RESET);
+	}
+
+	/* warnings right under the header, yellow, so an unfiltered or
+	 * otherwise degraded answer is noticed before the results */
+	for (i = 0; i < response->warnings->len; i++) {
+		g_autofree gchar *warning = one_line(g_ptr_array_index(response->warnings, i));
+
+		g_string_append_printf(out, "%s! warning: %s%s\n", PAINT(SGR_YELLOW), warning, RESET);
 	}
 
 	/* infoboxes: provider tag magenta, title bold, facts' keys dim */

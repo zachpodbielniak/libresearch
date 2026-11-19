@@ -3,8 +3,8 @@
 #+authors: Zach Podbielniak
 #+categories: libresearch documentation
 #+created: 2026-10-28T00:00:00-04:00
-#+updated: 2026-11-07T20:58:37-05:00
-#+version: 0.9.3
+#+updated: 2026-11-18T23:09:22-05:00
+#+version: 0.9.5
 
 * Overview
 =libresearch-1.0= is the whole engine: the CLI and the web server are thin clients of it. Include only =<libresearch.h>=, link with =pkg-config --cflags --libs libresearch-1.0=. Everything is GLib/GObject; asynchronous operations follow the GIO =_async= / =_finish= convention on the thread-default main context. Public symbols carry GObject-Introspection annotations; =make GIR=1 gir= builds =Libresearch-1.0.gir= / =.typelib=.
@@ -64,7 +64,7 @@ main(void)
 | =LrsContext=          | GObject         | composition root: config, cache, HTTP client, engines, health, bangs, lens, infobox providers, modules |
 | =LrsSearchService=    | GObject         | the search operation                                         |
 | =LrsQuery=            | boxed (refcount) | text, category, page, limit, language, safesearch, time range, engine lists, flags, =constraints= |
-| =LrsSearchResponse=   | boxed (refcount) | results, hidden results (=hidden=, see =lrs_result_hide()=), infoboxes, per-engine statuses, suggestions, redirect, timing |
+| =LrsSearchResponse=   | boxed (refcount) | results, hidden results (=hidden=, see =lrs_result_hide()=), infoboxes, per-engine statuses, suggestions, =warnings= (what degraded the answer; =lrs_search_response_add_warning()=, a failing result filter's message lands here), redirect, timing |
 | =LrsResult=, =LrsInfobox=, =LrsEngineStatus= | boxed | the parts of a response                       |
 | =LrsEngine=           | abstract GObject | the engine contract (=build_message=, =parse=, =classify=, =configure=, =applies_constraint=; or =search_local= for local data, see =lrs_engine_is_local()=) |
 | =LrsDeclarativeEngine=| GObject         | YAML-defined engines                                         |

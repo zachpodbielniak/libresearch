@@ -6,6 +6,7 @@
 #include "ai-policy.h"
 #include "ai-render.h"
 #include "decide-backend.h"
+#include "decide-module.h"
 #include "decide-relevance.h"
 
 #include <ai-glib.h>
@@ -908,6 +909,10 @@ decide_setup(
 	lrs_test_server_add(f->server, "/fake", 200, "application/json", results);
 	lrs_test_server_add(f->server, "/v1/systemone", 200, "application/json", decision_answer);
 	lrs_test_server_add(f->server, "/broken/v1/systemone", 500, "application/json", "{\"detail\":\"down\"}");
+	/* TypeSafe's answer when the account has no credits left */
+	lrs_test_server_add(f->server, "/nocredit/v1/systemone", 402, "application/json",
+	                    "{\"detail\":{\"error_type\":\"billing_error\",\"message\":"
+	                    "\"Your organization has no available TypeSafe API credits.\"}}");
 
 	/* ai-glib: Ollama at the fixture server; a TypeSafe key in ~/.config */
 	ai_yaml = g_strdup_printf("providers:\n  ollama:\n    base_url: \"%s\"\n", lrs_test_server_base(f->server));
@@ -1080,6 +1085,58 @@ test_decide_fail_open(
 	g_assert_nonnull(strstr(body, "/article\""));
 	g_assert_null(strstr(body, "hidden_by"));
 	g_assert_cmpuint(lrs_test_server_hits(f->server, "/broken/v1/systemone"), ==, 1);
+	/* and says so: the provider's message, one line */
+	g_assert_nonnull(strstr(body, "\"warnings\" : [\n    \"relevance filter off: "));
+	g_assert_nonnull(strstr(body, " failed: "));
+	g_assert_nonnull(strstr(body, "; results are not filtered\"\n  ]"));
+}
+
+/* Out of TypeSafe credits (HTTP 402): unfiltered, with a warning that says so. */
+static void
+test_decide_out_of_credits(
+	Fixture        *f,
+	gconstpointer   data
+){
+	g_autofree gchar *body = NULL;
+
+	(void)data;
+	body = search_json(f, "gobject");
+	g_assert_nonnull(strstr(body, "two.example"));
+	g_assert_null(strstr(body, "hidden_by"));
+	g_assert_cmpuint(lrs_test_server_hits(f->server, "/nocredit/v1/systemone"), ==, 1);
+	g_assert_nonnull(strstr(body, "is out of credits (HTTP 402); add credits with the provider; "
+	                              "results are not filtered"));
+}
+
+/* The warning's wording for each kind of failure. */
+static void
+test_decide_failure_warning(void)
+{
+	static const struct { gint code; const gchar *message; const gchar *expected; } cases[] = {
+		{ AI_ERROR_NETWORK_ERROR, "Request failed (HTTP 402): no credits",
+		  "relevance filter off: typesafe / jev-latest is out of credits (HTTP 402); add credits with the "
+		  "provider; results are not filtered" },
+		{ AI_ERROR_INSUFFICIENT_QUOTA, "quota",
+		  "relevance filter off: typesafe / jev-latest is out of credits (HTTP 402); add credits with the "
+		  "provider; results are not filtered" },
+		{ AI_ERROR_INVALID_API_KEY, "Authentication failed (HTTP 401)",
+		  "relevance filter off: typesafe / jev-latest rejected the API key; results are not filtered" },
+		{ AI_ERROR_RATE_LIMITED, "Rate limited (HTTP 429)",
+		  "relevance filter off: typesafe / jev-latest is rate limiting us; results are not filtered" },
+		{ AI_ERROR_TIMEOUT, "timed out after 4000 ms",
+		  "relevance filter off: typesafe / jev-latest timed out; results are not filtered" },
+		{ AI_ERROR_SERVER_ERROR, "Server error (HTTP 500):\ndown",
+		  "relevance filter off: typesafe / jev-latest failed: Server error (HTTP 500): down; "
+		  "results are not filtered" },
+	};
+	guint i;
+
+	for (i = 0; i < G_N_ELEMENTS(cases); i++) {
+		g_autoptr(GError) error = g_error_new_literal(AI_ERROR, cases[i].code, cases[i].message);
+		g_autofree gchar *warning = lrs_decide_failure_warning("typesafe / jev-latest", error);
+
+		g_assert_cmpstr(warning, ==, cases[i].expected);
+	}
 }
 
 /* Configuration errors keep the module inactive, with a named reason. */
@@ -1438,6 +1495,10 @@ main(
 	g_test_add("/decide/fail-open", Fixture,
 	           "    backend: ollama\n    base_url: \"@BASE@/broken\"\n",
 	           decide_setup, test_decide_fail_open, fixture_teardown);
+	g_test_add("/decide/out-of-credits", Fixture,
+	           "    backend: jev\n    base_url: \"@BASE@/nocredit\"\n    api_key_file: ~/.config/libresearch/typesafe.key\n",
+	           decide_setup, test_decide_out_of_credits, fixture_teardown);
+	g_test_add_func("/decide/failure-warning", test_decide_failure_warning);
 	if (g_strcmp0(g_getenv("LIBRESEARCH_TEST_LIVE_AI"), "1") == 0) {
 		g_test_add_func("/ai/live/grok-canary", test_live_grok_canary);
 		g_test_add_func("/decide/live/jev", test_live_jev);

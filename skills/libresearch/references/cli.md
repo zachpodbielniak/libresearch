@@ -76,9 +76,11 @@ For `query`: 0 rows (or an `--explain` plan), 1 no rows, 2 query error (message 
                  "url": null, "image": null, "swatch": null, "facts": [{"key":"Steps","value":"2 + 2 = 4"}]}],
   "engines": [{"id": "ddg", "name": "DuckDuckGo", "state": "ok", "http_status": 200,
                "results": 10, "elapsed_ms": 412, "cached": false, "message": null}],
-  "suggestions": [], "redirect": null, "elapsed_ms": 640, "created": 1793145600
+  "suggestions": [], "warnings": [], "redirect": null, "elapsed_ms": 640, "created": 1793145600
 }
 ```
+
+`warnings`: lines saying what degraded the answer without failing it — today a relevance filter that could not run ("relevance filter off: typesafe / jev-latest is out of credits (HTTP 402); ...; results are not filtered"). Non-empty means the results are unfiltered: tell the user. Plain output prints them as `! warning:` lines under the header.
 
 `hidden`: results a filter hid (the decide module's off-topic ones), same members plus `hidden_by` ("Jev") and `extra.relevance`; not part of `results` — check it before concluding a source was never found.
 

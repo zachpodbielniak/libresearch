@@ -605,6 +605,13 @@ render_results_page(
 		                     "They may be rate limiting this server; see the engine list for details.</div>");
 	else if (response->results->len == 0 && response->infoboxes->len == 0)
 		g_string_append(out, "<div class=\"notice\">No results.</div>");
+	/* what degraded this answer without failing it, e.g. the relevance
+	 * filter running out of credits: a yellow notice above the results */
+	for (i = 0; i < response->warnings->len; i++) {
+		g_autofree gchar *warning = web_escape(g_ptr_array_index(response->warnings, i));
+
+		g_string_append_printf(out, "<div class=\"notice warning\" role=\"status\">%s</div>", warning);
+	}
 	g_string_append_printf(out, "<p class=\"meta\"><span><strong>%u</strong> results</span>",
 	                       response->results->len);
 	{

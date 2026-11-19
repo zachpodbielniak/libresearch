@@ -374,6 +374,58 @@ test_context_integration(void)
 	g_assert_cmpstr(((LrsResult *)g_ptr_array_index(response->hidden, 0))->hidden_by, ==, "test-module");
 }
 
+/*
+ * A result filter that fails does not fail the search: the results go out
+ * unfiltered and its message is a response warning, shown once.
+ */
+static void
+test_filter_failure_warns(void)
+{
+	g_autoptr(LrsConfig) config = NULL;
+	g_autoptr(LrsContext) context = NULL;
+	g_autoptr(LrsTestServer) server = lrs_test_server_new();
+	g_autoptr(LrsSearchService) service = NULL;
+	g_autoptr(LrsQuery) query = lrs_query_new("filter fails");
+	g_autoptr(LrsSearchResponse) response = NULL;
+	g_autoptr(GError) error = NULL;
+	g_autofree gchar *yaml = NULL;
+	g_autofree gchar *dir = module_path("");
+	const gchar *ids[] = { "fake", NULL };
+	GAsyncResult *result = NULL;
+
+	lrs_test_server_add(server, "/s", 200, "application/json",
+	                    "{\"results\":[{\"url\":\"https://r.example/\",\"title\":\"R\"},"
+	                    "{\"url\":\"https://h.example/\",\"title\":\"Hide me\"}]}");
+	yaml = g_strdup_printf("plugins:\n  dirs: [\"%s\"]\nengines:\n  fake:\n    categories: [web]\n"
+	                       "    format: json\n    url: \"%s/s?q={query}\"\n    results: results\n"
+	                       "    fields: { url: url, title: title }\n",
+	                       dir, lrs_test_server_base(server));
+	config = lrs_test_config(yaml);
+	context = lrs_context_new(config, NULL, LRS_CONTEXT_NO_USER_ENGINES, &error);
+	g_assert_no_error(error);
+	service = lrs_search_service_new(context);
+	lrs_query_set_engines(query, ids);
+	lrs_search_service_search_async(service, query, NULL, NULL, lrs_test_store_result, &result);
+	lrs_test_wait(&result);
+	response = lrs_search_service_search_finish(service, result, &error);
+	g_object_unref(result);
+	g_assert_no_error(error);
+
+	/* unfiltered: nothing hidden, nothing tagged */
+	g_assert_cmpuint(response->results->len, ==, 2);
+	g_assert_cmpuint(response->hidden->len, ==, 0);
+	g_assert_null(lrs_result_get_extra(g_ptr_array_index(response->results, 0), "tested"));
+	/* and said so */
+	g_assert_cmpuint(response->warnings->len, ==, 1);
+	g_assert_cmpstr(g_ptr_array_index(response->warnings, 0), ==,
+	                "test filter off: its backend is unavailable; results are not filtered");
+	/* the same line twice is shown once; empty text is ignored */
+	lrs_search_response_add_warning(response, "test filter off: its backend is unavailable; results are not filtered");
+	lrs_search_response_add_warning(response, "");
+	lrs_search_response_add_warning(response, NULL);
+	g_assert_cmpuint(response->warnings->len, ==, 1);
+}
+
 /* A local engine (search_local) answers through the search service. */
 static void
 test_local_engine(void)
@@ -443,5 +495,6 @@ main(
 	g_test_add_func("/modules/opt-in", test_opt_in);
 	g_test_add_func("/modules/script-plugin", test_script_plugin);
 	g_test_add_func("/modules/context-integration", test_context_integration);
+	g_test_add_func("/modules/filter-failure-warns", test_filter_failure_warns);
 	return g_test_run();
 }

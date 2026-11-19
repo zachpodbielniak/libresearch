@@ -930,6 +930,7 @@ lrs_search_response_new(
 	self->statuses = g_ptr_array_new_with_free_func((GDestroyNotify)lrs_engine_status_unref);
 	self->suggestions = g_ptr_array_new_with_free_func(g_free);
 	self->hidden = g_ptr_array_new_with_free_func((GDestroyNotify)lrs_result_unref);
+	self->warnings = g_ptr_array_new_with_free_func(g_free);
 	self->created = g_get_real_time() / G_USEC_PER_SEC;
 	return self;
 }
@@ -969,8 +970,35 @@ lrs_search_response_unref(
 	g_ptr_array_unref(self->statuses);
 	g_ptr_array_unref(self->suggestions);
 	g_ptr_array_unref(self->hidden);
+	g_ptr_array_unref(self->warnings);
 	g_free(self->redirect);
 	g_free(self);
+}
+
+/**
+ * lrs_search_response_add_warning:
+ * @self: a #LrsSearchResponse
+ * @text: one line saying what degraded, e.g. "relevance filter off: ..."
+ *
+ * Records something that made this answer worse without failing it, for
+ * every surface to show. Empty text and a line already recorded are
+ * ignored, so a repeated failure is shown once.
+ */
+void
+lrs_search_response_add_warning(
+	LrsSearchResponse  *self,
+	const gchar        *text
+){
+	guint i;
+
+	g_return_if_fail(self != NULL);
+	if (text == NULL || text[0] == '\0')
+		return;
+	for (i = 0; i < self->warnings->len; i++) {
+		if (g_strcmp0(g_ptr_array_index(self->warnings, i), text) == 0)
+			return;
+	}
+	g_ptr_array_add(self->warnings, g_strdup(text));
 }
 
 /**

@@ -11,7 +11,9 @@
  *   query rewriter   "rewrite me" -> "rewritten"
  *   result filter    tags every result with extra.tested = "yes" and hides
  *                    those titled "Hide..." (asynchronously, from an idle
- *                    callback; the sync variant does the same)
+ *                    callback; the sync variant does the same); for the
+ *                    query "filter fails" the async variant fails instead,
+ *                    as a relevance model out of credits would
  *   theme provider   contributes "test-theme"
  *   engine provider  contributes the JSON engine "module-engine" and the
  *                    local engine "module-local" (search_local: one
@@ -108,9 +110,15 @@ filter_async(
 	GAsyncReadyCallback   callback,
 	gpointer              user_data
 ){
-	FilterJob *job = g_new0(FilterJob, 1);
+	FilterJob *job;
 
-	(void)query;
+	/* a filter that cannot run: the search must go on and say so */
+	if (query != NULL && g_strcmp0(query->text, "filter fails") == 0) {
+		g_task_report_new_error(self, callback, user_data, filter_async, LRS_ERROR, LRS_ERROR_NETWORK,
+		                        "test filter off: its backend is unavailable; results are not filtered");
+		return;
+	}
+	job = g_new0(FilterJob, 1);
 	job->task = g_task_new(self, cancellable, callback, user_data);
 	job->results = g_ptr_array_ref(results);
 	g_idle_add(filter_later, job);

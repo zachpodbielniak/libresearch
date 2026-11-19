@@ -316,10 +316,14 @@ on_filter_done(
 	SearchOp *op = user_data;
 	g_autoptr(GError) error = NULL;
 
-	/* a failing filter is logged; the search goes on without it */
+	/* a failing filter is logged and the search goes on without it; its
+	 * message also becomes a response warning, so every surface says the
+	 * results were not filtered (the filter words it for the user) */
 	if (!lrs_result_filter_filter_finish(LRS_RESULT_FILTER(source), result, &error) &&
-	    !g_error_matches(error, G_IO_ERROR, G_IO_ERROR_CANCELLED))
+	    !g_error_matches(error, G_IO_ERROR, G_IO_ERROR_CANCELLED)) {
 		g_message("result filter %s: %s", G_OBJECT_TYPE_NAME(source), error->message);
+		lrs_search_response_add_warning(op->response, error->message);
+	}
 	run_next_filter(op);
 }
 
