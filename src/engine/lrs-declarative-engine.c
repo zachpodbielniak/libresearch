@@ -2045,7 +2045,12 @@ lrs_declarative_engine_parse(
 	return parse_markup(self, &scope, base_uri, body, error);
 }
 
-/* Case-insensitive search for any marker in the first 1 MiB of @body. */
+/*
+ * Case-insensitive search for any marker in the first 1 MiB of @body. An
+ * empty body (an error page with no content, e.g. Yahoo's bare HTTP 500)
+ * holds no marker: g_bytes_get_data() returns NULL for it, which
+ * g_ascii_strdown() rejects and strstr() would then dereference.
+ */
 static gboolean
 body_contains_any(
 	GBytes               *body,
@@ -2059,6 +2064,8 @@ body_contains_any(
 	if (body == NULL || markers == NULL || markers[0] == NULL)
 		return FALSE;
 	data = g_bytes_get_data(body, &length);
+	if (data == NULL || length == 0)
+		return FALSE;
 	lower = g_ascii_strdown(data, (gssize)MIN(length, 1024 * 1024));
 	for (i = 0; markers[i] != NULL; i++) {
 		g_autofree gchar *needle = g_ascii_strdown(markers[i], -1);

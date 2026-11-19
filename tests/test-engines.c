@@ -208,6 +208,7 @@ test_empty_mismatch_and_malformed(void)
 	g_autoptr(GBytes) changed = lrs_test_fixture_bytes("engines/ddg-layout-changed.html");
 	g_autoptr(GBytes) truncated = lrs_test_fixture_bytes("engines/github-truncated.json");
 	g_autoptr(GBytes) nothing = g_bytes_new_static("", 0);
+	g_autoptr(GBytes) no_data = g_bytes_new(NULL, 0);  /* what an empty HTTP body arrives as */
 	g_autoptr(LrsQuery) query = lrs_query_new("q");
 	g_autoptr(GPtrArray) a = NULL;
 	g_autoptr(GPtrArray) b = NULL;
@@ -233,6 +234,12 @@ test_empty_mismatch_and_malformed(void)
 	g_assert_cmpint(lrs_engine_classify(github, 503, NULL, 0), ==, LRS_ENGINE_STATE_BLOCKED);
 	g_assert_cmpint(lrs_engine_classify(github, 500, NULL, 0), ==, LRS_ENGINE_STATE_FETCH_ERROR);
 	g_assert_cmpint(lrs_engine_classify(github, 404, NULL, 0), ==, LRS_ENGINE_STATE_EMPTY);
+
+	/* an empty body with an error status (Yahoo's bare HTTP 500) is
+	 * classified by status, not crashed on while looking for markers */
+	g_assert_cmpint(lrs_engine_classify(ddg, 500, no_data, 0), ==, LRS_ENGINE_STATE_FETCH_ERROR);
+	g_assert_cmpint(lrs_engine_classify(ddg, 200, no_data, 0), ==, LRS_ENGINE_STATE_EMPTY);
+	g_assert_cmpint(lrs_engine_classify(ddg, 429, no_data, 0), ==, LRS_ENGINE_STATE_BLOCKED);
 }
 
 /* Hostile values: non-http URLs dropped, markup stripped, relative resolved. */
