@@ -3,8 +3,8 @@
 #+authors: Zach Podbielniak
 #+categories: libresearch documentation
 #+created: 2026-10-28T00:00:00-04:00
-#+updated: 2026-11-02T00:00:00-05:00
-#+version: 0.7.0
+#+updated: 2026-11-18T22:57:35-05:00
+#+version: 0.9.4
 
 * Overview
 An engine turns a query into one HTTP request and a response into results. Almost every engine is *declarative*: a YAML file naming a URL template and the XPath (HTML/XML) or JSON paths that find each result's fields. New engines need no C. Engines that need code are =LrsEngine= subclasses contributed by a module ([[file:plugins.org][plugins.org]]).
@@ -24,7 +24,7 @@ Engines are loaded, later replacing earlier ones with the same id, from:
 | =brave=             | web           | Brave Search (HTML)                       | rate limits aggressively               |
 | =bing=              | web           | Bing (HTML)                               | click-trackers unwrapped               |
 | =mojeek=            | web           | Mojeek (HTML)                             | may answer with a JS challenge         |
-| =startpage=         | web           | Startpage (HTML)                          | may answer with a challenge            |
+| =startpage=         | web           | Startpage (HTML)                          | disabled: JS proof-of-work wall for automated clients |
 | =wikipedia=         | web           | MediaWiki search API                      | follows =lang=                         |
 | =yahoo=             | web           | Yahoo (HTML)                              | disabled: often refuses automated clients |
 | =yacy=              | web           | YaCy RSS                                  | disabled; set =instance=               |
@@ -344,7 +344,7 @@ After merging and the lens, and before module result filters, the search service
 - =make test-live= also runs =/lql/live/operators=: operators against the real engines.
 
 * Health and suspension
-Every attempt is recorded per engine, except an engine cut off as a straggler (=search.straggler_ms=: it was only slower than the engines that already answered). =blocked= (captcha, 403, 429, 503) suspends the engine immediately for =health.suspend_base_s= (60 s), doubling on each repeat up to =health.suspend_max_s= (1 h). =timeout=, =fetch-error= and =parse-mismatch= suspend after =health.failures_before_suspend= (3) in a row. Any =ok= or =empty= answer clears it. Suspended engines appear in responses as =suspended= with the time remaining; =/api/v1/stats= and =libresearch --server … health= show the numbers.
+Every attempt is recorded per engine, except an engine cut off as a straggler (=search.straggler_ms=: it was only slower than the engines that already answered). =blocked= (captcha, 403, 429, 503) suspends the engine immediately for =health.suspend_base_s= (60 s), doubling on each repeat up to =health.suspend_max_s= (1 day; a site that keeps refusing us is retried rarely, so it is not provoked into a longer block). =timeout=, =fetch-error= and =parse-mismatch= suspend after =health.failures_before_suspend= (3) in a row. Any =ok= or =empty= answer clears it. Suspended engines appear in responses as =suspended= with the time remaining; =/api/v1/stats= and =libresearch --server … health= show the numbers.
 
 * Writing a new engine
 1. Capture a real response: save the page or API answer for a sample query.

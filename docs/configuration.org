@@ -3,8 +3,8 @@
 #+authors: Zach Podbielniak
 #+categories: libresearch documentation
 #+created: 2026-10-28T00:00:00-04:00
-#+updated: 2026-11-03T00:00:00-05:00
-#+version: 0.8.0
+#+updated: 2026-11-18T22:57:58-05:00
+#+version: 0.9.4
 
 * Overview
 Configuration is YAML, validated against one schema (=src/config/lrs-config.c=). The schema also generates the commented example (=data/default-config.yaml=) and the full key table ([[file:config-reference.org][config-reference.org]]); a test fails if either drifts from the schema. Run =make generate= after changing the schema.
@@ -90,8 +90,8 @@ ui:
   theme: catppuccin-mocha
   accent: lavender
 engines:
-  startpage:
-    enabled: false
+  startpage:          # off by default (JS challenge); try it from your network
+    enabled: true
   wikipedia:
     weight: 1.2
   invidious:

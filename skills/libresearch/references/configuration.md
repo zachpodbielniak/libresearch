@@ -43,7 +43,7 @@ YAML validated against one schema. Every key has a default; keep only what you c
 | `proxy.randomize_credentials` | `false` | Tor stream isolation |
 | `cache.enabled` / `cache.dir` | `true` / XDG cache | |
 | `cache.ttl_search` / `ttl_infobox` / `ttl_media` | 3600 / 86400 / 604800 s | |
-| `health.suspend_base_s` / `suspend_max_s` / `failures_before_suspend` | 60 / 3600 / 3 | |
+| `health.suspend_base_s` / `suspend_max_s` / `failures_before_suspend` | 60 / 86400 / 3 | |
 | `rate_limit.enabled` | `false` | always on when public |
 | `rate_limit.search_per_minute` / `api_per_minute` / `proxy_per_minute` | 30 / 60 / 600 | restart |
 | `api.enabled` / `api.require_token` / `api.tokens` | true / false / [] | tokens are secrets |
@@ -68,7 +68,7 @@ YAML validated against one schema. Every key has a default; keep only what you c
 ```yaml
 engines:                 # overrides: enabled, weight, timeout_ms, instance, vars, max_results, user_agent,
                          #   token/token_file/token_env/token_env_file, allow_public; "base: <id>" adds an instance
-  startpage: { enabled: false }
+  startpage: { enabled: true }   # off by default: a JS challenge for automated clients
   ddg: { weight: 1.5, timeout_ms: 3000 }
   invidious: { instance: "https://invidious.example.org" }
   myengine:              # a mapping with a url is a full inline engine definition

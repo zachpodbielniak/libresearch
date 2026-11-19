@@ -17,12 +17,12 @@ curl -fsS "$S/api/v1/modules" | jq .errors
 | `timeout` | too slow | raise `search.timeout_ms` or `engines.ID.timeout_ms`; check proxy. "cut off N ms after the first engine answered": slower than the others by more than `search.straggler_ms` (1500; 0 = always wait); not counted toward suspension |
 | `fetch-error` | transport/HTTP error | read `message` |
 | `parse-mismatch` | page no longer matches selectors | engine markup changed: refresh fixture + YAML |
-| `suspended` | skipped after failures | wait (message has seconds left) or restart |
+| `suspended` | skipped after failures; a repeat block doubles the wait up to `health.suspend_max_s` (1 day) | wait (message has seconds left) or restart |
 | `empty` | no results | rephrase |
 
 ## Exit codes / API errors
 
-- Exit 3 / all engines failed: this address is being refused. API engines (wikipedia, github, crates, npm, archlinux, ...) rarely block; scraped ones (brave, startpage, mojeek, bing) do.
+- Exit 3 / all engines failed: this address is being refused. API engines (wikipedia, github, crates, npm, archlinux, ...) rarely block; scraped ones (brave, startpage, mojeek, bing) do; startpage is off by default (a JS proof-of-work page).
 - Exit 2 / `no_engines`: the category/engine list has no enabled engine; `libresearch engines -C CATEGORY`. Engines needing `instance` (invidious, searxng, yacy) say so.
 - 401/403 from the API: `api.require_token` is on; send `Authorization: Bearer TOKEN`. `/api/v1/config` always needs one.
 - 429: per-client rate limit; behind a proxy set `server.trusted_proxies` or everyone shares one bucket.

@@ -37,7 +37,7 @@
 | =cache.memory_entries= | int 0..100000 | =256= | no | Entries kept in the in-memory front cache |
 | =cache.max_disk_mb= | int 1..1048576 | =512= | no | Disk budget; the oldest entries are evicted by the sweep |
 | =health.suspend_base_s= | int 1..86400 | =60= | no | First suspension after an engine blocks us; doubles on each repeat |
-| =health.suspend_max_s= | int 1..604800 | =3600= | no | Longest suspension |
+| =health.suspend_max_s= | int 1..604800 | =86400= | no | Longest suspension |
 | =health.failures_before_suspend= | int 1..100 | =3= | no | Consecutive timeouts/errors before an engine is suspended |
 | =lql.enabled= | bool | =true= | no | Accept LQL queries (libresearch query, /api/v1/query, /query and the search box shorthand) |
 | =lql.max_query_chars= | int 64..65536 | =4096= | no | Longest LQL query text |
