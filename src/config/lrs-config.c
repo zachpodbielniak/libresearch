@@ -94,7 +94,7 @@ static const LrsConfigKey schema[] = {
 	/* health */
 	{ "health.suspend_base_s", LRS_CONFIG_TYPE_INT, "60", 1, 86400, NULL,
 	  "First suspension after an engine blocks us; doubles on each repeat", LRS_CONFIG_KEY_NONE },
-	{ "health.suspend_max_s", LRS_CONFIG_TYPE_INT, "3600", 1, 604800, NULL,
+	{ "health.suspend_max_s", LRS_CONFIG_TYPE_INT, "86400", 1, 604800, NULL,
 	  "Longest suspension", LRS_CONFIG_KEY_NONE },
 	{ "health.failures_before_suspend", LRS_CONFIG_TYPE_INT, "3", 1, 100, NULL,
 	  "Consecutive timeouts/errors before an engine is suspended", LRS_CONFIG_KEY_NONE },

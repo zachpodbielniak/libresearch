@@ -77,7 +77,7 @@ health:
   # First suspension after an engine blocks us; doubles on each repeat
   suspend_base_s: 60
   # Longest suspension
-  suspend_max_s: 3600
+  suspend_max_s: 86400
   # Consecutive timeouts/errors before an engine is suspended
   failures_before_suspend: 3
 

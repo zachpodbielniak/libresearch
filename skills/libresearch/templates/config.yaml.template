@@ -21,7 +21,7 @@ ui:
 # proxy:
 #   list_file: ~/.config/libresearch/proxies.txt
 engines:
-  # startpage: { enabled: false }
+  # startpage: { enabled: true }   # off by default: a JS challenge for automated clients
   # ddg: { weight: 1.5 }
   # invidious: { instance: "https://invidious.example.org" }
 lenses:

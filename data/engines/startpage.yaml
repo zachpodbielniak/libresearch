@@ -1,9 +1,14 @@
-# Startpage: Google results through a privacy proxy.
+# Startpage: Google results through a privacy proxy. Disabled by default:
+# since late 2026 Startpage answers automated clients with a JavaScript
+# proof-of-work page ("Verifying...") instead of results, so it is
+# suspended as blocked on every search. Enable it only if it works from
+# your network.
 id: startpage
 name: Startpage
 description: Startpage (Google results without tracking)
 homepage: https://www.startpage.com
 categories: [web]
+enabled: false
 format: html
 url: "https://www.startpage.com/sp/search?q={query}&page={page}&language={lang_short}"
 paging: { start: 1, step: 1 }
