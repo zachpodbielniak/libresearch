@@ -192,6 +192,36 @@ test_json_roundtrip(void)
 	g_assert_error(error, LRS_ERROR, LRS_ERROR_PARSE);
 }
 
+/* Warnings: in JSON (round trip) and under the plain-text header; none, no line. */
+static void
+test_warnings(void)
+{
+	g_autoptr(LrsSearchResponse) response = sample_response();
+	g_autoptr(JsonNode) node = NULL;
+	g_autoptr(LrsSearchResponse) parsed = NULL;
+	g_autoptr(GError) error = NULL;
+	g_autofree gchar *before = NULL;
+	g_autofree gchar *plain = NULL;
+	g_autofree gchar *json = NULL;
+	const gchar *text = "relevance filter off: typesafe / jev-latest is out of credits (HTTP 402); "
+	                    "add credits with the provider; results are not filtered";
+
+	before = lrs_serialize_plain(response, NULL, FALSE);
+	g_assert_null(strstr(before, "! warning:"));
+
+	lrs_search_response_add_warning(response, text);
+	node = lrs_search_response_to_json(response, NULL);
+	json = lrs_json_to_string(node, FALSE);
+	g_assert_nonnull(strstr(json, "\"warnings\":[\"relevance filter off: typesafe / jev-latest is out of credits"));
+	parsed = lrs_search_response_from_json(node, &error);
+	g_assert_no_error(error);
+	g_assert_cmpuint(parsed->warnings->len, ==, 1);
+	g_assert_cmpstr(g_ptr_array_index(parsed->warnings, 0), ==, text);
+
+	plain = lrs_serialize_plain(response, NULL, FALSE);
+	g_assert_nonnull(strstr(plain, "\n! warning: relevance filter off: typesafe / jev-latest is out of credits"));
+}
+
 /* Hidden results: disclosed in JSON (round trip) and plain text, never in results. */
 static void
 test_hidden_results(void)
@@ -362,6 +392,7 @@ main(
 	g_test_add_func("/serialize/json-roundtrip", test_json_roundtrip);
 	g_test_add_func("/serialize/plain-color", test_plain_color);
 	g_test_add_func("/serialize/hidden", test_hidden_results);
+	g_test_add_func("/serialize/warnings", test_warnings);
 	g_test_add_func("/serialize/fields-yaml", test_fields_and_yaml);
 	g_test_add_func("/serialize/error-document", test_error_document);
 	g_test_add_func("/extract/article", test_extract_article);

@@ -412,6 +412,10 @@ G_DEFINE_AUTOPTR_CLEANUP_FUNC(LrsEngineStatus, lrs_engine_status_unref)
  * @suggestions: (element-type utf8): related query suggestions
  * @hidden: (element-type LrsResult): results a filter hid (each with
  *   @hidden_by set), best first; not counted in @results or the page size
+ * @warnings: (element-type utf8): one line per part of the search that
+ *   degraded without failing it, e.g. a result filter that could not run
+ *   ("relevance filter off: typesafe / jev-latest is out of credits");
+ *   every surface shows them so a worse answer is never silent
  * @redirect: (nullable): a bang resolved to this URL; no search was run
  * @elapsed_ms: total wall time
  * @created: UNIX time the response was produced
@@ -427,6 +431,7 @@ struct _LrsSearchResponse
 	GPtrArray   *statuses;
 	GPtrArray   *suggestions;
 	GPtrArray   *hidden;
+	GPtrArray   *warnings;
 	gchar       *redirect;
 	gint64       elapsed_ms;
 	gint64       created;
@@ -451,6 +456,12 @@ lrs_search_response_ref(
 void
 lrs_search_response_unref(
 	LrsSearchResponse  *self
+);
+
+void
+lrs_search_response_add_warning(
+	LrsSearchResponse  *self,
+	const gchar        *text
 );
 
 guint

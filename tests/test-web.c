@@ -56,6 +56,22 @@ fixture_setup(
 		extra_owned = g_strjoinv(ext_dir, parts);
 		extra = extra_owned;
 	}
+	/* "@TESTMODDIR@": a module directory holding only test-module.so (its
+	 * result filter fails for the query "filter fails") */
+	if (extra != NULL && strstr(extra, "@TESTMODDIR@") != NULL) {
+		g_auto(GStrv) parts = g_strsplit(extra, "@TESTMODDIR@", -1);
+		g_autofree gchar *mod_dir = g_build_filename(g_get_user_data_dir(), "test-modules", NULL);
+		g_autofree gchar *target = g_build_filename(LRS_TEST_BUILDDIR, "tests", "modules", "test-module.so", NULL);
+		g_autofree gchar *link = g_build_filename(mod_dir, "test-module.so", NULL);
+		gchar *joined;
+
+		g_assert_cmpint(g_mkdir_with_parents(mod_dir, 0700), ==, 0);
+		g_assert_true(symlink(target, link) == 0 || errno == EEXIST);
+		joined = g_strjoinv(mod_dir, parts);
+		g_free(extra_owned);
+		extra_owned = joined;
+		extra = extra_owned;
+	}
 	f->engines = lrs_test_server_new();
 	/* "@BASE@": this fixture's engine server */
 	if (extra != NULL && strstr(extra, "@BASE@") != NULL) {
@@ -1093,6 +1109,35 @@ test_proxy_and_static(
 }
 
 /* LrsWebExtension modules: opt-in, routes, panel, CSS, refusals. */
+/*
+ * A result filter that could not run (the relevance model out of credits)
+ * shows as a warning notice above the results, escaped, and in the JSON
+ * API's "warnings"; a search whose filters ran shows none.
+ */
+static void
+test_filter_warning(
+	Fixture        *f,
+	gconstpointer   data
+){
+	g_autofree gchar *page = NULL;
+	g_autofree gchar *fine = NULL;
+	g_autofree gchar *json = NULL;
+
+	(void)data;
+	g_assert_cmpuint(get(f, "/search?q=filter%20fails&engines=fake", NULL, &page, NULL), ==, 200);
+	g_assert_nonnull(strstr(page, "<div class=\"notice warning\" role=\"status\">test filter off: "
+	                              "its backend is unavailable; results are not filtered</div>"));
+	/* the results are still there, unfiltered */
+	g_assert_nonnull(strstr(page, "https://safe.example/2"));
+
+	g_assert_cmpuint(get(f, "/search?q=hello&engines=fake", NULL, &fine, NULL), ==, 200);
+	g_assert_null(strstr(fine, "notice warning"));
+
+	g_assert_cmpuint(get(f, "/api/v1/search?q=filter%20fails&engines=fake", NULL, &json, NULL), ==, 200);
+	g_assert_nonnull(strstr(json, "\"warnings\" : [\n    \"test filter off: its backend is unavailable; "
+	                              "results are not filtered\"\n  ]"));
+}
+
 static void
 test_web_extension(
 	Fixture        *f,
@@ -1592,6 +1637,8 @@ main(
 	g_test_add("/web/extension-opt-in", Fixture,
 	           "plugins:\n  dirs: [\"@EXTDIR@\"]\n",
 	           fixture_setup, test_web_extension_opt_in, fixture_teardown);
+	g_test_add("/web/filter-warning", Fixture,
+	           "plugins:\n  dirs: [\"@TESTMODDIR@\"]\n", fixture_setup, test_filter_warning, fixture_teardown);
 	g_test_add("/web/reload", Fixture, NULL, fixture_setup, test_reload, fixture_teardown);
 	g_test_add("/web/query", Fixture, NULL, fixture_setup, test_query_routes, fixture_teardown);
 	g_test_add("/web/query-disabled", Fixture, "lql:\n  enabled: false\n", fixture_setup, test_query_disabled,

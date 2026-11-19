@@ -59,7 +59,7 @@ libresearch query 'search "fedora 44 release", category: NEWS | limit 5 | fields
 
 ## The decide module (relevance filtering)
 
-Full documentation: `docs/decide.org`. Opt-in (`modules.decide.enabled: true`), built with `make AI=1`. One decision request per search asks, for each of the top `max_results` results, whether it is about what the query wants; below `drop_below` (0.15) it is hidden — listed under `hidden` in the JSON (with `hidden_by`, e.g. "Jev", and `extra.relevance`), as "N hidden by Jev" plus a toggle on the page — otherwise `demote` scales its score; `annotate: true` adds `extra.relevance` to every judged result. Answers are cached per model+query+URL (`cache_ttl`). Failures leave results unfiltered.
+Full documentation: `docs/decide.org`. Opt-in (`modules.decide.enabled: true`), built with `make AI=1`. One decision request per search asks, for each of the top `max_results` results, whether it is about what the query wants; below `drop_below` (0.15) it is hidden — listed under `hidden` in the JSON (with `hidden_by`, e.g. "Jev", and `extra.relevance`), as "N hidden by Jev" plus a toggle on the page — otherwise `demote` scales its score; `annotate: true` adds `extra.relevance` to every judged result. Answers are cached per model+query+URL (`cache_ttl`). Failures leave results unfiltered and add a line to the response's `warnings` (out of credits, rejected key, rate limited, timed out, or the provider's message), shown as a notice on the results page and a `! warning:` line in plain output.
 
 ```yaml
 modules:

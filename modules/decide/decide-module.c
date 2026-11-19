@@ -180,6 +180,44 @@ job_free(
 	g_free(job);
 }
 
+/*
+ * The warning shown on the results page when the relevance model could
+ * not run: "relevance filter off: <model> <reason>; results are not
+ * filtered". Running out of credits gets its own words because it does
+ * not clear by itself; ai-glib reports a 402 as a plain HTTP failure, so
+ * the status in the message counts as well as AI_ERROR_INSUFFICIENT_QUOTA.
+ */
+gchar *
+lrs_decide_failure_warning(
+	const gchar   *label,
+	const GError  *error
+){
+	const gchar *reason;
+	g_autofree gchar *detail = NULL;
+
+	g_return_val_if_fail(label != NULL, NULL);
+	g_return_val_if_fail(error != NULL, NULL);
+
+	if (g_error_matches(error, AI_ERROR, AI_ERROR_INSUFFICIENT_QUOTA) ||
+	    strstr(error->message, "(HTTP 402)") != NULL)
+		reason = "is out of credits (HTTP 402); add credits with the provider";
+	else if (g_error_matches(error, AI_ERROR, AI_ERROR_INVALID_API_KEY))
+		reason = "rejected the API key";
+	else if (g_error_matches(error, AI_ERROR, AI_ERROR_RATE_LIMITED))
+		reason = "is rate limiting us";
+	else if (g_error_matches(error, AI_ERROR, AI_ERROR_TIMEOUT))
+		reason = "timed out";
+	else {
+		/* anything else: the provider's own message, kept to one short line */
+		g_autofree gchar *line = g_strndup(error->message, 160);
+
+		g_strdelimit(line, "\r\n", ' ');
+		detail = g_strdup_printf("failed: %s", line);
+		reason = detail;
+	}
+	return g_strdup_printf("relevance filter off: %s %s; results are not filtered", label, reason);
+}
+
 static void
 on_decided(
 	GObject       *source,
@@ -195,9 +233,12 @@ on_decided(
 
 	response = ai_decider_decide_finish(AI_DECIDER(source), result, &error);
 	if (response == NULL) {
-		/* fail open: the search goes on unfiltered; the service logs it */
-		g_task_return_new_error(task, LRS_ERROR, LRS_ERROR_NETWORK,
-		                        "relevance decision failed (%s): %s", job->self->label, error->message);
+		/* fail open: the search goes on unfiltered; the service logs the
+		 * provider's full error and shows this message as a warning */
+		g_autofree gchar *warning = lrs_decide_failure_warning(job->self->label, error);
+
+		g_message("decide: relevance decision failed (%s): %s", job->self->label, error->message);
+		g_task_return_new_error(task, LRS_ERROR, LRS_ERROR_NETWORK, "%s", warning);
 		return;
 	}
 	for (i = 0; i < job->judged->len; i++) {

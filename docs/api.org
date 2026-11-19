@@ -3,8 +3,8 @@
 #+authors: Zach Podbielniak
 #+categories: libresearch documentation
 #+created: 2026-10-28T00:00:00-04:00
-#+updated: 2026-11-04T00:00:00-05:00
-#+version: 0.9.1
+#+updated: 2026-11-18T23:09:22-05:00
+#+version: 0.9.5
 
 * Overview
 =libresearchd= serves a versioned REST API under =/api/v1=, a SearXNG-compatible endpoint at =/search?format=json=, and the HTML interface. The machine-readable description is =GET /api/v1/openapi.yaml= (OpenAPI 3.1).
@@ -89,12 +89,15 @@ The document (=libresearch.search/1=, also =libresearch schema search=):
      "elapsed_ms": 412, "cached": false, "message": null}
   ],
   "suggestions": [],
+  "warnings": [],
   "redirect": null,
   "elapsed_ms": 640,
   "created": 1793145600
 }
 #+end_src
 =hidden= lists results a result filter hid (the =decide= module's off-topic results, [[file:decide.org][decide.org]]), best first, with the same members as =results= plus =hidden_by= (who hid it); it is empty without such a filter and does not count toward the page size. =extra.relevance= on a hidden result is the reason.
+
+=warnings= lists, one line each, what made this answer worse without failing it. Today that is a result filter that could not run: the =decide= module's relevance model out of credits, rejecting its key, rate limited, timed out or down ("relevance filter off: typesafe / jev-latest is out of credits (HTTP 402); add credits with the provider; results are not filtered"). The search still answers, unfiltered; the web page shows each line as a notice above the results and the CLI prints it as a =! warning:= line under its header. It is empty when nothing degraded.
 
 =extra= carries engine-specific facts as strings (=stars=, =language=, =version=, =downloads=, =duration=, =views=, =license=, =points=, …).
 

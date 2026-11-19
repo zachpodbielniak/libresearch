@@ -135,6 +135,10 @@ components:
         infoboxes: { type: array, items: { type: object } }
         engines: { type: array, items: { type: object } }
         suggestions: { type: array, items: { type: string } }
+        warnings:
+          description: What degraded this answer without failing it (e.g. the decide relevance filter out of credits); empty when nothing did
+          type: array
+          items: { type: string }
         redirect: { type: [string, "null"] }
         elapsed_ms: { type: integer }
         created: { type: integer }

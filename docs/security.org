@@ -3,8 +3,8 @@
 #+authors: Zach Podbielniak
 #+categories: libresearch documentation
 #+created: 2026-10-28T00:00:00-04:00
-#+updated: 2026-11-04T00:00:00-05:00
-#+version: 0.9.1
+#+updated: 2026-11-18T23:09:22-05:00
+#+version: 0.9.5
 
 * Threat model
 A public instance takes untrusted queries, untrusted URLs (image proxy, =fetch=) and untrusted engine responses. The goals: no request reaches the operator's internal network, no engine or query text can run script in a visitor's browser, visitors' addresses and queries are not leaked to third parties or logs, and one abusive client cannot exhaust the instance or get it banned by engines. Configuration, modules, script plugins, themes and =config.c= are trusted operator input.
@@ -88,7 +88,7 @@ The optional =research= module ([[file:research.org][research.org]]) sends a que
 - Dead pages are read from the Wayback Machine (=archive_fallback=), which therefore learns the URL; turn it off if that matters.
 
 * The decide module
-The optional =decide= module ([[file:decide.org][decide.org]]) sends the query and the top results' titles, URLs and snippets to a decision model: local with Ollama, a third party with TypeSafe Jev or a remote Laya. It is opt-in twice, refuses =server.public= instances unless =allow_public=, reads API keys from the environment or a file (never from the YAML itself, so =config dump= cannot print them), and fails open: a decision error never blocks a search.
+The optional =decide= module ([[file:decide.org][decide.org]]) sends the query and the top results' titles, URLs and snippets to a decision model: local with Ollama, a third party with TypeSafe Jev or a remote Laya. It is opt-in twice, refuses =server.public= instances unless =allow_public=, reads API keys from the environment or a file (never from the YAML itself, so =config dump= cannot print them), and fails open: a decision error never blocks a search, and the response says the results are unfiltered (=warnings=).
 
 * The personal index
 The optional =index= module ([[file:personal-index.org][personal-index.org]]) writes the text of the pages libresearch reads to a local SQLite database: browsing history on disk. It is opt-in twice (built with =INDEX=1=, enabled with =modules.index.enabled=), creates the file mode =0600= in a =0700= directory, sends nothing anywhere, refuses =server.public= instances unless =allow_public= (one index would be shared by every visitor), never sees clicks (result links still go straight to the page), honours an =exclude= host list, ages automatic saves out, and =libresearch index purge= removes everything and compacts the file so no text lingers in free pages or the WAL. Queries are never passed to FTS5 as syntax.

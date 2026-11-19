@@ -3,8 +3,8 @@
 #+authors: Zach Podbielniak
 #+categories: libresearch documentation
 #+created: 2026-10-28T00:00:00-04:00
-#+updated: 2026-11-01T00:00:00-04:00
-#+version: 0.6.0
+#+updated: 2026-11-18T23:09:22-05:00
+#+version: 0.9.5
 
 * Overview
 The =decide= module asks a *decision model* typed questions about search results and acts on the answers. A decision model does not write text: it returns calibrated probabilities ("is this true?", "which of these?", "how much?"), and libresearch decides what to do with them.
@@ -12,6 +12,8 @@ The =decide= module asks a *decision model* typed questions about search results
 Its first job is a *relevance filter*. For each search, one request asks for every one of the top results: "is this result about what the query is looking for?". Results the model is confident are junk (another meaning of a query word, an unrelated product, SEO spam, a page that only shares a word) are hidden; results it is unsure about are moved down; the rest keep their place. On "what is emacs" it hides the video-tool spam some engines return and leaves only pages about Emacs.
 
 Every probability is also kept on the result (=LrsResult.relevance=); the [[file:ai.org][ai]] module's deep research reads only the pages rated relevant.
+
+Failing is never silent either. A decision that cannot be made (the provider out of credits, a rejected key, a rate limit, a timeout, an outage) leaves the results unfiltered, so a search never fails because of this module, and says so: a yellow notice above the results reads, for example, "relevance filter off: typesafe / jev-latest is out of credits (HTTP 402); add credits with the provider; results are not filtered". The JSON API carries the same line in =warnings=, the CLI prints it as =! warning: ...= under its header, and the daemon log keeps the provider's full error. Out of credits is recognised by =AI_ERROR_INSUFFICIENT_QUOTA= or an HTTP 402 status; other failures quote the provider's message.
 
 Hiding is never silent. The results page says "2 hidden by Jev" in the line above the results, and a "Show the 2 hidden by Jev" toggle under it lists them dimmed, each with its relevance score as the reason. The JSON API lists them under =hidden= (with =hidden_by=), and the CLI's plain output counts them in its header and lists them at the end. Hidden results do not use up the page size.
 
