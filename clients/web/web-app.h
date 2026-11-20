@@ -313,6 +313,12 @@ web_csrf_token(
 );
 
 gboolean
+web_origin_allowed(
+	WebApp       *app,
+	HtmxRequest  *request
+);
+
+gboolean
 web_form_trusted(
 	WebApp       *app,
 	HtmxRequest  *request

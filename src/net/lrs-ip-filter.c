@@ -121,6 +121,55 @@ lrs_ip_string_is_public(
 }
 
 /**
+ * lrs_host_is_local:
+ * @host: (nullable): a URL host: a name, an IPv4 address or an IPv6
+ *   address with or without brackets
+ *
+ * Whether @host names this machine or the local network by its spelling
+ * alone, without a DNS lookup: a non-public address literal, "localhost"
+ * and *.localhost, a single-label name, or a name under .local, .lan,
+ * .internal, .localdomain or .home.arpa. A public instance's name that
+ * happens to resolve to a private address is not local by this test.
+ *
+ * Returns: %TRUE if @host is local by its spelling; %FALSE for %NULL
+ */
+gboolean
+lrs_host_is_local(
+	const gchar  *host
+){
+	static const gchar * const suffixes[] = {
+		".localhost", ".local", ".lan", ".internal", ".localdomain", ".home.arpa", NULL
+	};
+	g_autofree gchar *name = NULL;
+	gsize len;
+	guint i;
+
+	if (host == NULL || host[0] == '\0')
+		return FALSE;
+
+	/* an address literal: [v6], v6 or v4 */
+	len = strlen(host);
+	if (host[0] == '[' && len > 2 && host[len - 1] == ']')
+		name = g_strndup(host + 1, len - 2);
+	else
+		name = g_ascii_strdown(host, -1);
+	if (g_hostname_is_ip_address(name))
+		return !lrs_ip_string_is_public(name);
+
+	/* a name: drop a trailing root dot, then look at its shape */
+	len = strlen(name);
+	if (len > 0 && name[len - 1] == '.')
+		name[len - 1] = '\0';
+	if (name[0] == '\0' || strchr(name, '.') == NULL)
+		return TRUE;
+	for (i = 0; suffixes[i] != NULL; i++) {
+		if (g_str_has_suffix(name, suffixes[i]))
+			return TRUE;
+	}
+	return FALSE;
+}
+
+/**
  * lrs_ip_in_cidrs:
  * @address: an address
  * @cidrs: (array zero-terminated=1): CIDR strings; a bare address means /32 or /128

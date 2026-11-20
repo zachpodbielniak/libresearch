@@ -36,6 +36,28 @@ test_ip_public(void)
 }
 
 static void
+test_host_local(void)
+{
+	static const struct { const gchar *host; gboolean local; } cases[] = {
+		{ "127.0.0.1", TRUE }, { "10.0.0.5", TRUE }, { "[::1]", TRUE }, { "::1", TRUE },
+		{ "8.8.8.8", FALSE }, { "[2606:4700:4700::1111]", FALSE },
+		{ "localhost", TRUE }, { "LOCALHOST", TRUE }, { "app.localhost", TRUE },
+		{ "searx", TRUE }, { "nas.lan", TRUE }, { "printer.local", TRUE },
+		{ "db.internal", TRUE }, { "box.home.arpa", TRUE }, { "host.localdomain", TRUE },
+		{ "localhost.", TRUE },
+		{ "example.com", FALSE }, { "www.bing.com", FALSE }, { "local.example.com", FALSE },
+		{ "", FALSE }, { NULL, FALSE },
+	};
+	guint i;
+
+	for (i = 0; i < G_N_ELEMENTS(cases); i++) {
+		if (lrs_host_is_local(cases[i].host) != cases[i].local)
+			g_error("%s: expected %s", cases[i].host != NULL ? cases[i].host : "(null)",
+			        cases[i].local ? "local" : "not local");
+	}
+}
+
+static void
 test_client_resolution(void)
 {
 	const gchar *trusted[] = { "127.0.0.1/32", "10.0.0.0/8", NULL };
@@ -374,6 +396,207 @@ test_http_guard_and_proxy_failure(void)
 }
 
 /* ------------------------------------------------------------------------ */
+/* A resolver that sends made-up public-looking names to 127.0.0.1           */
+/* ------------------------------------------------------------------------ */
+
+/*
+ * The redirect guard only acts when a request starts at a host that is not
+ * local by its spelling. Test servers listen on 127.0.0.1, so this resolver
+ * answers *.example with 127.0.0.1 to stand in for a public engine.
+ */
+typedef struct { GResolver parent_instance; } FakeResolver;
+typedef struct { GResolverClass parent_class; } FakeResolverClass;
+
+static GType fake_resolver_get_type(void);
+G_DEFINE_TYPE(FakeResolver, fake_resolver, G_TYPE_RESOLVER)
+
+static GList *
+fake_lookup(
+	const gchar               *hostname,
+	GResolverNameLookupFlags   flags,
+	GError                   **error
+){
+	if (!g_str_has_suffix(hostname, ".example") || (flags & G_RESOLVER_NAME_LOOKUP_FLAGS_IPV6_ONLY) != 0) {
+		g_set_error(error, G_RESOLVER_ERROR, G_RESOLVER_ERROR_NOT_FOUND, "no address for %s", hostname);
+		return NULL;
+	}
+	return g_list_prepend(NULL, g_inet_address_new_loopback(G_SOCKET_FAMILY_IPV4));
+}
+
+static GList *
+fake_lookup_by_name(
+	GResolver     *resolver,
+	const gchar   *hostname,
+	GCancellable  *cancellable,
+	GError       **error
+){
+	(void)resolver;
+	(void)cancellable;
+	return fake_lookup(hostname, G_RESOLVER_NAME_LOOKUP_FLAGS_DEFAULT, error);
+}
+
+static GList *
+fake_lookup_by_name_with_flags(
+	GResolver                 *resolver,
+	const gchar               *hostname,
+	GResolverNameLookupFlags   flags,
+	GCancellable              *cancellable,
+	GError                   **error
+){
+	(void)resolver;
+	(void)cancellable;
+	return fake_lookup(hostname, flags, error);
+}
+
+static void
+fake_lookup_by_name_with_flags_async(
+	GResolver                 *resolver,
+	const gchar               *hostname,
+	GResolverNameLookupFlags   flags,
+	GCancellable              *cancellable,
+	GAsyncReadyCallback        callback,
+	gpointer                   user_data
+){
+	g_autoptr(GTask) task = g_task_new(resolver, cancellable, callback, user_data);
+	GError *error = NULL;
+	GList *addresses = fake_lookup(hostname, flags, &error);
+
+	if (addresses == NULL)
+		g_task_return_error(task, error);
+	else
+		g_task_return_pointer(task, addresses, (GDestroyNotify)g_resolver_free_addresses);
+}
+
+static void
+fake_lookup_by_name_async(
+	GResolver            *resolver,
+	const gchar          *hostname,
+	GCancellable         *cancellable,
+	GAsyncReadyCallback   callback,
+	gpointer              user_data
+){
+	fake_lookup_by_name_with_flags_async(resolver, hostname, G_RESOLVER_NAME_LOOKUP_FLAGS_DEFAULT,
+	                                     cancellable, callback, user_data);
+}
+
+static GList *
+fake_lookup_finish(
+	GResolver     *resolver,
+	GAsyncResult  *result,
+	GError       **error
+){
+	(void)resolver;
+	return g_task_propagate_pointer(G_TASK(result), error);
+}
+
+static void
+fake_resolver_class_init(
+	FakeResolverClass  *klass
+){
+	GResolverClass *resolver_class = G_RESOLVER_CLASS(klass);
+
+	resolver_class->lookup_by_name = fake_lookup_by_name;
+	resolver_class->lookup_by_name_async = fake_lookup_by_name_async;
+	resolver_class->lookup_by_name_finish = fake_lookup_finish;
+	resolver_class->lookup_by_name_with_flags = fake_lookup_by_name_with_flags;
+	resolver_class->lookup_by_name_with_flags_async = fake_lookup_by_name_with_flags_async;
+	resolver_class->lookup_by_name_with_flags_finish = fake_lookup_finish;
+}
+
+static void
+fake_resolver_init(
+	FakeResolver  *self
+){
+	(void)self;
+}
+
+/* Sends @path on @base's port under @host; returns the body or sets @error. */
+static GBytes *
+send_to_host(
+	LrsHttpClient         *client,
+	LrsTestServer         *server,
+	const gchar           *host,
+	const gchar           *path,
+	const LrsHttpOptions  *options,
+	GError               **error
+){
+	g_autoptr(GUri) base = g_uri_parse(lrs_test_server_base(server), G_URI_FLAGS_NONE, NULL);
+	g_autofree gchar *url = g_strdup_printf("http://%s:%d%s", host, g_uri_get_port(base), path);
+	g_autoptr(SoupMessage) message = soup_message_new("GET", url);
+
+	return send_sync(client, message, options, NULL, error);
+}
+
+static void
+test_http_redirect_guard(void)
+{
+	g_autoptr(LrsTestServer) server = lrs_test_server_new();
+	g_autoptr(LrsHttpClient) client = lrs_http_client_new(NULL, NULL);
+	g_autoptr(GResolver) previous = g_resolver_get_default();
+	g_autoptr(GResolver) fake = g_object_new(fake_resolver_get_type(), NULL);
+	g_autoptr(GUri) base = g_uri_parse(lrs_test_server_base(server), G_URI_FLAGS_NONE, NULL);
+	g_autofree gchar *to_literal = NULL;
+	g_autofree gchar *to_other = NULL;
+	g_autofree gchar *to_same = NULL;
+	g_autoptr(GError) error = NULL;
+	GBytes *body;
+	LrsHttpOptions options;
+
+	g_resolver_set_default(fake);
+	to_literal = g_strdup_printf("http://127.0.0.1:%d/secret", g_uri_get_port(base));
+	to_other = g_strdup_printf("http://other.example:%d/secret", g_uri_get_port(base));
+	to_same = g_strdup_printf("http://engine.example:%d/ok", g_uri_get_port(base));
+	lrs_test_server_add(server, "/ok", 200, "text/plain", "ok");
+	lrs_test_server_add(server, "/secret", 200, "text/plain", "internal");
+	lrs_test_server_add_redirect(server, "/to-literal", to_literal);
+	lrs_test_server_add_redirect(server, "/to-other", to_other);
+	lrs_test_server_add_redirect(server, "/to-same", to_same);
+	lrs_http_client_options_init(&options);
+	options.use_proxy = FALSE;
+	options.max_retries = 0;
+	g_assert_true(options.guard_redirects);
+
+	/* a host that resolves privately is fine when asked for directly */
+	body = send_to_host(client, server, "engine.example", "/ok", &options, &error);
+	g_assert_no_error(error);
+	g_bytes_unref(body);
+
+	/* ... and so is a redirect that stays on that host */
+	body = send_to_host(client, server, "engine.example", "/to-same", &options, &error);
+	g_assert_no_error(error);
+	g_bytes_unref(body);
+
+	/* a redirect to a private address literal is refused by its spelling */
+	body = send_to_host(client, server, "engine.example", "/to-literal", &options, &error);
+	g_assert_null(body);
+	g_assert_error(error, LRS_ERROR, LRS_ERROR_FORBIDDEN);
+	g_assert_nonnull(strstr(error->message, "redirect"));
+	g_clear_error(&error);
+
+	/* a redirect to another name that resolves privately is refused at connect */
+	body = send_to_host(client, server, "engine.example", "/to-other", &options, &error);
+	g_assert_null(body);
+	g_assert_error(error, LRS_ERROR, LRS_ERROR_FORBIDDEN);
+	g_clear_error(&error);
+	g_assert_cmpuint(lrs_test_server_hits(server, "/secret"), ==, 0);
+
+	/* a request aimed at a local host may redirect within the local network */
+	body = send_to_host(client, server, "127.0.0.1", "/to-other", &options, &error);
+	g_assert_no_error(error);
+	g_bytes_unref(body);
+	g_assert_cmpuint(lrs_test_server_hits(server, "/secret"), ==, 1);
+
+	/* and the guard can be switched off */
+	options.guard_redirects = FALSE;
+	body = send_to_host(client, server, "engine.example", "/to-literal", &options, &error);
+	g_assert_no_error(error);
+	g_bytes_unref(body);
+	g_assert_cmpuint(lrs_test_server_hits(server, "/secret"), ==, 2);
+
+	g_resolver_set_default(previous);
+}
+
+/* ------------------------------------------------------------------------ */
 /* SSRF guard                                                               */
 /* ------------------------------------------------------------------------ */
 
@@ -610,6 +833,18 @@ test_fetch_archive(void)
 	g_assert_null(refused);
 	g_assert_error(refused_error, LRS_ERROR, LRS_ERROR_FORBIDDEN);
 	g_assert_cmpuint(lrs_test_server_hits(server, "/wayback/available"), ==, 2);
+
+	/* a public instance ignores safe_fetch.allow_private */
+	{
+		g_autofree gchar *yaml_public = g_strconcat("server:\n  public: true\n", yaml, NULL);
+		g_autoptr(LrsContext) context_public = lrs_test_context(yaml_public);
+		g_autoptr(LrsExtractResult) on_public = NULL;
+		g_autoptr(GError) public_error = NULL;
+
+		on_public = fetch_with(context_public, live, LRS_FETCH_ARCHIVE_NEVER, &public_error);
+		g_assert_null(on_public);
+		g_assert_error(public_error, LRS_ERROR, LRS_ERROR_FORBIDDEN);
+	}
 }
 
 int
@@ -619,6 +854,7 @@ main(
 ){
 	lrs_test_init(&argc, &argv);
 	g_test_add_func("/ip/public", test_ip_public);
+	g_test_add_func("/ip/host-local", test_host_local);
 	g_test_add_func("/ip/client-resolution", test_client_resolution);
 	g_test_add_func("/proxy/pool", test_proxy_pool);
 	g_test_add_func("/proxy/randomized", test_proxy_randomized);
@@ -626,6 +862,7 @@ main(
 	g_test_add_func("/http/limits", test_http_limits);
 	g_test_add_func("/http/answers-once", test_http_answers_once);
 	g_test_add_func("/http/guard-and-proxy-failure", test_http_guard_and_proxy_failure);
+	g_test_add_func("/http/redirect-guard", test_http_redirect_guard);
 	g_test_add_func("/safe-fetch/policy", test_safe_fetch_policy);
 	g_test_add_func("/safe-fetch/allowed-private", test_safe_fetch_allowed_private);
 	g_test_add_func("/fetch/archive", test_fetch_archive);

@@ -1240,7 +1240,9 @@ lrs_context_fetch_archive_async(
 	job->options.max_bytes = (gsize)lrs_config_get_int(self->config, "safe_fetch.max_bytes");
 	job->options.timeout_ms = (guint)lrs_config_get_int(self->config, "safe_fetch.timeout_ms");
 	job->options.max_redirects = (guint)lrs_config_get_int(self->config, "safe_fetch.max_redirects");
-	job->options.allow_private = lrs_config_get_bool(self->config, "safe_fetch.allow_private");
+	/* never on a public instance: visitors would reach the local network */
+	job->options.allow_private = lrs_config_get_bool(self->config, "safe_fetch.allow_private") &&
+	                             !lrs_config_get_bool(self->config, "server.public");
 	g_task_set_task_data(task, job, (GDestroyNotify)fetch_job_free);
 
 	if (mode == LRS_FETCH_ARCHIVE_ONLY) {

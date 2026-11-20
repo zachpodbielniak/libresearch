@@ -25,6 +25,9 @@ curl -fsS "$S/api/v1/modules" | jq .errors
 - Exit 3 / all engines failed: this address is being refused. API engines (wikipedia, github, crates, npm, archlinux, ...) rarely block; scraped ones (brave, startpage, mojeek, bing) do; startpage is off by default (a JS proof-of-work page).
 - Exit 2 / `no_engines`: the category/engine list has no enabled engine; `libresearch engines -C CATEGORY`. Engines needing `instance` (invidious, searxng, yacy) say so.
 - 401/403 from the API: `api.require_token` is on; send `Authorization: Bearer TOKEN`. `/api/v1/config` always needs one.
+- 421 `misdirected`: a private instance reached by a name it does not answer to (DNS-rebinding guard); add it to `server.allowed_hosts`, or use the IP/localhost.
+- 403 on `/api/v1/saved` writes or `/x/` POSTs: `Sec-Fetch-Site: cross-site` or an `Origin` naming another host.
+- Engine error `refusing a redirect from HOST to non-public address`: a public engine redirected into the local network; deliberate.
 - 429: per-client rate limit; behind a proxy set `server.trusted_proxies` or everyone shares one bucket.
 - 403 `forbidden` from fetch/proxy: the SSRF guard refused a private/loopback target or a non-image type. Only for trusted local use: `safe_fetch.allow_private: true`.
 

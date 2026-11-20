@@ -121,7 +121,7 @@ lrs_http_client_new(
  * @options: (out caller-allocates): options to initialize
  *
  * Fills in defaults: 10 s deadline, 4 MiB limit, one retry, proxied,
- * no private-address guard.
+ * no private-address guard, and the redirect guard on.
  */
 void
 lrs_http_client_options_init(
@@ -133,6 +133,7 @@ lrs_http_client_options_init(
 	options->max_bytes = 4 * 1024 * 1024;
 	options->max_retries = 1;
 	options->use_proxy = TRUE;
+	options->guard_redirects = TRUE;
 }
 
 /**
@@ -210,9 +211,12 @@ typedef struct
 	GSource        *timeout;
 	GSource        *cancel_idle;      /* answers a caller's cancellation */
 	gulong          network_handler;
+	gulong          restarted_handler;
 	gboolean        timed_out;
 	gboolean        peer_blocked;
+	gboolean        redirect_blocked; /* the blocked peer was reached by a redirect */
 	gchar          *blocked_address;
+	gchar          *origin_host;      /* the request's host before any redirect */
 	guint           attempt;
 	gchar          *proxy;
 	SoupSession    *session;
@@ -238,6 +242,8 @@ send_data_free(
 		g_cancellable_disconnect(d->parent, d->parent_handler);
 	if (d->network_handler != 0)
 		g_signal_handler_disconnect(d->message, d->network_handler);
+	if (d->restarted_handler != 0)
+		g_signal_handler_disconnect(d->message, d->restarted_handler);
 	g_clear_object(&d->parent);
 	g_clear_object(&d->cancellable);
 	g_clear_object(&d->stream);
@@ -247,6 +253,7 @@ send_data_free(
 	g_free(d->language);
 	g_free(d->proxy);
 	g_free(d->blocked_address);
+	g_free(d->origin_host);
 	if (d->buffer != NULL)
 		g_byte_array_unref(d->buffer);
 	g_free(d);
@@ -310,10 +317,16 @@ on_parent_cancelled(
 }
 
 /*
- * SSRF guard for direct connections: once the TCP connection is up (and
+ * SSRF guards for direct connections: once the TCP connection is up (and
  * before any request bytes are written) check the actual peer address.
- * This also covers every redirect hop and DNS rebinding, because it looks
- * at where we really connected rather than at what a name resolved to.
+ * This looks at where we really connected rather than at what a name
+ * resolved to, so it also covers DNS rebinding.
+ *
+ * guard_private refuses every non-public peer, on every redirect hop.
+ * guard_redirects only refuses a non-public peer reached after a redirect
+ * moved the request to another host: a public engine or instance must not
+ * be able to bounce us into the local network, while a request aimed at a
+ * private host on purpose (a self-hosted engine) still works.
  */
 static void
 on_network_event(
@@ -325,8 +338,9 @@ on_network_event(
 	SendData *d = user_data;
 	g_autoptr(GSocketAddress) remote = NULL;
 	GInetAddress *address;
+	gboolean redirected;
+	GUri *uri;
 
-	(void)message;
 	if (event != G_SOCKET_CLIENT_CONNECTED || d->proxy != NULL ||
 	    !G_IS_SOCKET_CONNECTION(connection))
 		return;
@@ -334,12 +348,48 @@ on_network_event(
 	if (remote == NULL || !G_IS_INET_SOCKET_ADDRESS(remote))
 		return;
 	address = g_inet_socket_address_get_address(G_INET_SOCKET_ADDRESS(remote));
-	if (!lrs_ip_is_public(address)) {
-		d->peer_blocked = TRUE;
-		g_free(d->blocked_address);
-		d->blocked_address = g_inet_address_to_string(address);
-		g_cancellable_cancel(d->cancellable);
-	}
+	if (lrs_ip_is_public(address))
+		return;
+
+	/* a private peer: always refused under guard_private; under
+	 * guard_redirects only once a redirect changed the host */
+	uri = soup_message_get_uri(message);
+	redirected = uri == NULL || g_ascii_strcasecmp(g_uri_get_host(uri) != NULL ? g_uri_get_host(uri) : "",
+	                                               d->origin_host != NULL ? d->origin_host : "") != 0;
+	if (!d->options.guard_private && !redirected)
+		return;
+	d->peer_blocked = TRUE;
+	d->redirect_blocked = !d->options.guard_private;
+	g_free(d->blocked_address);
+	d->blocked_address = g_inet_address_to_string(address);
+	g_cancellable_cancel(d->cancellable);
+}
+
+/*
+ * The redirect guard's check by spelling: libsoup moves the message to the
+ * new URL and restarts it. A target that is local by its spelling (an
+ * address literal such as 127.0.0.1, localhost, *.lan) is refused here,
+ * before a pooled keep-alive connection to it could be reused without a
+ * new connect event for on_network_event() to see.
+ */
+static void
+on_restarted(
+	SoupMessage  *message,
+	gpointer      user_data
+){
+	SendData *d = user_data;
+	GUri *uri = soup_message_get_uri(message);
+	const gchar *host = uri != NULL ? g_uri_get_host(uri) : NULL;
+
+	if (d->proxy != NULL || host == NULL ||
+	    g_ascii_strcasecmp(host, d->origin_host != NULL ? d->origin_host : "") == 0 ||
+	    !lrs_host_is_local(host))
+		return;
+	d->peer_blocked = TRUE;
+	d->redirect_blocked = TRUE;
+	g_free(d->blocked_address);
+	d->blocked_address = g_strdup(host);
+	g_cancellable_cancel(d->cancellable);
 }
 
 /* Maps a failure to the error the caller sees and decides on a retry. */
@@ -353,9 +403,15 @@ finish_with_error(
 	/* every path below answers the task, except a retry */
 	d->returned = TRUE;
 	if (d->peer_blocked) {
-		g_task_return_new_error(task, LRS_ERROR, LRS_ERROR_FORBIDDEN,
-		                        "refusing to connect to non-public address %s",
-		                        d->blocked_address != NULL ? d->blocked_address : "?");
+		if (d->redirect_blocked)
+			g_task_return_new_error(task, LRS_ERROR, LRS_ERROR_FORBIDDEN,
+			                        "refusing a redirect from %s to non-public address %s",
+			                        d->origin_host != NULL ? d->origin_host : "?",
+			                        d->blocked_address != NULL ? d->blocked_address : "?");
+		else
+			g_task_return_new_error(task, LRS_ERROR, LRS_ERROR_FORBIDDEN,
+			                        "refusing to connect to non-public address %s",
+			                        d->blocked_address != NULL ? d->blocked_address : "?");
 		g_error_free(error);
 		return;
 	}
@@ -586,9 +642,15 @@ lrs_http_client_send_async(
 		d->parent_handler = g_cancellable_connect(cancellable, G_CALLBACK(on_parent_cancelled), d, NULL);
 	}
 
-	if (d->options.guard_private)
+	/* the host before any redirect, for the redirect guard */
+	if (soup_message_get_uri(message) != NULL)
+		d->origin_host = g_strdup(g_uri_get_host(soup_message_get_uri(message)));
+	if (d->options.guard_private ||
+	    (d->options.guard_redirects && !lrs_host_is_local(d->origin_host)))
 		d->network_handler = g_signal_connect(message, "network-event",
 		                                      G_CALLBACK(on_network_event), d);
+	if (!d->options.guard_private && d->options.guard_redirects && !lrs_host_is_local(d->origin_host))
+		d->restarted_handler = g_signal_connect(message, "restarted", G_CALLBACK(on_restarted), d);
 	if (d->options.timeout_ms > 0) {
 		d->timeout = g_timeout_source_new(d->options.timeout_ms);
 		g_source_set_callback(d->timeout, on_timeout, d, NULL);

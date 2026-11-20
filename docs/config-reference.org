@@ -12,6 +12,7 @@
 | =server.public= | bool | =false= | no | Hosted mode: Secure cookies, rate limiting on, stricter defaults |
 | =server.base_url= | string | =""= | no | Public URL of this instance (for OpenSearch and absolute links); empty derives it from the request |
 | =server.trusted_proxies= | list | =127.0.0.1/32,::1/128= | no | CIDRs whose X-Forwarded-For header is trusted for the client address |
+| =server.allowed_hosts= | list | =""= | no | Extra names this instance answers to when not public (".lan" matches subdomains, "*" any); IP addresses, localhost, this machine's name and base_url's host always work |
 | =search.default_category= | one of =web/images/videos/news/code= | =web= | no | Category used when a request does not name one |
 | =search.results_per_page= | int 5..100 | =20= | no | Results returned per page after merging |
 | =search.timeout_ms= | int 250..60000 | =4000= | no | Default per-engine timeout in milliseconds |

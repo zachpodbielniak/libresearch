@@ -23,6 +23,11 @@ lrs_ip_string_is_public(
 );
 
 gboolean
+lrs_host_is_local(
+	const gchar  *host
+);
+
+gboolean
 lrs_ip_in_cidrs(
 	GInetAddress         *address,
 	const gchar * const  *cidrs

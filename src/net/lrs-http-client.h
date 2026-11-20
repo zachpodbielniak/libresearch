@@ -21,6 +21,9 @@ G_BEGIN_DECLS
  * @max_retries: retries after a transport failure
  * @use_proxy: route through the configured proxy pool
  * @guard_private: refuse connections to non-public addresses (SSRF guard)
+ * @guard_redirects: refuse a redirect to another host that lands on a
+ *   non-public address, unless the request's own host is local by its
+ *   spelling (lrs_host_is_local()); on by default
  * @language: (nullable): sets Accept-Language when not already present
  *
  * Per-request options for lrs_http_client_send_async().
@@ -33,6 +36,7 @@ typedef struct
 	gboolean       use_proxy;
 	gboolean       guard_private;
 	const gchar   *language;
+	gboolean       guard_redirects;
 } LrsHttpOptions;
 
 #define LRS_TYPE_HTTP_CLIENT (lrs_http_client_get_type())

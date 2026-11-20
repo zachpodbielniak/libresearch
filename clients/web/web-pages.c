@@ -986,9 +986,20 @@ handle_settings(
 	return response;
 }
 
-/* Same-origin check for POSTs: an Origin header, when sent, must name us. */
-static gboolean
-origin_allowed(
+/**
+ * web_origin_allowed:
+ * @app: the application
+ * @request: a request that changes state
+ *
+ * Same-origin check for writes: an Origin header, when the browser sent
+ * one, must name this instance's host ("null" never does). Requests
+ * without an Origin (curl, old browsers) pass; the Host check in
+ * web-app.c has already refused names we do not answer to.
+ *
+ * Returns: %TRUE when the request may come from this site
+ */
+gboolean
+web_origin_allowed(
 	WebApp       *app,
 	HtmxRequest  *request
 ){
@@ -1054,7 +1065,7 @@ web_form_trusted(
 	HtmxRequest  *request
 ){
 	return tokens_equal(htmx_request_get_form_value(request, "csrf"), web_cookie(request, CSRF_COOKIE)) &&
-	       origin_allowed(app, request);
+	       web_origin_allowed(app, request);
 }
 
 static HtmxResponse *
@@ -1075,7 +1086,7 @@ handle_settings_save(
 
 	(void)params;
 	if (!tokens_equal(htmx_request_get_form_value(request, "csrf"), web_cookie(request, CSRF_COOKIE)) ||
-	    !origin_allowed(app, request)) {
+	    !web_origin_allowed(app, request)) {
 		g_autofree gchar *html = web_render_error_page(app, prefs, "Not saved",
 			"The form expired or came from another site. Reload the settings page and try again.");
 		g_autoptr(GString) out = g_string_new(html);

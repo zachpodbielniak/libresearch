@@ -16,6 +16,8 @@ server:
   base_url: ""
   # CIDRs whose X-Forwarded-For header is trusted for the client address
   trusted_proxies: [127.0.0.1/32, "::1/128"]
+  # Extra names this instance answers to when not public (".lan" matches subdomains, "*" any); IP addresses, localhost, this machine's name and base_url's host always work
+  allowed_hosts: []
 
 search:
   # Category used when a request does not name one (web|images|videos|news|code)

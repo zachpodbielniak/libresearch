@@ -191,7 +191,7 @@ main(
 	}
 	if (lrs_config_get_bool(config, "server.public") &&
 	    lrs_config_get_bool(config, "safe_fetch.allow_private"))
-		g_warning("safe_fetch.allow_private is ignored for the image proxy on a public instance");
+		g_warning("safe_fetch.allow_private is ignored on a public instance (image proxy and page fetches)");
 	g_message("libresearchd %s listening on http://%s:%" G_GINT64_FORMAT "/",
 	          LRS_VERSION, host, port);
 

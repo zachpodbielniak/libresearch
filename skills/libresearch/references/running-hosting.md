@@ -45,7 +45,7 @@ The image runs unprivileged, mounts `~/.config/libresearch` read-only at `/etc/l
 ## Hosting checklist
 
 1. TLS reverse proxy in front; libresearchd on `127.0.0.1` unless the proxy is remote.
-2. `server.public: true` (forces rate limits, Secure cookies, HSTS, image proxy; ignores `safe_fetch.allow_private` for `/proxy`).
+2. `server.public: true` (forces rate limits, Secure cookies, HSTS, image proxy; ignores `safe_fetch.allow_private`; answers to any Host name).
 3. `server.base_url: https://search.example.org`; `server.trusted_proxies` = the proxy's address.
 4. Tune `rate_limit.*`.
 5. API policy: open, `api.require_token: true` + `api.tokens`, or `api.enabled: false`.

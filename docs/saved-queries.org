@@ -3,8 +3,8 @@
 #+authors: Zach Podbielniak
 #+categories: libresearch documentation
 #+created: 2026-11-03T00:00:00-05:00
-#+updated: 2026-11-04T00:00:00-05:00
-#+version: 0.9.0
+#+updated: 2026-11-20T00:00:00-05:00
+#+version: 0.9.6
 
 * Overview
 An LQL query ([[file:lql.org][lql.org]]) can be *saved* under a name. A saved query gets an *RSS feed*: every time a feed reader polls it, libresearch runs the query again and answers RSS 2.0, one item per row. libresearch remembers which rows it has already seen, so rows that appear later come with the date they first appeared, and the feed reader shows them as new items. That turns any query into a monitor: new Sabaton lyrics on Genius, new GTK posts this week, GitHub repositories crossing a star count, Reddit posts in one subreddit.
@@ -130,7 +130,7 @@ Editing by hand works while nothing else writes it: keep the schema line, valid 
 - *Confidential queries.* A query that searches a confidential engine (a token-bearing forge, =venture=) produces a feed with those records. That is the point of the key; it also means the key must be treated like the engine's token. The rules of [[file:lql.org][lql.org]] still apply when it runs: model functions refuse confidential rows.
 - *The page and the API show the keys.* =/saved= and =/api/v1/saved= list every feed URL, so they are as sensitive as the file. On an instance others can reach, set =api.require_token= (the API) and keep the instance private.
 - *Public instances.* With =server.public: true= saved queries are off: =/saved=, =/feeds/...= and =/api/v1/saved= answer 404 and =/query= shows no Save link, because one file shared by every visitor would let each of them read, run and delete the others' queries. =saved.allow_public: true= turns them on anyway, for an instance that is public but has one owner.
-- *Forms.* The =/saved= forms carry the same CSRF token as the settings page (a =SameSite=Strict= =HttpOnly= cookie matched by a hidden field) and refuse a foreign =Origin=. =POST= and =DELETE= on =/api/v1/saved= refuse =Sec-Fetch-Site: cross-site=, and sit behind the API gate (=api.require_token=, =api.tokens=).
+- *Forms.* The =/saved= forms carry the same CSRF token as the settings page (a =SameSite=Strict= =HttpOnly= cookie matched by a hidden field) and refuse a foreign =Origin=. =POST= and =DELETE= on =/api/v1/saved= refuse =Sec-Fetch-Site: cross-site= and a foreign =Origin=, and sit behind the API gate (=api.require_token=, =api.tokens=).
 - *Rate limits.* Feed polls and saves count against =rate_limit.query_per_minute= like =/query= (when rate limiting is on: =rate_limit.enabled= or =server.public=). A reader that polls many feeds from one address may need a higher limit.
 - *Cost.* Every poll runs the query: its searches (cached for =cache.ttl_search=) and any model functions. Poll at a sensible interval (an hour is plenty for most monitors), and leave =ai_*= and =decide_*= out of monitored queries unless you want to pay for them on every poll.
 
