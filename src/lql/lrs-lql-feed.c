@@ -14,7 +14,9 @@
  *   title        the title column, else that link()'s text, else the first
  *                other non-empty String column, else "Row N"
  *   description  the snippet column, else every non-NULL column as
- *                "name: value" lines (a link() value as its text)
+ *                "name: value" lines (a link() value as its text);
+ *                HTML-escaped with lines joined by <br>, since readers
+ *                render a description as HTML
  *   guid         the link when there is one (isPermaLink="true"), else
  *                "urn:sha256:" and the hash of the row's non-NULL values,
  *                so an unchanged row keeps its guid from one poll to the
@@ -293,6 +295,27 @@ xml_element(
 	g_string_append_printf(out, "%s<%s>%s</%s>\n", indent, element, escaped, element);
 }
 
+/*
+ * An RSS <description> holds HTML, which feed readers decode and render.
+ * Row text (snippets from search engines, values from queries) is plain
+ * text, so it is HTML-escaped first, with line breaks kept as <br>, and
+ * xml_element() then escapes that HTML for the XML document. Escaping
+ * only once would hand a reader live markup from a third-party page.
+ */
+static void
+html_element(
+	GString      *out,
+	const gchar  *indent,
+	const gchar  *element,
+	const gchar  *text
+){
+	g_autofree gchar *html = g_markup_escape_text(text != NULL ? text : "", -1);
+	g_auto(GStrv) lines = g_strsplit(html, "\n", -1);
+	g_autofree gchar *joined = g_strjoinv("<br>\n", lines);
+
+	xml_element(out, indent, element, joined);
+}
+
 /**
  * lrs_lql_result_to_rss:
  * @self: a result
@@ -328,7 +351,7 @@ lrs_lql_result_to_rss(
 	out = g_string_new("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<rss version=\"2.0\">\n<channel>\n");
 	xml_element(out, "  ", "title", title);
 	xml_element(out, "  ", "link", link != NULL ? link : "");
-	xml_element(out, "  ", "description", description != NULL ? description : title);
+	html_element(out, "  ", "description", description != NULL ? description : title);
 	xml_element(out, "  ", "generator", "libresearch " LRS_VERSION_STRING);
 
 	/* one item per row; a research answer is one item */
@@ -358,7 +381,7 @@ lrs_lql_result_to_rss(
 			xml_element(out, "    ", "link", item_link);
 		g_string_append_printf(out, "    <guid isPermaLink=\"%s\">%s</guid>\n",
 		                       item_link != NULL ? "true" : "false", guid_escaped);
-		xml_element(out, "    ", "description", item_description);
+		html_element(out, "    ", "description", item_description);
 		if (date != NULL)
 			xml_element(out, "    ", "pubDate", date);
 		g_string_append(out, "  </item>\n");

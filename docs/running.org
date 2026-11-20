@@ -3,8 +3,8 @@
 #+authors: Zach Podbielniak
 #+categories: libresearch documentation
 #+created: 2026-10-28T00:00:00-04:00
-#+updated: 2026-10-28T00:00:00-04:00
-#+version: 0.1.0
+#+updated: 2026-11-20T00:00:00-05:00
+#+version: 0.9.6
 
 * Local use
 ** The CLI, no server needed
@@ -79,7 +79,7 @@ It publishes =127.0.0.1:8087=, mounts =~/.config/libresearch= read-only at =/etc
 * Hosting publicly
 ** Checklist
 1. Run behind a TLS-terminating reverse proxy; keep =server.host: 127.0.0.1= unless the proxy is on another machine.
-2. Set =server.public: true=. This turns on: rate limiting (always), =Secure= cookies, =Strict-Transport-Security=, the image proxy for every visitor, and ignores =safe_fetch.allow_private= for =/proxy=.
+2. Set =server.public: true=. This turns on: rate limiting (always), =Secure= cookies, =Strict-Transport-Security=, the image proxy for every visitor, ignores =safe_fetch.allow_private= (image proxy and page fetches), and answers to any host name (a private instance answers only to IP addresses, localhost, its machine name, =server.base_url='s host and =server.allowed_hosts=).
 3. Set =server.base_url= (for OpenSearch and absolute links) and =server.trusted_proxies= to the proxy's address so =X-Forwarded-For= and =X-Forwarded-Proto= are honoured; they are ignored from anyone else.
 4. Tune =rate_limit.*= per client address and minute.
 5. Decide on the API: keep it open, require tokens (=api.require_token: true=, =api.tokens=), or turn it off (=api.enabled: false=). =/api/v1/config= always needs a token.

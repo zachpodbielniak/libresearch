@@ -3,8 +3,8 @@
 #+authors: Zach Podbielniak
 #+categories: libresearch documentation
 #+created: 2026-10-28T00:00:00-04:00
-#+updated: 2026-11-18T23:09:22-05:00
-#+version: 0.9.5
+#+updated: 2026-11-20T00:00:00-05:00
+#+version: 0.9.6
 
 * Threat model
 A public instance takes untrusted queries, untrusted URLs (image proxy, =fetch=) and untrusted engine responses. The goals: no request reaches the operator's internal network, no engine or query text can run script in a visitor's browser, visitors' addresses and queries are not leaked to third parties or logs, and one abusive client cannot exhaust the instance or get it banned by engines. Configuration, modules, script plugins, themes and =config.c= are trusted operator input.
@@ -18,7 +18,10 @@ A public instance takes untrusted queries, untrusted URLs (image proxy, =fetch=)
 5. a size cap (=safe_fetch.max_bytes=, checked against =Content-Length= first and while streaming), a deadline (=safe_fetch.timeout_ms=; =safe_fetch.media_timeout_ms= for =/proxy=), and for =/proxy= an =image/*= content type. =/proxy= remembers a failure or refusal for =cache.ttl_media_miss= seconds and shares one fetch between simultaneous requests for the same image.
 Archived copies (=fetch --archive=, =archive=fallback=) go through the same guard twice: the availability API request, then the snapshot. Only the snapshot timestamp is read from the availability answer (14 digits, validated); the snapshot URL is rebuilt from =archive.wayback_url= and the URL originally requested, so a hostile or spoofed answer cannot point the fetch elsewhere. Result-page archive links are plain outbound links, built only for http(s) results and escaped like every other attribute.
 
-=safe_fetch.allow_private: true= disables steps 2-3 for trusted, local-only use (for example a personal YaCy); a public instance ignores it for =/proxy=. Through an outbound proxy, step 3 cannot see the target address; steps 1, 2 and 4 still apply.
+=safe_fetch.allow_private: true= disables steps 2-3 for trusted, local-only use (for example a personal YaCy); a public instance ignores it everywhere (=/proxy=, =/api/v1/fetch=, research page reads). Through an outbound proxy, step 3 cannot see the target address; steps 1, 2 and 4 still apply.
+
+** Engine and provider redirects
+Engine requests go to URLs the operator configured, so they are not held to the SSRF guard (a self-hosted SearXNG or YaCy on the LAN must work). What an engine cannot do is bounce the daemon into the local network: libsoup follows its redirects, and the HTTP client's redirect guard (=LrsHttpOptions.guard_redirects=, on by default) refuses a redirect to another host that is local by spelling (a private address literal, =localhost=, a single-label name, =.local=, =.lan=, =.internal=, =.localdomain=, =.home.arpa=) or whose connected peer is not public. A request that starts at a local host (=lrs_host_is_local()=) may redirect within the local network. The error names both hosts, and the engine counts the failure as any other.
 
 Proxied images are served with =Content-Security-Policy: default-src 'none'; sandbox= so even an SVG cannot run script on the instance's origin.
 
@@ -32,10 +35,20 @@ Proxied images are served with =Content-Security-Policy: default-src 'none'; san
 * HTTP headers
 Every response: =Content-Security-Policy= (=default-src 'none'=; scripts, styles and connections only from the instance; images from the instance and, unless public, https; no frames, no inline script or style, =form-action 'self'=, =base-uri 'none'=), =Referrer-Policy: no-referrer=, =X-Content-Type-Options: nosniff=, =X-Frame-Options: DENY=, a restrictive =Permissions-Policy=, and =Strict-Transport-Security= when =server.public=. Result links carry =rel="noreferrer"=; pages set =<meta name="referrer" content="no-referrer">=.
 
+* Host names (DNS rebinding)
+A private instance has no login, so without a check any web page could rebind its own name to =127.0.0.1= and use the instance as same-origin: read =/api/v1/saved= (every feed key), run private-engine searches, write saved queries. Unless =server.public=, libresearchd answers only to names a page cannot rebind, and gives every other =Host= =421 misdirected=:
+- any IP address (=127.0.0.1=, =[::1]=, a LAN address);
+- =localhost= and =*.localhost=, which browsers resolve to loopback themselves;
+- this machine's host name, and that name under =.local=;
+- the host of =server.base_url=;
+- =server.allowed_hosts=: exact names, =.example.lan= for that name and every name under it, or ="*"= to turn the check off.
+A request without a =Host= header (HTTP/1.0 tools) passes. A public instance answers to any name, and holds no per-visitor secrets for a rebound page to read.
+
 * Cookies and CSRF
 - =lrs_prefs= (preferences): =HttpOnly=, =SameSite=Lax=, =Path=/=, one year, =Secure= when public. Every value is validated when read; unknown themes or accents fall back to the defaults.
 - =lrs_csrf=: a random 192-bit token from the kernel's CSPRNG (=lrs_random_token()=, =getrandom(2)=), =HttpOnly=, =SameSite=Strict=.
 - Saving settings, and saving or deleting a saved query on =/saved=, requires the form token to equal the cookie (constant-time comparison) and, when the browser sends =Origin=, that it names this instance.
+- Writes without a form token (=POST=/=DELETE= on =/api/v1/saved=, =POST= to module actions under =/x/=) are refused with =Sec-Fetch-Site: cross-site= or an =Origin= naming another host (=null= included).
 No cookie identifies a visitor or is needed to search.
 
 * Engine tokens
@@ -70,7 +83,8 @@ Saved queries ([[file:saved-queries.org][saved-queries.org]]) live in one file (
 - *Feed keys.* Feed readers cannot send tokens or cookies, so =/feeds/NAME= is protected by a per-query =key= in its URL: 128 bits from the kernel's CSPRNG, compared in constant time. A wrong key, no key and an unknown name all answer the same =404=. The key is the feed's password: a feed of a query over confidential engines carries those records. Revoke one by removing the query and saving it again.
 - *Who can see the keys.* =/saved= and =/api/v1/saved= list every feed URL. Protect the API with =api.require_token=; the page has no login, so keep an instance with saved queries private.
 - *Public instances.* With =server.public: true= saved queries are off (404 everywhere, no Save link on =/query=) unless =saved.allow_public: true=, since one shared file would let every visitor read, run and delete everyone's queries.
-- *Writes.* The page's forms need the CSRF token; =POST= and =DELETE= on =/api/v1/saved= refuse =Sec-Fetch-Site: cross-site=. A query is planned before it is saved, so only queries that parse are stored.
+- *Writes.* The page's forms need the CSRF token; =POST= and =DELETE= on =/api/v1/saved= refuse =Sec-Fetch-Site: cross-site= and a foreign =Origin=, and the Host check keeps a rebound page from posting as same-origin. A query is planned before it is saved, so only queries that parse are stored.
+- *Feed text.* An RSS =<description>= is HTML to a feed reader, so row text (snippets from engines included) is HTML-escaped, lines joined with =<br>=, and then XML-escaped: a snippet's markup arrives as text, never as live HTML.
 - *Cost.* Each feed poll runs the query (searches through the cache and engine health as usual) and counts against =rate_limit.query_per_minute=. The LQL limits and the confidential rule for model functions apply to every run.
 
 * The AI module

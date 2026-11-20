@@ -34,6 +34,8 @@ static const LrsConfigKey schema[] = {
 	  "Public URL of this instance (for OpenSearch and absolute links); empty derives it from the request", LRS_CONFIG_KEY_NONE },
 	{ "server.trusted_proxies", LRS_CONFIG_TYPE_STRV, "127.0.0.1/32,::1/128", 0, 0, NULL,
 	  "CIDRs whose X-Forwarded-For header is trusted for the client address", LRS_CONFIG_KEY_NONE },
+	{ "server.allowed_hosts", LRS_CONFIG_TYPE_STRV, "", 0, 0, NULL,
+	  "Extra names this instance answers to when not public (\".lan\" matches subdomains, \"*\" any); IP addresses, localhost, this machine's name and base_url's host always work", LRS_CONFIG_KEY_NONE },
 
 	/* search */
 	{ "search.default_category", LRS_CONFIG_TYPE_CHOICE, "web", 0, 0, "web|images|videos|news|code",

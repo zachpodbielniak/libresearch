@@ -69,13 +69,20 @@ feed_url(
 	return g_strdup_printf("%s/feeds/%s?key=%s", base, query->name, query->key);
 }
 
+/*
+ * A write from another site: the browser says so (Sec-Fetch-Site), or its
+ * Origin names another host. The API writes take no CSRF token, so both
+ * are checked.
+ */
 static gboolean
 cross_site(
+	WebApp       *app,
 	HtmxRequest  *request
 ){
 	SoupMessageHeaders *headers = soup_server_message_get_request_headers(htmx_request_get_message(request));
 
-	return g_strcmp0(soup_message_headers_get_one(headers, "Sec-Fetch-Site"), "cross-site") == 0;
+	return g_strcmp0(soup_message_headers_get_one(headers, "Sec-Fetch-Site"), "cross-site") == 0 ||
+	       !web_origin_allowed(app, request);
 }
 
 /* A 303 to @location. */
@@ -742,7 +749,7 @@ handle_api_create(
 	(void)params;
 	if (!web_saved_available(app))
 		return api_unavailable();
-	if (cross_site(request))
+	if (cross_site(app, request))
 		return web_json_error(403, "forbidden", "cross-site request refused");
 	if (!lrs_saved_name_is_valid(name))
 		return web_json_error(400, "invalid_argument",
@@ -794,7 +801,7 @@ handle_api_delete(
 
 	if (!web_saved_available(app))
 		return api_unavailable();
-	if (cross_site(request))
+	if (cross_site(app, request))
 		return web_json_error(403, "forbidden", "cross-site request refused");
 	path = saved_path(app);
 	if (name == NULL || !lrs_saved_remove(path, name, &error))

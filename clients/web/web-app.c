@@ -10,6 +10,8 @@
  *
  *   1. security headers   CSP (no inline script/style), no-referrer,
  *                         nosniff, frame-ancestors none
+ *   1b. Host check        unless server.public, only names we answer to
+ *                         (defeats DNS rebinding)
  *   2. CORS               /api only, origins from api.cors_origins;
  *                         answers OPTIONS preflights
  *   3. API gate           api.enabled, bearer tokens (api.require_token;
@@ -104,6 +106,123 @@ security_middleware(
 	if (lrs_config_get_bool(web_app_config(app), "server.public"))
 		soup_message_headers_replace(headers, "Strict-Transport-Security", "max-age=31536000");
 	next(context, next_data);
+}
+
+/*
+ * Whether @name (a Host header's host part, lower case, no port, no
+ * brackets) is one this instance answers to:
+ *
+ *   - any IP address: a page cannot rebind a literal address
+ *   - localhost and *.localhost, which browsers resolve to loopback
+ *     themselves
+ *   - this machine's host name, and that name under .local (mDNS)
+ *   - server.base_url's host
+ *   - server.allowed_hosts: exact names, ".example.lan" for that name and
+ *     everything under it, "*" for any name
+ */
+static gboolean
+host_name_allowed(
+	LrsConfig    *config,
+	const gchar  *name
+){
+	const gchar *base_url = lrs_config_get_string(config, "server.base_url");
+	const gchar * const *allowed = lrs_config_get_strv(config, "server.allowed_hosts");
+	g_autofree gchar *machine = g_ascii_strdown(g_get_host_name(), -1);
+	g_autofree gchar *machine_local = g_strconcat(machine, ".local", NULL);
+	guint i;
+
+	if (g_hostname_is_ip_address(name))
+		return TRUE;
+	if (g_strcmp0(name, "localhost") == 0 || g_str_has_suffix(name, ".localhost"))
+		return TRUE;
+	if (g_strcmp0(name, machine) == 0 || g_strcmp0(name, machine_local) == 0)
+		return TRUE;
+	if (base_url[0] != '\0') {
+		g_autofree gchar *base_host = lrs_url_get_host(base_url);
+
+		if (base_host != NULL && g_ascii_strcasecmp(base_host, name) == 0)
+			return TRUE;
+	}
+	for (i = 0; allowed[i] != NULL; i++) {
+		const gchar *entry = allowed[i];
+
+		if (g_strcmp0(entry, "*") == 0 || g_ascii_strcasecmp(entry, name) == 0)
+			return TRUE;
+		if (entry[0] == '.' &&
+		    (g_ascii_strcasecmp(entry + 1, name) == 0 ||
+		     (strlen(name) > strlen(entry) &&
+		      g_ascii_strcasecmp(name + strlen(name) - strlen(entry), entry) == 0)))
+			return TRUE;
+	}
+	return FALSE;
+}
+
+/*
+ * Splits a Host header into its host part: lower case, without the port,
+ * the brackets of an IPv6 literal, or a trailing root dot.
+ */
+static gchar *
+host_header_name(
+	const gchar  *host
+){
+	g_autofree gchar *name = NULL;
+	const gchar *colon;
+	gsize len;
+
+	if (host[0] == '[') {
+		const gchar *end = strchr(host, ']');
+
+		if (end == NULL)
+			return NULL;
+		name = g_strndup(host + 1, (gsize)(end - host - 1));
+	} else {
+		colon = strchr(host, ':');
+		/* a bare IPv6 address has several colons and no port */
+		if (colon != NULL && strchr(colon + 1, ':') == NULL)
+			name = g_strndup(host, (gsize)(colon - host));
+		else
+			name = g_strdup(host);
+	}
+	len = strlen(name);
+	if (len > 0 && name[len - 1] == '.')
+		name[len - 1] = '\0';
+	return g_ascii_strdown(name, -1);
+}
+
+/*
+ * 1b. the Host check. A private instance has no login, so a page on any
+ * site could otherwise rebind its own name to 127.0.0.1 and read this
+ * instance as same-origin (saved queries and their feed keys, private
+ * engines, the personal index). Names that cannot be rebound pass;
+ * anything else gets 421. A public instance answers to any name.
+ */
+static void
+host_middleware(
+	HtmxContext         *context,
+	HtmxMiddlewareNext   next,
+	gpointer             next_data,
+	gpointer             user_data
+){
+	WebApp *app = user_data;
+	LrsConfig *config = web_app_config(app);
+	HtmxRequest *request = htmx_context_get_request(context);
+	const gchar *host = soup_message_headers_get_one(
+		soup_server_message_get_request_headers(htmx_request_get_message(request)), "Host");
+	g_autofree gchar *name = NULL;
+
+	/* HTTP/1.0 clients may send no Host; browsers always do */
+	if (lrs_config_get_bool(config, "server.public") || host == NULL || host[0] == '\0') {
+		next(context, next_data);
+		return;
+	}
+	name = host_header_name(host);
+	if (name != NULL && name[0] != '\0' && host_name_allowed(config, name)) {
+		next(context, next_data);
+		return;
+	}
+	g_message("refused a request for host '%s' (not in server.allowed_hosts)", host);
+	set_error(context, request, app, 421, "misdirected",
+	          "this instance does not answer to that host name; add it to server.allowed_hosts");
 }
 
 /* 2. CORS for the API, including preflight */
@@ -356,6 +475,7 @@ web_app_new(
 
 	app->server = htmx_server_new();
 	htmx_server_use(app->server, security_middleware, app, NULL);
+	htmx_server_use(app->server, host_middleware, app, NULL);
 	htmx_server_use(app->server, cors_middleware, app, NULL);
 	htmx_server_use(app->server, auth_middleware, app, NULL);
 	htmx_server_use(app->server, rate_middleware, app, NULL);

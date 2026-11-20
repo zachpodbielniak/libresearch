@@ -29,6 +29,7 @@ YAML validated against one schema. Every key has a default; keep only what you c
 | `server.public` | `false` | hosted mode: Secure cookies, HSTS, rate limits, image proxy forced |
 | `server.base_url` | `""` | public URL for OpenSearch/absolute links |
 | `server.trusted_proxies` | `[127.0.0.1/32, ::1/128]` | whose X-Forwarded-For/Proto to trust |
+| `server.allowed_hosts` | `[]` | private instance: extra Host names (`.lan` = subdomains, `"*"` = any); IPs, localhost, machine name, base_url host always allowed |
 | `search.default_category` | `web` | web, images, videos, news, code |
 | `search.results_per_page` | `20` | 5..100 |
 | `search.timeout_ms` | `4000` | per-engine default |

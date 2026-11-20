@@ -251,7 +251,7 @@ test_feed_items(void)
 {
 	g_autoptr(LrsContext) context = lrs_test_context("search:\n  infoboxes: false\n");
 	g_autoptr(LrsLqlResult) result = run(context,
-		"data [{title: \"Result <1>\", url: \"https://r.example/1\", snippet: \"s & t\", "
+		"data [{title: \"Result <1>\", url: \"https://r.example/1\", snippet: \"s & t <img src=x onerror=alert(1)>\", "
 		"published: timestamp(\"2026-11-03T14:05:09Z\")}, "
 		"{song: link(\"Primo Victoria\", \"https://genius.com/x\"), artist: \"Sabaton\"}, "
 		"{n: 42, word: \"line one\\nline two\"}, "
@@ -269,7 +269,10 @@ test_feed_items(void)
 	g_assert_nonnull(strstr(rss, "<title>Result &lt;1&gt;</title>"));
 	g_assert_nonnull(strstr(rss, "<link>https://r.example/1</link>"));
 	g_assert_nonnull(strstr(rss, "<guid isPermaLink=\"true\">https://r.example/1</guid>"));
-	g_assert_nonnull(strstr(rss, "<description>s &amp; t</description>"));
+	/* descriptions are HTML to a feed reader: row text is escaped as HTML,
+	 * then as XML, so markup in a snippet arrives as text */
+	g_assert_nonnull(strstr(rss, "<description>s &amp;amp; t &amp;lt;img src=x onerror=alert(1)&amp;gt;</description>"));
+	g_assert_null(strstr(rss, "&lt;img"));
 	g_assert_nonnull(strstr(rss, "<pubDate>Tue, 03 Nov 2026 14:05:09 +0000</pubDate>"));
 	g_assert_nonnull(strstr(rss, "<link>https://s.example/saved#saved-t</link>"));
 	g_assert_null(strstr(rss, "<script"));
@@ -278,12 +281,12 @@ test_feed_items(void)
 	g_assert_nonnull(strstr(rss, "<title>Primo Victoria</title>"));
 	g_assert_nonnull(strstr(rss, "<link>https://genius.com/x</link>"));
 	g_assert_nonnull(strstr(rss, "<pubDate>Mon, 03 Nov 2025 14:05:09 +0000</pubDate>"));
-	g_assert_nonnull(strstr(rss, "<description>song: Primo Victoria\nartist: Sabaton</description>"));
+	g_assert_nonnull(strstr(rss, "<description>song: Primo Victoria&lt;br&gt;\nartist: Sabaton</description>"));
 
 	/* no link: the first string is the title, the columns the description,
 	 * and a hash of the row the guid, the same on every run */
 	g_assert_nonnull(strstr(rss, "<title>line one\nline two</title>"));
-	g_assert_nonnull(strstr(rss, "<description>n: 42\nword: line one\nline two</description>"));
+	g_assert_nonnull(strstr(rss, "<description>n: 42&lt;br&gt;\nword: line one&lt;br&gt;\nline two</description>"));
 	g_assert_nonnull(strstr(rss, "<title>Row 4</title>"));
 	g_assert_cmpuint(count(rss, "<guid isPermaLink=\"false\">urn:sha256:"), ==, 2);
 	guid_hash = lrs_lql_row_guid(result->table, lql_table_get_row(result->table, 3));
@@ -317,7 +320,7 @@ test_saved_feed(void)
 	g_assert_no_error(error);
 	rss = lrs_saved_feed(recorded, result, "https://s.example/saved#saved-notes");
 	g_assert_nonnull(strstr(rss, "<title>libresearch: notes</title>"));
-	g_assert_nonnull(strstr(rss, "<description>my &lt;note&gt;</description>"));
+	g_assert_nonnull(strstr(rss, "<description>my &amp;lt;note&amp;gt;</description>"));
 	g_assert_cmpuint(count(rss, "<pubDate>"), ==, 1);
 
 	/* the machine form leaves the key out (it is only in feed_url) */

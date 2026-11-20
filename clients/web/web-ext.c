@@ -118,7 +118,8 @@ handle_extension(
 
 	/* a page on another site may not make the visitor's browser post here */
 	if (post && headers != NULL &&
-	    g_strcmp0(soup_message_headers_get_one(headers, "Sec-Fetch-Site"), "cross-site") == 0) {
+	    (g_strcmp0(soup_message_headers_get_one(headers, "Sec-Fetch-Site"), "cross-site") == 0 ||
+	     !web_origin_allowed(app, request))) {
 		HtmxResponse *response = htmx_response_new_with_content("cross-site request refused");
 
 		htmx_response_set_status(response, 403);

@@ -804,6 +804,17 @@ test_saved_routes(
 
 		g_assert_cmpuint(lrs_test_http("POST", api, cross, create, "application/x-www-form-urlencoded",
 		                               NULL, NULL), ==, 403);
+		{
+			/* an Origin naming another host, as a rebound or older browser sends it */
+			const gchar *elsewhere[] = { "Origin", "http://evil.example:8087", NULL };
+			const gchar *null_origin[] = { "Origin", "null", NULL };
+
+			g_assert_cmpuint(lrs_test_http("POST", api, elsewhere, create, "application/x-www-form-urlencoded",
+			                               NULL, NULL), ==, 403);
+			g_assert_cmpuint(lrs_test_http("POST", api, null_origin, create,
+			                               "application/x-www-form-urlencoded", NULL, NULL), ==, 403);
+			g_assert_cmpuint(lrs_test_http("DELETE", one, elsewhere, NULL, NULL, NULL, NULL), ==, 403);
+		}
 		g_assert_cmpuint(lrs_test_http("POST", api, none, "name=Bad&q=x", "application/x-www-form-urlencoded",
 		                               NULL, NULL), ==, 400);
 		g_assert_cmpuint(lrs_test_http("POST", api, none, "name=nothing", "application/x-www-form-urlencoded",
@@ -1173,6 +1184,12 @@ test_web_extension(
 		g_assert_cmpstr(posted, ==, "POST echo q= x=1&amp;2 client=127.0.0.1");
 		g_assert_cmpuint(lrs_test_http("POST", url, cross_site, "x=1", "application/x-www-form-urlencoded",
 		                               NULL, NULL), ==, 403);
+		{
+			const gchar *elsewhere[] = { "Origin", "http://evil.example", NULL };
+
+			g_assert_cmpuint(lrs_test_http("POST", url, elsewhere, "x=1", "application/x-www-form-urlencoded",
+			                               NULL, NULL), ==, 403);
+		}
 	}
 }
 
@@ -1586,6 +1603,87 @@ test_query_assist_limits(
 	g_assert_cmpuint(get(f, long_query->str, NULL, NULL, NULL), ==, 413);
 }
 
+/* ------------------------------------------------------------------------ */
+/* The Host check (DNS rebinding)                                           */
+/* ------------------------------------------------------------------------ */
+
+/* GET @path with the Host header @host; returns the status. */
+static guint
+get_as_host(
+	Fixture      *f,
+	const gchar  *path,
+	const gchar  *host
+){
+	const gchar *headers[] = { "Host", host, NULL };
+
+	return get(f, path, headers, NULL, NULL);
+}
+
+/* A private instance only answers to names a page cannot rebind. */
+static void
+test_host_check(
+	Fixture        *f,
+	gconstpointer   data
+){
+	g_autofree gchar *machine = g_ascii_strdown(g_get_host_name(), -1);
+	g_autofree gchar *machine_port = g_strconcat(machine, ":8087", NULL);
+	g_autofree gchar *body = NULL;
+	const gchar *rebound[] = { "Host", "evil.example:8087", NULL };
+
+	(void)data;
+	/* addresses, localhost names and this machine's name */
+	g_assert_cmpuint(get_as_host(f, "/api/v1/saved", "127.0.0.1:8087"), ==, 200);
+	g_assert_cmpuint(get_as_host(f, "/api/v1/saved", "[::1]:8087"), ==, 200);
+	g_assert_cmpuint(get_as_host(f, "/api/v1/saved", "192.168.1.20"), ==, 200);
+	g_assert_cmpuint(get_as_host(f, "/api/v1/saved", "localhost:8087"), ==, 200);
+	g_assert_cmpuint(get_as_host(f, "/api/v1/saved", "search.localhost"), ==, 200);
+	g_assert_cmpuint(get_as_host(f, "/api/v1/saved", machine_port), ==, 200);
+
+	/* any other name is refused, for pages and the API alike */
+	g_assert_cmpuint(get(f, "/api/v1/saved", rebound, &body, NULL), ==, 421);
+	g_assert_nonnull(strstr(body, "server.allowed_hosts"));
+	g_assert_cmpuint(get_as_host(f, "/", "evil.example"), ==, 421);
+	g_assert_cmpuint(get_as_host(f, "/saved", "EVIL.example."), ==, 421);
+	g_assert_cmpuint(get_as_host(f, "/api/v1/saved", "localhost.evil.example"), ==, 421);
+	g_assert_cmpuint(get_as_host(f, "/api/v1/saved", "127.0.0.1.evil.example"), ==, 421);
+}
+
+/* server.allowed_hosts and server.base_url's host extend the list. */
+static void
+test_host_check_allowed(
+	Fixture        *f,
+	gconstpointer   data
+){
+	(void)data;
+	g_assert_cmpuint(get_as_host(f, "/api/v1/saved", "search.lan:8087"), ==, 200);
+	g_assert_cmpuint(get_as_host(f, "/api/v1/saved", "Search.LAN"), ==, 200);
+	g_assert_cmpuint(get_as_host(f, "/api/v1/saved", "home.example"), ==, 200);
+	g_assert_cmpuint(get_as_host(f, "/api/v1/saved", "nas.home.example"), ==, 200);
+	g_assert_cmpuint(get_as_host(f, "/api/v1/saved", "search.example.org"), ==, 200);
+	g_assert_cmpuint(get_as_host(f, "/api/v1/saved", "notahome.example"), ==, 421);
+	g_assert_cmpuint(get_as_host(f, "/api/v1/saved", "evil.example"), ==, 421);
+}
+
+/* A public instance answers to any name (and has no secrets to rebind to). */
+static void
+test_host_check_public(
+	Fixture        *f,
+	gconstpointer   data
+){
+	(void)data;
+	g_assert_cmpuint(get_as_host(f, "/", "anything.example"), ==, 200);
+}
+
+/* "*" turns the check off. */
+static void
+test_host_check_any(
+	Fixture        *f,
+	gconstpointer   data
+){
+	(void)data;
+	g_assert_cmpuint(get_as_host(f, "/", "anything.example"), ==, 200);
+}
+
 int
 main(
 	int     argc,
@@ -1616,6 +1714,14 @@ main(
 	           test_rate_limit, fixture_teardown);
 	g_test_add("/web/settings", Fixture, NULL, fixture_setup, test_settings_csrf_and_cookies, fixture_teardown);
 	g_test_add("/web/saved", Fixture, NULL, fixture_setup, test_saved_routes, fixture_teardown);
+	g_test_add("/web/host-check", Fixture, NULL, fixture_setup, test_host_check, fixture_teardown);
+	g_test_add("/web/host-check-allowed", Fixture,
+	           "server:\n  base_url: https://search.example.org/\n  allowed_hosts: [search.lan, .home.example]\n",
+	           fixture_setup, test_host_check_allowed, fixture_teardown);
+	g_test_add("/web/host-check-public", Fixture, "server:\n  public: true\n", fixture_setup,
+	           test_host_check_public, fixture_teardown);
+	g_test_add("/web/host-check-any", Fixture, "server:\n  allowed_hosts: [\"*\"]\n", fixture_setup,
+	           test_host_check_any, fixture_teardown);
 	g_test_add("/web/saved-disabled", Fixture, "saved:\n  enabled: false\n", fixture_setup, test_saved_off,
 	           fixture_teardown);
 	g_test_add("/web/saved-public", Fixture, "server:\n  public: true\n", fixture_setup, test_saved_off,

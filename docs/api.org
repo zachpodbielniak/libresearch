@@ -3,8 +3,8 @@
 #+authors: Zach Podbielniak
 #+categories: libresearch documentation
 #+created: 2026-10-28T00:00:00-04:00
-#+updated: 2026-11-18T23:09:22-05:00
-#+version: 0.9.5
+#+updated: 2026-11-20T00:00:00-05:00
+#+version: 0.9.6
 
 * Overview
 =libresearchd= serves a versioned REST API under =/api/v1=, a SearXNG-compatible endpoint at =/search?format=json=, and the HTML interface. The machine-readable description is =GET /api/v1/openapi.yaml= (OpenAPI 3.1).
@@ -39,6 +39,7 @@ The SearXNG-compatible endpoint counts as API for all of these. Client addresses
 | 403  | =forbidden=           | wrong token, disallowed origin, SSRF guard, wrong media type |
 | 404  | =not_found=           | unknown endpoint or API disabled                         |
 | 413  | =too_large=           | a fetched body exceeded the limit                        |
+| 421  | =misdirected=         | a private instance was asked for a host name it does not answer to (=server.allowed_hosts=) |
 | 429  | =rate_limited=        | over the per-client limit                                |
 | 502  | =network=, =http=, =parse= | the remote page failed                              |
 | 504  | =timeout=             | the remote page did not answer in time                   |
@@ -172,9 +173,9 @@ Saved LQL queries and their RSS feeds; the whole feature is described in [[file:
 | Method and path | Parameters | Answers |
 |-----------------+------------+---------|
 | =GET /api/v1/saved= | | =200= ={schema: "libresearch.saved-list/1", queries: [...]}= |
-| =POST /api/v1/saved= | =name=, =q=, =description=, =replace=1= (form or query string) | =201= the query; =400= a bad name, a taken name or a query that does not plan; =413= over =saved.max_queries= or =lql.max_query_chars=; =403= with =Sec-Fetch-Site: cross-site= |
+| =POST /api/v1/saved= | =name=, =q=, =description=, =replace=1= (form or query string) | =201= the query; =400= a bad name, a taken name or a query that does not plan; =413= over =saved.max_queries= or =lql.max_query_chars=; =403= with =Sec-Fetch-Site: cross-site= or a foreign =Origin= |
 | =GET /api/v1/saved/NAME= | | =200= the query; =404= unknown |
-| =DELETE /api/v1/saved/NAME= | | =200= ={"deleted": NAME}=; =404= unknown; =403= cross-site |
+| =DELETE /api/v1/saved/NAME= | | =200= ={"deleted": NAME}=; =404= unknown; =403= cross-site or a foreign =Origin= |
 Each query is ={name, query, description, created, updated, seen, feed_url}=: =seen= counts the rows in its history and =feed_url= is the absolute =/feeds/NAME?key=KEY= URL (the key appears nowhere else). These endpoints show every feed key, so on an instance others can reach set =api.require_token=.
 #+begin_src sh
 curl -d name=gtk-week --data-urlencode 'q=gtk4 | filter published >= now() - 7d' "$S/api/v1/saved"
