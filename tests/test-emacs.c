@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
-/* test-emacs.c - the Emacs snippet of docs/research.org compiles and works */
+/* test-emacs.c - the Emacs snippets of docs/research.org and docs/reader.org compile and work */
 
 #include "support/lrs-test-support.h"
 
@@ -17,29 +17,41 @@
  *      against two fake `libresearch` programs written here: one printing
  *      an org answer (and progress on stderr), one failing with exit 5.
  *
+ * docs/reader.org's block (#+name: libresearch-read-el) is checked the
+ * same way with tests/emacs/libresearch-read-test.el.
+ *
  * It needs no libresearch build, network or model, and is skipped when
  * `emacs` is not on PATH.
  */
 
-#define BLOCK_START "#+name: libresearch-research-el\n#+begin_src emacs-lisp\n"
 #define BLOCK_END   "\n#+end_src"
 
-/* The documented elisp block, or NULL with a message. */
+/* The elisp block named @name in docs/@doc. */
 static gchar *
-extract_block(void)
-{
-	g_autofree gchar *path = g_build_filename(LRS_TEST_SRCDIR, "..", "docs", "research.org", NULL);
+extract_named_block(
+	const gchar  *doc,
+	const gchar  *name
+){
+	g_autofree gchar *path = g_build_filename(LRS_TEST_SRCDIR, "..", "docs", doc, NULL);
+	g_autofree gchar *marker = g_strdup_printf("#+name: %s\n#+begin_src emacs-lisp\n", name);
 	g_autofree gchar *text = NULL;
 	const gchar *start;
 	const gchar *end;
 
 	g_assert_true(g_file_get_contents(path, &text, NULL, NULL));
-	start = strstr(text, BLOCK_START);
+	start = strstr(text, marker);
 	g_assert_nonnull(start);
-	start += strlen(BLOCK_START);
+	start += strlen(marker);
 	end = strstr(start, BLOCK_END);
 	g_assert_nonnull(end);
 	return g_strndup(start, (gsize)(end - start + 1));
+}
+
+/* The documented research block. */
+static gchar *
+extract_block(void)
+{
+	return extract_named_block("research.org", "libresearch-research-el");
 }
 
 /* Writes an executable script @name in @dir; returns its path. */
@@ -138,6 +150,65 @@ test_snippet(void)
 	}
 }
 
+/* docs/reader.org's block: byte-compiles cleanly, and its commands write
+ * and show what a fake `libresearch read -f org` prints. */
+static void
+test_reader_snippet(void)
+{
+	g_autofree gchar *emacs = g_find_program_in_path("emacs");
+	g_autofree gchar *dir = NULL;
+	g_autofree gchar *el = NULL;
+	g_autofree gchar *el_path = NULL;
+	g_autofree gchar *fake = NULL;
+	g_autofree gchar *fake_fail = NULL;
+	g_autofree gchar *ert = g_build_filename(LRS_TEST_SRCDIR, "emacs", "libresearch-read-test.el", NULL);
+	g_auto(GStrv) envp = NULL;
+
+	if (emacs == NULL) {
+		g_test_skip("emacs is not installed");
+		return;
+	}
+	dir = g_build_filename(g_get_user_data_dir(), "emacs-reader-snippet", NULL);
+	g_assert_cmpint(g_mkdir_with_parents(dir, 0700), ==, 0);
+	el = extract_named_block("reader.org", "libresearch-read-el");
+	g_assert_nonnull(strstr(el, "lexical-binding: t"));
+	el_path = g_build_filename(dir, "libresearch-read.el", NULL);
+	g_assert_true(g_file_set_contents(el_path, el, -1, NULL));
+
+	/* the fake prints an org page; it echoes --server when given one */
+	fake = write_script(dir, "fake-libresearch",
+		"#!/bin/sh\n"
+		"server=''\n"
+		"if [ \"$1\" = --server ]; then server=\"$2\"; shift 2; fi\n"
+		"for last; do :; done\n"
+		"printf '#+title: Tallow page\\n#+source: %s\\n' \"$last\"\n"
+		"if [ -n \"$server\" ]; then printf '#+server: %s\\n' \"$server\"; fi\n"
+		"printf '\\n* Uses\\nSoap.\\n'\n");
+	fake_fail = write_script(dir, "fake-libresearch-fail",
+		"#!/bin/sh\necho 'libresearch: reader: no adapter reads it' >&2\nexit 1\n");
+	envp = g_get_environ();
+	envp = g_environ_setenv(envp, "LRS_FAKE_LIBRESEARCH", fake, TRUE);
+	envp = g_environ_setenv(envp, "LRS_FAKE_LIBRESEARCH_FAIL", fake_fail, TRUE);
+	envp = g_environ_setenv(envp, "HOME", g_get_home_dir(), TRUE);
+	{
+		gchar *argv[] = {
+			emacs, (gchar *)"--batch", (gchar *)"-Q", (gchar *)"-L", dir,
+			(gchar *)"--eval", (gchar *)"(setq byte-compile-error-on-warn t)",
+			(gchar *)"-f", (gchar *)"batch-byte-compile", el_path, NULL
+		};
+
+		g_assert_cmpint(run(argv, envp), ==, 0);
+	}
+	{
+		gchar *argv[] = {
+			emacs, (gchar *)"--batch", (gchar *)"-Q", (gchar *)"-L", dir,
+			(gchar *)"-l", ert, (gchar *)"-f", (gchar *)"ert-run-tests-batch-and-exit", NULL
+		};
+
+		g_assert_cmpint(run(argv, envp), ==, 0);
+	}
+}
+
 int
 main(
 	int     argc,
@@ -145,5 +216,6 @@ main(
 ){
 	lrs_test_init(&argc, &argv);
 	g_test_add_func("/emacs/research-snippet", test_snippet);
+	g_test_add_func("/emacs/reader-snippet", test_reader_snippet);
 	return g_test_run();
 }

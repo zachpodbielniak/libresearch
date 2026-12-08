@@ -373,10 +373,11 @@ rate_middleware(
 	}
 	if (g_strcmp0(path, "/query") == 0 || g_strcmp0(path, "/api/v1/query") == 0 ||
 	    g_strcmp0(path, "/api/v1/research") == 0 ||
+	    g_strcmp0(path, "/read") == 0 || g_strcmp0(path, "/api/v1/read") == 0 ||
 	    g_str_has_prefix(path, "/feeds/") ||
 	    ((g_strcmp0(path, "/saved") == 0 || g_strcmp0(path, "/api/v1/saved") == 0) &&
 	     htmx_request_get_method(request) == HTMX_METHOD_POST))
-		limiter = app->limit_query; /* a query (or a feed, or a save) may run searches and model calls */
+		limiter = app->limit_query; /* a query (or a feed, a save, a read) may run searches, model calls, page reads */
 	else if (is_api_request(request))
 		limiter = app->limit_api;
 	else if (g_strcmp0(path, "/search") == 0 || g_strcmp0(path, "/autocomplete") == 0)
@@ -484,6 +485,7 @@ web_app_new(
 	web_static_register(app, router);
 	web_query_register(app, router);   /* before the API's catch-all */
 	web_research_register(app, router); /* so is /api/v1/research */
+	web_read_register(app, router);     /* and /api/v1/read */
 	web_saved_register(app, router);   /* so is /api/v1/saved */
 	web_api_register(app, router);
 	web_proxy_register(app, router);

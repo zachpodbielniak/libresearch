@@ -779,3 +779,107 @@ code.lql-code { background: var(--mantle); padding: 0.1rem 0.4rem; border-radius
 .saved-form { display: grid; gap: 0.35rem; max-width: 48rem; }
 .saved-form textarea { font-family: var(--lql-font); }
 .saved-form small { color: var(--overlay1); }
+
+/* --------------------------------------------------------------- reader */
+
+/* /read: one centred reading column, the same for every site. The
+ * article comes from lrs_reader_render_html(): .reader, its header,
+ * facts, sections, per-kind parts (answers, comments) and footer. */
+.page.reader-page { display: block; max-width: 48rem; }
+.reader-form { display: grid; gap: 0.4rem; margin-bottom: 1.2rem; }
+.reader-form-row { display: flex; gap: 0.5rem; }
+.reader-form-row input { flex: 1; padding: 0.55rem 0.75rem; color: var(--text); background: var(--surface0); border: 1px solid var(--surface1); border-radius: 0.5rem; }
+.reader-help li { margin: 0.3rem 0; color: var(--subtext1); }
+.notice.warning { border-left-color: var(--peach); }
+.notice ul { margin: 0.3rem 0 0; padding-left: 1.2rem; }
+
+.reader { font-size: 1.04rem; line-height: 1.7; color: var(--text); overflow-wrap: anywhere; }
+.reader-head { margin-bottom: 1.2rem; padding-bottom: 0.9rem; border-bottom: 1px solid var(--surface0); }
+.reader-site { margin: 0; color: var(--accent); font-size: 0.8rem; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; }
+.reader-title { margin: 0.2rem 0 0.4rem; font-size: 2rem; line-height: 1.2; }
+.reader-byline, .reader-post-meta { margin: 0; color: var(--overlay1); font-size: 0.86rem; }
+.reader-score { display: inline-block; min-width: 2rem; padding: 0 0.4rem; color: var(--crust); background: var(--accent); border-radius: 0.3rem; font-weight: 700; text-align: center; font-variant-numeric: tabular-nums; }
+.reader-hero { margin: 0 0 1.2rem; }
+.reader-hero img, .reader-image img { max-width: 100%; height: auto; border-radius: 0.6rem; }
+.reader-summary { font-size: 1.12rem; color: var(--subtext1); }
+.reader-image { margin: 1rem 0; }
+.reader-image figcaption, .reader-code figcaption { color: var(--overlay1); font-size: 0.82rem; }
+.reader h2 { margin: 2rem 0 0.6rem; font-size: 1.45rem; }
+.reader h3 { margin: 1.5rem 0 0.5rem; font-size: 1.18rem; }
+.reader h4, .reader h5, .reader h6 { margin: 1.2rem 0 0.4rem; font-size: 1rem; color: var(--subtext1); }
+.reader p { margin: 0 0 1rem; }
+.reader ul, .reader ol { margin: 0 0 1rem; padding-left: 1.4rem; }
+.reader li { margin: 0.25rem 0; }
+.reader blockquote { margin: 0 0 1rem; padding: 0.2rem 1rem; border-left: 3px solid var(--accent-line); color: var(--subtext1); }
+.reader-code { margin: 0 0 1rem; }
+.reader-code pre { margin: 0; padding: 0.8rem 1rem; overflow-x: auto; background: var(--mantle); border: 1px solid var(--surface0); border-radius: 0.5rem; font-family: var(--lql-font); font-size: 0.86rem; line-height: 1.5; }
+.reader-table { margin: 0 0 1rem; overflow-x: auto; }
+.reader-table table { border-collapse: collapse; font-size: 0.9rem; }
+.reader-table th, .reader-table td { padding: 0.35rem 0.7rem; border: 1px solid var(--surface0); text-align: left; vertical-align: top; }
+.reader-table th { background: var(--mantle); color: var(--subtext0); }
+.reader-facts { display: grid; grid-template-columns: repeat(auto-fill, minmax(12rem, 1fr)); gap: 0.5rem 1rem; margin: 0 0 1.4rem; padding: 0.9rem 1rem; background: var(--surface0); border-radius: 0.6rem; font-size: 0.9rem; }
+.reader-facts dt { color: var(--overlay1); font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.04em; }
+.reader-facts dd { margin: 0; }
+.reader-links { margin: 0 0 1rem; }
+
+/* recipes: a checklist-like ingredient list and numbered, roomy steps */
+.reader-kind-recipe .reader-section ul li::marker { color: var(--accent); }
+.reader-kind-recipe .reader-section ol li { margin: 0.6rem 0; padding-left: 0.3rem; }
+.reader-kind-recipe .reader-section ol li::marker { color: var(--accent); font-weight: 700; }
+
+/* Q&A, threads and issues */
+.reader-answers h2, .reader-comments h2 { border-bottom: 1px solid var(--surface0); padding-bottom: 0.3rem; }
+.reader-answer, .reader-comment { margin: 0 0 1.2rem; padding: 0.8rem 1rem; border: 1px solid var(--surface0); border-radius: 0.6rem; }
+.reader-answer.reader-accepted { border-color: var(--green); box-shadow: inset 4px 0 0 var(--green); }
+.reader-badge { margin: 0 0 0.3rem; color: var(--green); font-size: 0.8rem; font-weight: 700; text-transform: uppercase; }
+.reader-comment { padding: 0.5rem 0.8rem; font-size: 0.96rem; }
+.reader-depth-1 { margin-left: 1.2rem; }
+.reader-depth-2 { margin-left: 2.4rem; }
+.reader-depth-3 { margin-left: 3.6rem; }
+.reader-depth-4, .reader-depth-5, .reader-depth-6, .reader-depth-7, .reader-depth-8, .reader-depth-9 { margin-left: 4.8rem; }
+
+.reader-foot { margin-top: 2rem; padding-top: 0.8rem; border-top: 1px solid var(--surface0); color: var(--overlay1); font-size: 0.84rem; }
+
+/* the "Reader" link in a result's facts row */
+.facts .reader-link { color: var(--accent); font-weight: 600; }
+
+/* /query: a row's page_content folded under "Read it here" */
+.reader-inline { margin: 0.4rem 0 0.6rem; }
+.reader-inline > summary { cursor: pointer; color: var(--accent); font-size: 0.86rem; }
+.reader-inline > summary small { color: var(--overlay1); }
+.reader-inline .reader { margin-top: 0.6rem; padding: 0.8rem 1rem; border: 1px solid var(--surface0); border-radius: 0.6rem; font-size: 0.95rem; }
+.reader-inline .reader-title { font-size: 1.4rem; }
+.lql-table td.reader-cell { min-width: 24rem; }
+
+/* ---------------------------------------------------------- LQL charts */
+
+/* The chart command's SVG, drawn inline on /query. LQL writes its colours
+ * as a <style> the page's Content-Security-Policy would refuse, so the
+ * renderer's sheet is dropped and these rules colour the same classes from
+ * the visitor's theme: text and grid from the palette, the eight series
+ * from its accents (the fourth red: anomaly marks use it). */
+.lql-chart-figure { margin: 0 0 1.2rem; padding: 0.6rem; background: var(--mantle); border: 1px solid var(--surface0); border-radius: 0.6rem; overflow-x: auto; }
+.lql-chart-figure svg { display: block; max-width: 100%; height: auto; }
+.lql-chart { font-family: system-ui, sans-serif; font-size: 12px; }
+.lql-chart .background { display: none; }
+.lql-chart text { fill: var(--text); }
+.lql-chart .muted { fill: var(--overlay1); }
+.lql-chart .grid { stroke: var(--surface0); stroke-width: 1; }
+.lql-chart .axis { stroke: var(--overlay0); stroke-width: 1; }
+.lql-chart .line { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.lql-chart .forecast { stroke-dasharray: 5 4; }
+.lql-chart .band { opacity: 0.25; stroke: none; }
+.lql-chart .area { opacity: 0.3; stroke: none; }
+.lql-chart .c0 { stroke: var(--accent); fill: var(--accent); }
+.lql-chart .c1 { stroke: var(--green); fill: var(--green); }
+.lql-chart .c2 { stroke: var(--peach); fill: var(--peach); }
+.lql-chart .c3 { stroke: var(--red); fill: var(--red); }
+.lql-chart .c4 { stroke: var(--blue); fill: var(--blue); }
+.lql-chart .c5 { stroke: var(--teal); fill: var(--teal); }
+.lql-chart .c6 { stroke: var(--yellow); fill: var(--yellow); }
+.lql-chart .c7 { stroke: var(--pink); fill: var(--pink); }
+.lql-chart .line.c0, .lql-chart .line.c1, .lql-chart .line.c2, .lql-chart .line.c3,
+.lql-chart .line.c4, .lql-chart .line.c5, .lql-chart .line.c6, .lql-chart .line.c7 { fill: none; }
+.lql-chart .ref { stroke: var(--overlay1); stroke-width: 1.5; stroke-dasharray: 6 4; fill: none; }
+.lql-chart .ref-label { fill: var(--overlay1); font-size: 11px; }
+.lql-chart .mark { fill: var(--red); stroke: var(--red); stroke-width: 2; fill-opacity: 0.85; }

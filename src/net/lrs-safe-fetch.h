@@ -19,8 +19,13 @@ G_BEGIN_DECLS
  * @max_redirects: redirects followed, each re-validated
  * @allow_private: permit loopback/private/link-local targets
  * @require_type_prefix: (nullable): e.g. "image/"; other types are refused
+ * @user_agent: (nullable): a User-Agent of the caller's own, for services
+ *   that ask clients to identify themselves (Wikimedia, Reddit); %NULL
+ *   uses the http.user_agents rotation
+ * @accept: (nullable): an Accept header; %NULL sends none of our own
  *
- * Options for lrs_safe_fetch_async().
+ * Options for lrs_safe_fetch_async(). Zero-initialise the struct, so
+ * fields added later start unset.
  */
 typedef struct
 {
@@ -29,6 +34,8 @@ typedef struct
 	guint          max_redirects;
 	gboolean       allow_private;
 	const gchar   *require_type_prefix;
+	const gchar   *user_agent;
+	const gchar   *accept;
 } LrsSafeFetchOptions;
 
 void

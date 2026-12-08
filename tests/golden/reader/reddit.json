@@ -1,0 +1,85 @@
+{
+  "schema" : "libresearch.page/1",
+  "kind" : "thread",
+  "adapter" : "reddit",
+  "site" : "Reddit",
+  "url" : "http://mock/r/carnivore/comments/abc/tallow/",
+  "title" : "Tallow vs butter?",
+  "lang" : null,
+  "summary" : null,
+  "author" : "op",
+  "published" : "2023-11-14T22:13:20Z",
+  "updated" : null,
+  "license" : null,
+  "attribution" : null,
+  "image" : null,
+  "facts" : {
+    "subreddit" : "r/carnivore",
+    "score" : 120,
+    "comments" : 3
+  },
+  "sections" : [
+    {
+      "heading" : null,
+      "level" : 0,
+      "blocks" : [
+        {
+          "type" : "paragraph",
+          "text" : "Which do you fry in?"
+        }
+      ]
+    }
+  ],
+  "truncated" : false,
+  "thread" : {
+    "post" : {
+      "author" : "op",
+      "published" : "2023-11-14T22:13:20Z",
+      "score" : 120,
+      "blocks" : [
+        {
+          "type" : "paragraph",
+          "text" : "Which do you fry in?"
+        }
+      ]
+    },
+    "comments" : [
+      {
+        "author" : "fan",
+        "published" : "2023-11-14T22:15:00Z",
+        "score" : 50,
+        "depth" : 0,
+        "blocks" : [
+          {
+            "type" : "paragraph",
+            "text" : "Tallow, always."
+          }
+        ]
+      },
+      {
+        "author" : "replier",
+        "published" : "2023-11-14T22:16:40Z",
+        "score" : 5,
+        "depth" : 1,
+        "blocks" : [
+          {
+            "type" : "paragraph",
+            "text" : "Both."
+          }
+        ]
+      },
+      {
+        "author" : "deep",
+        "published" : "2023-11-14T22:18:20Z",
+        "score" : 1,
+        "depth" : 2,
+        "blocks" : [
+          {
+            "type" : "paragraph",
+            "text" : "too deep"
+          }
+        ]
+      }
+    ]
+  }
+}

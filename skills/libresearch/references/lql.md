@@ -26,7 +26,23 @@ search "TEXT"[, category: C][, engines: [...]][, page: N][, language: "xx"]
 
 Runs one ordinary search: selecting bangs (`!gh`, `!fj`, `!venture`), lens, engine health, cache and confidential rules all apply. A redirecting bang (`!w`) is an error. `category` takes `WEB IMAGES VIDEOS NEWS CODE` (or lower-case strings); `engines` an Array or `"a,b"`; `page` 1-50; `limit` 1-100.
 
-Columns: `url`, `title`, `snippet`, `host` (lower case, `www.` kept), `url_path`, `category`, `engines` (Array), `engine_count`, `position`, `score`, `published` (Timestamp or NULL), `author`, `thumbnail`, `relevance` (decide's, or NULL), `extra` (Record: `extra.stars`, `extra.language`, ...; all-digit values are Int/Double).
+Columns: `url`, `title`, `snippet`, `host` (lower case, `www.` kept), `url_path`, `category`, `engines` (Array), `engine_count`, `position`, `score`, `published` (Timestamp or NULL), `author`, `thumbnail`, `relevance` (decide's, or NULL), `extra` (Record: `extra.stars`, `extra.language`, ...; all-digit values are Int/Double), `page_content` (Record: the reader's record of the page; **read only when the query names it**, first `reader.max_pages` rows a site adapter knows; see [reader.md](reader.md)).
+
+## `page_content` and `read "url"`
+
+```bash
+libresearch query 'search "beef wikipedia" | filter is_not_null(page_content) | fields title, kind = page_content.kind, protein = page_content.facts.Protein | limit 3'
+libresearch query 'read "https://arxiv.org/abs/1706.03762" | fields title, authors = page_content.paper.authors'
+```
+Use `is_not_null(page_content)`, never `!= NULL`. Unreadable pages are NULL plus a warning (`! warning:` on stderr, `warnings[]` in JSON). `read` reads any page (generic adapter included). Details: [reader.md](reader.md).
+
+## Charts
+
+`... | chart KIND, x: F, y: F` (last stage; `line`, `bar`, `hbar`, `area`, `scatter`, `histogram`, `heatmap`, ...) is drawn as inline SVG above the table on `/query`, in the visitor's theme; the CLI and JSON carry only rows.
+```
+search "gtk list view" | summarize n = count(), by: {host} | sort n DESC | limit 10 | chart hbar, x: host, y: n
+```
+LQL 0.17+ also has `window`, `series`, `forecast`, `anomalies`, `changepoints` (see the `/lql` skill).
 
 ## Search predicates and pushdown
 

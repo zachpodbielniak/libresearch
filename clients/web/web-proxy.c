@@ -152,7 +152,7 @@ handle_proxy(
 	const gchar *url = htmx_request_get_query_param(request, "url");
 	SoupServerMessage *message = htmx_request_get_message(request);
 	g_autoptr(GError) error = NULL;
-	LrsSafeFetchOptions options;
+	LrsSafeFetchOptions options = { 0 };
 	LrsCache *cache;
 	GPtrArray *waiting;
 	ProxyJob *job;

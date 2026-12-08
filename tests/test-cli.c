@@ -308,6 +308,36 @@ test_fetch(
 	g_assert_cmpint(run(NULL, NULL, "fetch", NULL), ==, 2);
 }
 
+/* libresearch read: text by default, org with -f org, the record with --json */
+static void
+test_read(
+	Fixture        *f,
+	gconstpointer   data
+){
+	g_autofree gchar *url = NULL;
+	g_autofree gchar *text = NULL;
+	g_autofree gchar *org = NULL;
+	g_autofree gchar *json = NULL;
+	g_autoptr(JsonParser) parser = json_parser_new();
+
+	(void)data;
+	lrs_test_server_add_fixture(f->server, "/recipe.html", 200, "text/html; charset=utf-8", "reader/recipe.html");
+	url = lrs_test_server_url(f->server, "/recipe.html");
+	g_assert_cmpint(run(&text, NULL, "-c", f->config, "-s", "safe_fetch.allow_private=true", "-s",
+	                    "reader.cache_ttl=0", "read", url, NULL), ==, 0);
+	g_assert_true(g_str_has_prefix(text, "Butter-Basted Ribeye\n\nA thick ribeye basted in butter.\n\nIngredients\n"));
+	g_assert_cmpint(run(&org, NULL, "-c", f->config, "-s", "safe_fetch.allow_private=true", "-s",
+	                    "reader.cache_ttl=0", "read", "-f", "org", url, NULL), ==, 0);
+	g_assert_true(g_str_has_prefix(org, "#+title: Butter-Basted Ribeye\n"));
+	g_assert_nonnull(strstr(org, "\n* Ingredients\n- 1 ribeye (2 inches thick)\n"));
+	g_assert_cmpint(run(&json, NULL, "-c", f->config, "-s", "safe_fetch.allow_private=true", "-s",
+	                    "reader.cache_ttl=0", "read", "--json", url, NULL), ==, 0);
+	g_assert_cmpstr(json_object_get_string_member(parse(parser, json), "kind"), ==, "recipe");
+	/* usage errors */
+	g_assert_cmpint(run(NULL, NULL, "read", NULL), ==, 2);
+	g_assert_cmpint(run(NULL, NULL, "-c", f->config, "read", "-f", "csv", url, NULL), ==, 2);
+}
+
 /* Writes an executable fake picker running @body and points
  * LIBRESEARCH_FZF at it; the picker sees the same stdin fzf would. */
 static void
@@ -677,6 +707,7 @@ main(
 	g_test_add_func("/cli/infobox", test_infobox);
 	g_test_add("/cli/search", Fixture, NULL, fixture_setup, test_search, fixture_teardown);
 	g_test_add("/cli/fetch", Fixture, NULL, fixture_setup, test_fetch, fixture_teardown);
+	g_test_add("/cli/read", Fixture, NULL, fixture_setup, test_read, fixture_teardown);
 	g_test_add("/cli/fzf", Fixture, NULL, fixture_setup, test_fzf, fixture_teardown);
 	g_test_add("/cli/listing", Fixture, NULL, fixture_setup, test_listing_commands, fixture_teardown);
 	g_test_add("/cli/server-mode", Fixture, NULL, fixture_setup, test_server_mode, fixture_teardown);

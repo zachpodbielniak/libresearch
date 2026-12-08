@@ -114,6 +114,8 @@ static const LrsConfigKey schema[] = {
 	  "Most rows one model-backed LQL function (ai_*, decide_*) may send per stage", LRS_CONFIG_KEY_NONE },
 	{ "lql.timeout_ms", LRS_CONFIG_TYPE_INT, "30000", 1000, 600000, NULL,
 	  "Wall-clock limit for one LQL query", LRS_CONFIG_KEY_NONE },
+	{ "lql.max_bytes", LRS_CONFIG_TYPE_INT, "268435456", 1048576, 4294967296, NULL,
+	  "Memory budget of one LQL query: bytes its values may hold at once", LRS_CONFIG_KEY_NONE },
 
 	/* saved */
 	{ "saved.enabled", LRS_CONFIG_TYPE_BOOL, "true", 0, 0, NULL,
@@ -195,6 +197,62 @@ static const LrsConfigKey schema[] = {
 	  "archive.today base URL for result links; empty hides that link", LRS_CONFIG_KEY_NONE },
 	{ "archive.availability_url", LRS_CONFIG_TYPE_STRING, "https://archive.org/wayback/available", 0, 0, NULL,
 	  "Wayback availability API fetch asks for the newest snapshot of a page", LRS_CONFIG_KEY_NONE },
+
+	/* reader */
+	{ "reader.enabled", LRS_CONFIG_TYPE_BOOL, "true", 0, 0, NULL,
+	  "Read known sites into structured page_content (the /read view, libresearch read, LQL page_content)",
+	  LRS_CONFIG_KEY_NONE },
+	{ "reader.adapters", LRS_CONFIG_TYPE_STRV,
+	  "mediawiki,stackexchange,forge,arxiv,man7,mdn,reddit,recipe", 0, 0, NULL,
+	  "Site adapters in use, in match order (the generic one serves /read and read \"url\" for other pages)",
+	  LRS_CONFIG_KEY_NONE },
+	{ "reader.sites", LRS_CONFIG_TYPE_STRV, "", 0, 0, NULL,
+	  "More sites for an adapter, as ADAPTER=HOST: mediawiki=wiki.example.org/w/api.php (API path), "
+	  "gitlab=gitlab.example.org, forgejo=git.example.org, recipe=food.example.org, reddit, man7, mdn",
+	  LRS_CONFIG_KEY_NONE },
+	{ "reader.allow_public", LRS_CONFIG_TYPE_BOOL, "false", 0, 0, NULL,
+	  "Let a public instance (server.public) read pages for visitors", LRS_CONFIG_KEY_NONE },
+	{ "reader.max_pages", LRS_CONFIG_TYPE_INT, "5", 1, 50, NULL,
+	  "Most result pages one LQL search reads to fill page_content (the first rows a site adapter knows)",
+	  LRS_CONFIG_KEY_NONE },
+	{ "reader.timeout_ms", LRS_CONFIG_TYPE_INT, "15000", 1000, 120000, NULL,
+	  "Deadline for reading one page, every request it needs included", LRS_CONFIG_KEY_NONE },
+	{ "reader.cache_ttl", LRS_CONFIG_TYPE_INT, "86400", 0, 2592000, NULL,
+	  "Seconds a read page is kept in the cache (0 disables)", LRS_CONFIG_KEY_NONE },
+	{ "reader.max_blocks", LRS_CONFIG_TYPE_INT, "800", 10, 100000, NULL,
+	  "Most text blocks kept per page; longer pages are marked truncated", LRS_CONFIG_KEY_NONE },
+	{ "reader.user_agent", LRS_CONFIG_TYPE_STRING, "", 0, 0, NULL,
+	  "User-Agent the reader sends; empty sends libresearch's own (Wikimedia and Reddit ask for one)",
+	  LRS_CONFIG_KEY_NONE },
+	{ "reader.mediawiki_hosts", LRS_CONFIG_TYPE_STRV,
+	  "wikipedia.org,wiktionary.org,wikibooks.org,wikivoyage.org,wikiquote.org,wikisource.org,"
+	  "wikiversity.org,wikinews.org,mediawiki.org,wikidata.org,wiki.archlinux.org=/api.php,"
+	  "wiki.gentoo.org=/api.php", 0, 0, NULL,
+	  "MediaWiki sites, each HOST or HOST=API_PATH (default /w/api.php)", LRS_CONFIG_KEY_NONE },
+	{ "reader.stackexchange_api", LRS_CONFIG_TYPE_STRING, "https://api.stackexchange.com/2.3", 0, 0, NULL,
+	  "Stack Exchange API base URL", LRS_CONFIG_KEY_NONE },
+	{ "reader.stackexchange_key", LRS_CONFIG_TYPE_STRING, "", 0, 0, NULL,
+	  "Stack Exchange API key (raises the 300 requests/day quota to 10000)", LRS_CONFIG_KEY_SECRET },
+	{ "reader.stackexchange_answers", LRS_CONFIG_TYPE_INT, "5", 1, 30, NULL,
+	  "Most answers kept per question (accepted first, then by votes)", LRS_CONFIG_KEY_NONE },
+	{ "reader.github_api", LRS_CONFIG_TYPE_STRING, "https://api.github.com", 0, 0, NULL,
+	  "GitHub API base URL", LRS_CONFIG_KEY_NONE },
+	{ "reader.arxiv_api", LRS_CONFIG_TYPE_STRING, "https://export.arxiv.org/api/query", 0, 0, NULL,
+	  "arXiv API (Atom) URL", LRS_CONFIG_KEY_NONE },
+	{ "reader.recipe_hosts", LRS_CONFIG_TYPE_STRV,
+	  "allrecipes.com,seriouseats.com,bbcgoodfood.com,simplyrecipes.com,foodnetwork.com,budgetbytes.com,"
+	  "kingarthurbaking.com,cooking.nytimes.com,bonappetit.com,epicurious.com,food.com,tasteofhome.com,"
+	  "delish.com,thekitchn.com,food52.com,smittenkitchen.com,recipetineats.com,amazingribs.com,"
+	  "heygrillhey.com,traeger.com,meatchurch.com,thepioneerwoman.com,eatingwell.com,myrecipes.com",
+	  0, 0, NULL,
+	  "Recipe sites the recipe adapter reads (schema.org Recipe data); /read tries it on any page",
+	  LRS_CONFIG_KEY_NONE },
+	{ "reader.reddit_comments", LRS_CONFIG_TYPE_INT, "50", 0, 500, NULL,
+	  "Most Reddit comments kept per thread", LRS_CONFIG_KEY_NONE },
+	{ "reader.reddit_depth", LRS_CONFIG_TYPE_INT, "3", 1, 10, NULL,
+	  "Deepest Reddit reply level kept", LRS_CONFIG_KEY_NONE },
+	{ "reader.issue_comments", LRS_CONFIG_TYPE_INT, "50", 0, 500, NULL,
+	  "Most comments kept per forge issue or pull request", LRS_CONFIG_KEY_NONE },
 
 	/* privacy */
 	{ "privacy.log_queries", LRS_CONFIG_TYPE_BOOL, "false", 0, 0, NULL,

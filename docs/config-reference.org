@@ -46,6 +46,7 @@
 | =lql.max_rows= | int 100..1000000 | =10000= | no | Most rows any LQL stage may produce |
 | =lql.max_model_rows= | int 1..1000 | =20= | no | Most rows one model-backed LQL function (ai_*, decide_*) may send per stage |
 | =lql.timeout_ms= | int 1000..600000 | =30000= | no | Wall-clock limit for one LQL query |
+| =lql.max_bytes= | int 1048576..4294967296 | =268435456= | no | Memory budget of one LQL query: bytes its values may hold at once |
 | =saved.enabled= | bool | =true= | no | Saved LQL queries and their RSS feeds (/saved, /feeds/NAME, /api/v1/saved, libresearch saved) |
 | =saved.path= | string | =""= | no | The saved-queries file; empty uses $XDG_DATA_HOME/libresearch/saved.yaml |
 | =saved.max_queries= | int 1..10000 | =100= | no | Most saved queries |
@@ -78,6 +79,25 @@
 | =archive.wayback_url= | string | =https://web.archive.org= | no | Wayback Machine base URL, for result links and the archived copies fetch reads; empty disables both |
 | =archive.today_url= | string | =https://archive.ph= | no | archive.today base URL for result links; empty hides that link |
 | =archive.availability_url= | string | =https://archive.org/wayback/available= | no | Wayback availability API fetch asks for the newest snapshot of a page |
+| =reader.enabled= | bool | =true= | no | Read known sites into structured page_content (the /read view, libresearch read, LQL page_content) |
+| =reader.adapters= | list | =mediawiki,stackexchange,forge,arxiv,man7,mdn,reddit,recipe= | no | Site adapters in use, in match order (the generic one serves /read and read "url" for other pages) |
+| =reader.sites= | list | =""= | no | More sites for an adapter, as ADAPTER=HOST: mediawiki=wiki.example.org/w/api.php (API path), gitlab=gitlab.example.org, forgejo=git.example.org, recipe=food.example.org, reddit, man7, mdn |
+| =reader.allow_public= | bool | =false= | no | Let a public instance (server.public) read pages for visitors |
+| =reader.max_pages= | int 1..50 | =5= | no | Most result pages one LQL search reads to fill page_content (the first rows a site adapter knows) |
+| =reader.timeout_ms= | int 1000..120000 | =15000= | no | Deadline for reading one page, every request it needs included |
+| =reader.cache_ttl= | int 0..2592000 | =86400= | no | Seconds a read page is kept in the cache (0 disables) |
+| =reader.max_blocks= | int 10..100000 | =800= | no | Most text blocks kept per page; longer pages are marked truncated |
+| =reader.user_agent= | string | =""= | no | User-Agent the reader sends; empty sends libresearch's own (Wikimedia and Reddit ask for one) |
+| =reader.mediawiki_hosts= | list | =wikipedia.org,wiktionary.org,wikibooks.org,wikivoyage.org,wikiquote.org,wikisource.org,wikiversity.org,wikinews.org,mediawiki.org,wikidata.org,wiki.archlinux.org=/api.php,wiki.gentoo.org=/api.php= | no | MediaWiki sites, each HOST or HOST=API_PATH (default /w/api.php) |
+| =reader.stackexchange_api= | string | =https://api.stackexchange.com/2.3= | no | Stack Exchange API base URL |
+| =reader.stackexchange_key= | string | =""= | no | Stack Exchange API key (raises the 300 requests/day quota to 10000) (secret) |
+| =reader.stackexchange_answers= | int 1..30 | =5= | no | Most answers kept per question (accepted first, then by votes) |
+| =reader.github_api= | string | =https://api.github.com= | no | GitHub API base URL |
+| =reader.arxiv_api= | string | =https://export.arxiv.org/api/query= | no | arXiv API (Atom) URL |
+| =reader.recipe_hosts= | list | =allrecipes.com,seriouseats.com,bbcgoodfood.com,simplyrecipes.com,foodnetwork.com,budgetbytes.com,kingarthurbaking.com,cooking.nytimes.com,bonappetit.com,epicurious.com,food.com,tasteofhome.com,delish.com,thekitchn.com,food52.com,smittenkitchen.com,recipetineats.com,amazingribs.com,heygrillhey.com,traeger.com,meatchurch.com,thepioneerwoman.com,eatingwell.com,myrecipes.com= | no | Recipe sites the recipe adapter reads (schema.org Recipe data); /read tries it on any page |
+| =reader.reddit_comments= | int 0..500 | =50= | no | Most Reddit comments kept per thread |
+| =reader.reddit_depth= | int 1..10 | =3= | no | Deepest Reddit reply level kept |
+| =reader.issue_comments= | int 0..500 | =50= | no | Most comments kept per forge issue or pull request |
 | =privacy.log_queries= | bool | =false= | no | Log query text (off by default; only engine outcomes are logged) |
 | =plugins.enabled= | bool | =true= | yes | Load GModule modules and crispy script plugins |
 | =plugins.dirs= | list | =""= | yes | Extra directories searched for .so modules and .c script plugins |

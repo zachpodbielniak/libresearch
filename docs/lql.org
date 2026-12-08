@@ -3,8 +3,8 @@
 #+authors: Zach Podbielniak
 #+categories: libresearch documentation
 #+created: 2026-11-01T00:00:00-04:00
-#+updated: 2026-11-07T20:58:37-05:00
-#+version: 0.9.3
+#+updated: 2026-12-08T00:00:00-05:00
+#+version: 0.10.0
 
 * Overview
 LQL (libre query language) is a pipeline query language: a source produces rows, and each =|= stage filters, reshapes, sorts or summarizes them. The language, its built-in commands and functions, and the =lql= program live in their own library, =deps/libre-query-language= (=liblql-1.0=), which knows nothing about search. Its documentation is in that repository's =docs/= tree; this file covers what libresearch adds:
@@ -80,6 +80,7 @@ Parameters a surface gives (the CLI's =-C=, =-e=, =-l=, =--safesearch=, =-t=; th
 | =thumbnail=    | String    | a thumbnail URL                                                  |
 | =relevance=    | Double    | the decide module's relevance (0 to 1); NULL when not scored     |
 | =extra=        | Record    | engine-specific fields: =extra.stars=, =extra.language=, =extra.license=, ... Values that are entirely numbers are Int or Double |
+| =page_content= | Record    | the page as the [[file:reader.org][reader]] reads it (Wikipedia, Stack Overflow, recipes, forges, arXiv, ...); *read only when the query names this column*, for the first =reader.max_pages= rows a site adapter knows; NULL otherwise. See [[*Reading result pages: page_content][below]] |
 
 * The =research= source (research module)
 With the [[file:research.org][research]] module active, =research "question"= is a second source command: it searches, reads the best pages and has the model write a cited answer, and its table is the answer row (=kind = "answer"=, the answer in =text=) followed by one row per source (=kind = "source"=, =n=, =url=, =read=, =cited=, ...). Parameters: =pages: N=, =deep: TRUE=, =engines: [...]=.
@@ -88,6 +89,62 @@ libresearch query 'research "what is LQL", deep: TRUE'
 libresearch query 'research "rust async runtimes" | filter kind == "source" and not cited | fields n, url'
 #+end_src
 Kept whole, the table is shown as an answer (=/query=, RSS, =libresearch research=); reshaped, it is an ordinary table. A run takes minutes: the command lengthens the query's time limit by what the module's =timeout= allows (=lql_source_get_extra_time_ms()=), the stages after it keep =lql.timeout_ms=. See [[file:research.org::*LQL: the research command][research.org]] for the columns.
+
+* Reading result pages: page_content
+The =page_content= column holds the [[file:reader.org][reader]]'s record of the row's page: =kind= (=article=, =qa=, =recipe=, =readme=, =issue=, =paper=, =manpage=, =thread=), =title=, =summary=, =facts=, =sections= and the members of its kind (=recipe.ingredients=, =answers=, =paper.authors=, =thread.comments=, ...). The full field reference is in [[file:reader.org::*The page record][reader.org]].
+
+*Column demand.* Reading a page per row is costly, so the search source reads pages only when the query refers to =page_content= somewhere after it: in a =filter=, =fields=, =sort=, =summarize=, a =by:= key, nested (=page_content.recipe.times.total=). LQL tells a source which names its query uses (=lql_fetch_request_references_column()=, LQL 0.24); a plain =search "x"= never fetches a result page and leaves the column NULL. Then:
+- the first =reader.max_pages= (5) rows whose URL a *site* adapter knows are read, in parallel; other rows stay NULL;
+- a page that cannot be read is NULL and one of the run's *warnings* (under the table on =/query=, =! warning:= lines from the CLI, ="warnings"= in the JSON document);
+- the query's time limit grows by one =reader.timeout_ms=;
+- a confidential search reads nothing.
+NULL comparisons are NULL, so test for a page with =is_not_null(page_content)=, never =page_content != NULL=.
+#+begin_src sh
+libresearch query 'search "beef wikipedia" | filter is_not_null(page_content) | fields title, kind = page_content.kind, protein = page_content.facts.Protein | limit 3'
+#+end_src
+#+begin_example
+title                                                   kind     protein
+------------------------------------------------------  -------  -------
+Beef - Wikipedia                                        article  26 g
+Beef - Simple English Wikipedia, the free encyclopedia  article
+Beef cattle - Wikipedia                                 article
+#+end_example
+
+* The =read= source
+=read "URL", ...= reads pages by URL, any page (the reader's generic adapter takes the sites no site adapter knows): one row per URL with =url=, =title=, =host=, =site=, =kind=, =adapter=, =summary= and =page_content=. At most =reader.max_pages= URLs; =fresh: TRUE= skips cached copies. A page that fails gives a row of NULLs and a warning; if every page fails, the query fails.
+#+begin_src sh
+libresearch query 'read "https://arxiv.org/abs/1706.03762", "https://man7.org/linux/man-pages/man2/open.2.html", "https://github.com/neovim/neovim" | fields kind, adapter, title'
+#+end_src
+#+begin_example
+kind     adapter  title
+-------  -------  -------------------------
+paper    arxiv    Attention Is All You Need
+manpage  man7     open(2)
+readme   forge    neovim/neovim
+#+end_example
+#+begin_src sh
+libresearch query 'read "https://stackoverflow.com/questions/1642028" | fields accepted = page_content.answers[0].author, score = page_content.answers[0].score, tags = page_content.question.tags'
+#+end_src
+#+begin_example
+accepted        score  tags
+--------------  -----  --------------------------------------------------------------------
+Charles Salvia  9981   ["c++", "c", "operators", "code-formatting", "standards-compliance"]
+#+end_example
+More examples are in [[file:reader.org::*Cookbook][the reader's cookbook]].
+
+* Charts
+LQL's =chart= command (LQL 0.19+) says how a result should be drawn: =line=, =area=, =scatter=, =bar=, =stacked_bar=, =hbar=, =histogram=, =heatmap=, =sparkline=, =box=, with forecast bands, anomaly marks, reference lines and small multiples (=facet:=). It must be the last stage; it passes its rows through. The full syntax is LQL's =docs/commands/chart.org= (=deps/libre-query-language/docs/commands/chart.org=).
+
+The =/query= page draws the chart as inline SVG above the table: every point and bar has a tooltip, and its colours come from your theme (the first series is your accent, the fourth red, as anomaly marks expect), not from LQL's built-in themes, because the page's Content-Security-Policy allows only the instance's own style sheets ([[file:themes.org][themes.org]]). The JSON, CSV and other formats carry the rows only, and the CLI prints the table.
+#+begin_src sh
+# results per host, as bars
+search "gtk list view" | summarize n = count(), by: {host} | sort n DESC | limit 10 | chart hbar, x: host, y: n
+# how fresh the news is
+search "fedora 44", category: NEWS | summarize n = count(), by: {day = bin(published, 1d)} | chart line, x: day, y: n
+# which kinds of pages a search could read
+search "tallow" | filter is_not_null(page_content) | summarize n = count(), by: {kind = page_content.kind} | chart bar, x: kind, y: n
+#+end_src
+LQL 0.17-0.22 also brought =window= and =series= (running and moving aggregates), =forecast=, =anomalies= and =changepoints=, which work on any table a query makes, search results included.
 
 * Search predicates
 These functions take one String and test the current row. They work anywhere (=fields gnome = site("gnome.org")=), and right after =search= they become constraints.
@@ -215,6 +272,7 @@ Every surface renders the same result:
   "engines" : [ { "id" : "bing", "name" : "Bing", "state" : "ok", "http_status" : 200, "results" : 10,
                   "elapsed_ms" : 492, "cached" : false, "message" : null } ],
   "confidential" : false,
+  "warnings" : [ ],
   "explain" : null,
   "elapsed_ms" : 512
 }
@@ -273,7 +331,8 @@ libresearch query 'fetch personal_index, match: "gobject" | sort published DESC 
 | =lql.max_stages=               | 32      | most stages, sub-pipelines included                        |
 | =lql.max_rows=                 | 10000   | most rows any stage may produce                            |
 | =lql.max_model_rows=           | 20      | most rows one model function receives per stage            |
-| =lql.timeout_ms=               | 30000   | wall-clock limit for one query                             |
+| =lql.timeout_ms=               | 30000   | wall-clock limit for one query (=page_content= and =read= add one =reader.timeout_ms=) |
+| =lql.max_bytes=                | 268435456 | memory budget of one query: bytes its values may hold at once (LQL's =LQL_LIMIT_MAX_BYTES=) |
 | =rate_limit.query_per_minute=  | 10      | =/query= and =/api/v1/query= per client (with rate limiting on) |
 
 With =lql.enabled: false= the API and page answer 403, =libresearch query= fails, and the search box searches the text as written.

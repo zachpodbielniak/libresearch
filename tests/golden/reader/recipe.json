@@ -1,0 +1,110 @@
+{
+  "schema" : "libresearch.page/1",
+  "kind" : "recipe",
+  "adapter" : "recipe",
+  "site" : "Meat Kitchen",
+  "url" : "http://mock/recipe.html",
+  "title" : "Butter-Basted Ribeye",
+  "lang" : null,
+  "summary" : "A thick ribeye basted in butter.",
+  "author" : "Pat Griller",
+  "published" : "2024-05-01",
+  "updated" : null,
+  "license" : null,
+  "attribution" : null,
+  "image" : "http://mock/img/ribeye.jpg",
+  "facts" : {
+    "yield" : "2, 2 servings",
+    "prep_time" : "10 min",
+    "cook_time" : "20 min",
+    "total_time" : "1 h 30 min",
+    "calories" : "900 kcal",
+    "cuisine" : "American",
+    "rating" : "4.8 (120 ratings)"
+  },
+  "sections" : [
+    {
+      "heading" : "Ingredients",
+      "level" : 2,
+      "blocks" : [
+        {
+          "type" : "list",
+          "ordered" : false,
+          "items" : [
+            "1 ribeye (2 inches thick)",
+            "Salt",
+            "3 tbsp butter"
+          ]
+        }
+      ]
+    },
+    {
+      "heading" : "Instructions",
+      "level" : 2,
+      "blocks" : [
+        {
+          "type" : "heading",
+          "level" : 4,
+          "text" : "Prepare"
+        },
+        {
+          "type" : "list",
+          "ordered" : true,
+          "items" : [
+            "Salt the steak."
+          ]
+        },
+        {
+          "type" : "heading",
+          "level" : 4,
+          "text" : "Cook"
+        },
+        {
+          "type" : "list",
+          "ordered" : true,
+          "items" : [
+            "Sear in a hot pan.",
+            "Baste with butter."
+          ]
+        }
+      ]
+    }
+  ],
+  "truncated" : false,
+  "recipe" : {
+    "yield" : "2, 2 servings",
+    "category" : null,
+    "cuisine" : "American",
+    "keywords" : null,
+    "rating" : "4.8",
+    "rating_count" : "120",
+    "ingredients" : [
+      "1 ribeye (2 inches thick)",
+      "Salt",
+      "3 tbsp butter"
+    ],
+    "steps" : [
+      {
+        "section" : "Prepare",
+        "text" : "Salt the steak."
+      },
+      {
+        "section" : "Cook",
+        "text" : "Sear in a hot pan."
+      },
+      {
+        "section" : "Cook",
+        "text" : "Baste with butter."
+      }
+    ],
+    "times" : {
+      "prep" : "10 min",
+      "cook" : "20 min",
+      "total" : "1 h 30 min"
+    },
+    "nutrition" : {
+      "fatContent" : "70 g",
+      "calories" : "900 kcal"
+    }
+  }
+}

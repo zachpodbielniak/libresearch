@@ -1,0 +1,17 @@
+# Reader queries: page_content and read "url" (see references/reader.md).
+# page_content is read only when a query names it; test with is_not_null().
+
+# recipes among the results: title, total time, ingredients
+search "TOPIC recipe" | filter page_content.kind == "recipe" | fields title, total = page_content.recipe.times.total, ingredients = page_content.recipe.ingredients
+
+# Wikipedia articles a search found, with their summary and one infobox fact
+search "TOPIC wikipedia" | filter is_not_null(page_content) and site("wikipedia.org") | fields title, summary = page_content.summary, fact = page_content.facts.FACT_NAME
+
+# the accepted answer of a Stack Overflow question
+read "https://stackoverflow.com/questions/ID" | fields question = title, accepted = page_content.answers[0].author, score = page_content.answers[0].score
+
+# several known pages at once (any page works with read)
+read "URL1", "URL2", "URL3" | fields kind, adapter, title, summary
+
+# which kinds of pages a search could read, charted on /query
+search "TOPIC" | filter is_not_null(page_content) | summarize n = count(), by: {kind = page_content.kind} | chart bar, x: kind, y: n

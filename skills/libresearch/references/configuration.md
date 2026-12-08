@@ -111,4 +111,8 @@ Compiled with crispy; trusted code; skipped when `plugins.enabled` is false. Set
 
 ## LQL
 
-`lql.enabled`, `lql.max_query_chars`, `lql.max_stages`, `lql.max_rows`, `lql.max_model_rows`, `lql.timeout_ms`, and `rate_limit.query_per_minute`; see [lql.md](lql.md).
+`lql.enabled`, `lql.max_query_chars`, `lql.max_stages`, `lql.max_rows`, `lql.max_model_rows`, `lql.timeout_ms`, `lql.max_bytes` (256 MiB), and `rate_limit.query_per_minute`; see [lql.md](lql.md).
+
+## Reader
+
+`reader.enabled`, `reader.adapters`, `reader.sites` (`ADAPTER=HOST[PATH]`: `forgejo=git.example.org`, `mediawiki=wiki.example.org/w/api.php`, `recipe=...`), `reader.allow_public`, `reader.max_pages`, `reader.timeout_ms`, `reader.cache_ttl`, `reader.max_blocks`, `reader.stackexchange_key` (secret), `reader.recipe_hosts`, ...; see [reader.md](reader.md).

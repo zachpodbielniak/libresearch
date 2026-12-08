@@ -27,6 +27,8 @@ typedef struct
 	LrsHttpClient        *http;
 	LrsSafeFetchOptions   options;
 	gchar                *type_prefix;
+	gchar                *user_agent;
+	gchar                *accept;
 	gchar                *url;
 	guint                 hops;
 	SoupMessage          *message;
@@ -42,6 +44,8 @@ fetch_state_free(
 	g_clear_object(&s->http);
 	g_clear_object(&s->message);
 	g_free(s->type_prefix);
+	g_free(s->user_agent);
+	g_free(s->accept);
 	g_free(s->url);
 	g_free(s->content_type);
 	g_free(s);
@@ -171,6 +175,13 @@ send_hop(
 		return;
 	}
 	soup_message_add_flags(s->message, SOUP_MESSAGE_NO_REDIRECT);
+	/* the caller's own identification and media type, on every hop */
+	if (s->options.user_agent != NULL)
+		soup_message_headers_replace(soup_message_get_request_headers(s->message), "User-Agent",
+		                             s->options.user_agent);
+	if (s->options.accept != NULL)
+		soup_message_headers_replace(soup_message_get_request_headers(s->message), "Accept",
+		                             s->options.accept);
 	lrs_http_client_options_init(&options);
 	options.timeout_ms = s->options.timeout_ms;
 	options.max_bytes = s->options.max_bytes;
@@ -291,6 +302,10 @@ lrs_safe_fetch_async(
 	s->options = *options;
 	s->type_prefix = g_strdup(options->require_type_prefix);
 	s->options.require_type_prefix = s->type_prefix;
+	s->user_agent = g_strdup(options->user_agent);
+	s->options.user_agent = s->user_agent;
+	s->accept = g_strdup(options->accept);
+	s->options.accept = s->accept;
 	s->url = g_strdup(url);
 	g_task_set_task_data(task, s, fetch_state_free);
 	start_hop(task);

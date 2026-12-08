@@ -1,0 +1,56 @@
+{
+  "schema" : "libresearch.page/1",
+  "kind" : "article",
+  "adapter" : "mdn",
+  "site" : "MDN Web Docs",
+  "url" : "http://mock/en-US/docs/Web/CSP",
+  "title" : "Content-Security-Policy",
+  "lang" : "en-US",
+  "summary" : "Controls what a page may load.",
+  "author" : null,
+  "published" : null,
+  "updated" : "2026-10-01T00:00:00.000Z",
+  "license" : "CC BY-SA 2.5",
+  "attribution" : "Mozilla Contributors",
+  "image" : null,
+  "facts" : {  },
+  "sections" : [
+    {
+      "heading" : null,
+      "level" : 0,
+      "blocks" : [
+        {
+          "type" : "paragraph",
+          "text" : "The Content-Security-Policy header."
+        }
+      ]
+    },
+    {
+      "heading" : "Syntax",
+      "level" : 2,
+      "blocks" : [
+        {
+          "type" : "code",
+          "lang" : "http",
+          "text" : "Content-Security-Policy: default-src 'self'"
+        }
+      ]
+    },
+    {
+      "heading" : "Browser compatibility",
+      "level" : 2,
+      "blocks" : [
+        {
+          "type" : "paragraph",
+          "text" : "Browser compatibility and specification tables are on the original page."
+        }
+      ]
+    },
+    {
+      "heading" : "Specifications",
+      "level" : 2,
+      "blocks" : []
+    }
+  ],
+  "truncated" : false
+}

@@ -438,6 +438,12 @@ web_query_redirect(
 /* web-research.c */
 
 void
+web_read_register(
+	WebApp      *app,
+	HtmxRouter  *router
+);
+
+void
 web_research_register(
 	WebApp      *app,
 	HtmxRouter  *router

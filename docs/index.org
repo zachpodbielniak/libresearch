@@ -3,8 +3,8 @@
 #+authors: Zach Podbielniak
 #+categories: libresearch documentation
 #+created: 2026-10-28T00:00:00-04:00
-#+updated: 2026-11-04T00:00:00-05:00
-#+version: 0.9.1
+#+updated: 2026-12-08T00:00:00-05:00
+#+version: 0.10.0
 
 * What libresearch is
 libresearch is a private metasearch engine written in C on GLib/GObject. It asks many search engines at once, merges and ranks their answers, adds instant answers (calculator, conversions, Wikipedia, dictionary), and serves the result three ways: a web interface, a REST API, and a command-line tool built to be driven by scripts and LLM agents. It runs on a laptop for one person or on a server for many.
@@ -24,6 +24,7 @@ It is in the spirit of omnisearch, rebuilt as a reusable library (=libresearch-1
 | personal index   | opt-in =index= module (=make INDEX=1=): the pages libresearch read, full-text searchable as the engine =index= (SQLite FTS5) | [[file:personal-index.org][personal-index.org]] |
 | LQL              | a pipeline query language over search results (=libresearch query=, =/api/v1/query=, =/query=): filters become each engine's own operators, the rest is checked locally | [[file:lql.org][lql.org]] |
 | research mode    | opt-in =research= module (=make AI=1=): a private answer engine: search, read the best pages, a cited answer (=/research= with follow-up questions, =libresearch research=, =/api/v1/research=, the LQL command =research=, feeds, an Emacs snippet; =local_only= keeps it on your network) | [[file:research.org][research.org]] |
+| reader           | known sites (Wikipedia, Stack Overflow, recipe sites, GitHub/GitLab/Forgejo, arXiv, man pages, MDN, Reddit) read into one structured record and shown in libresearch's own reader view (=/read=, the /Reader/ link, =libresearch read=, =/api/v1/read=, LQL =page_content= and =read=) | [[file:reader.org][reader.org]] |
 | saved queries    | LQL queries saved by name, each with an RSS feed that remembers when rows first appeared, so a feed reader monitors the query (=/saved=, =/feeds/NAME=, =libresearch saved=) | [[file:saved-queries.org][saved-queries.org]] |
 
 * Reading order
@@ -39,8 +40,9 @@ It is in the spirit of omnisearch, rebuilt as a reusable library (=libresearch-1
 10. [[file:decide.org][decide.org]]: the optional decision module (relevance filtering).
 11. [[file:personal-index.org][personal-index.org]]: the optional personal index module.
 12. [[file:research.org][research.org]]: the optional research module, cited answers from the web.
-13. [[file:testing.org][testing.org]]: the test suite and fixture workflow.
-13. [[file:troubleshooting.org][troubleshooting.org]]: when engines fail or plugins will not load.
+13. [[file:reader.org][reader.org]]: the reader: =page_content=, =/read=, =libresearch read=, site adapters.
+14. [[file:testing.org][testing.org]]: the test suite and fixture workflow.
+15. [[file:troubleshooting.org][troubleshooting.org]]: when engines fail or plugins will not load.
 
 * Thirty-second tour
 #+begin_src sh

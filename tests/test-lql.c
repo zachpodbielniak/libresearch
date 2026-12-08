@@ -813,7 +813,7 @@ test_run_columns(
 ){
 	static const gchar * const names[] = {
 		"url", "title", "snippet", "host", "url_path", "category", "engines", "engine_count", "position",
-		"score", "published", "author", "thumbnail", "relevance", "extra", NULL
+		"score", "published", "author", "thumbnail", "relevance", "extra", "page_content", NULL
 	};
 	g_autoptr(LqlTable) table = run_table(f, "search \"lists\", engines: [\"plain\"] | filter host == \"docs.gtk.org\"");
 	LqlRecord *row;
@@ -1276,6 +1276,140 @@ test_search_parameters(void)
 	}
 }
 
+/*
+ * page_content: read only when the query names it (LQL column demand),
+ * for at most reader.max_pages rows a site adapter knows, never for a
+ * confidential search; a page that cannot be read is NULL plus a warning.
+ * `read "url"` reads any page.
+ */
+static LrsContext *
+page_context(
+	LrsTestServer  *server,
+	const gchar    *more
+){
+	g_autofree gchar *base = g_strdup(lrs_test_server_base(server));
+	g_autofree gchar *results = NULL;
+	g_autofree gchar *yaml = NULL;
+
+	if (g_str_has_suffix(base, "/"))
+		base[strlen(base) - 1] = '\0';
+	results = g_strdup_printf("{\"results\": [{\"url\": \"%s/r1.html\", \"title\": \"Ribeye\"}, "
+	                          "{\"url\": \"%s/r2.html\", \"title\": \"Gone\"}, "
+	                          "{\"url\": \"https://example.org/x\", \"title\": \"Elsewhere\"}]}", base, base);
+	lrs_test_server_add(server, "/eng", 200, "application/json", results);
+	lrs_test_server_add_fixture(server, "/r1.html", 200, "text/html", "reader/recipe.html");
+	yaml = g_strdup_printf(
+		"search:\n  infoboxes: false\n"
+		"safe_fetch:\n  allow_private: true\n"
+		"reader:\n  cache_ttl: 0\n  sites: [\"recipe=127.0.0.1\"]\n%s"
+		"engines:\n"
+		"  eng:\n    categories: [web]\n    format: json\n    url: \"%s/eng?q={query}\"\n"
+		"    results: results\n    fields: { url: url, title: title }\n"
+		"  secret:\n    categories: [web]\n    format: json\n    url: \"%s/eng?q={query}\"\n"
+		"    confidential: true\n    results: results\n    fields: { url: url, title: title }\n",
+		more != NULL ? more : "", base, base);
+	return lrs_test_context(yaml);
+}
+
+static void
+test_run_page_content(void)
+{
+	g_autoptr(LrsTestServer) server = lrs_test_server_new();
+	g_autoptr(LrsContext) context = page_context(server, NULL);
+	g_autoptr(LrsContext) one = NULL;
+	g_autoptr(GError) error = NULL;
+	g_autoptr(LrsLqlResult) plain = NULL;
+	g_autoptr(LrsLqlResult) wanted = NULL;
+	g_autoptr(LrsLqlResult) secret = NULL;
+	g_autoptr(LrsLqlResult) capped = NULL;
+	g_autoptr(GPtrArray) kinds = NULL;
+
+	/* not named: no page is fetched, the column is NULL */
+	plain = run(context, "search \"steak\", engines: [\"eng\"]", FALSE, &error);
+	g_assert_no_error(error);
+	g_assert_cmpuint(lql_table_get_n_rows(plain->table), ==, 3);
+	g_assert_true(lql_value_is_null(lql_record_get(lql_table_get_row(plain->table, 0), "page_content")));
+	g_assert_cmpuint(lrs_test_server_hits(server, "/r1.html"), ==, 0);
+	g_assert_cmpuint(plain->warnings->len, ==, 0);
+
+	/* named: the known pages are read; a missing one is a warning */
+	wanted = run(context, "search \"steak\", engines: [\"eng\"] | filter is_not_null(page_content) "
+	                      "| fields url, kind = page_content.kind, first = page_content.recipe.ingredients[0]",
+	             FALSE, &error);
+	g_assert_no_error(error);
+	g_assert_cmpuint(lql_table_get_n_rows(wanted->table), ==, 1);
+	kinds = column_strings(wanted->table, "kind");
+	g_assert_cmpstr(g_ptr_array_index(kinds, 0), ==, "recipe");
+	g_assert_cmpstr(lql_value_get_string(lql_record_get(lql_table_get_row(wanted->table, 0), "first")), ==,
+	                "1 ribeye (2 inches thick)");
+	g_assert_cmpuint(lrs_test_server_hits(server, "/r1.html"), ==, 1);
+	g_assert_cmpuint(wanted->warnings->len, ==, 1);
+	g_assert_nonnull(strstr(g_ptr_array_index(wanted->warnings, 0), "/r2.html"));
+	{
+		g_autoptr(JsonNode) doc = lrs_lql_result_to_json(wanted, "q", NULL, NULL);
+
+		g_assert_cmpuint(json_array_get_length(json_object_get_array_member(json_node_get_object(doc), "warnings")),
+		                 ==, 1);
+	}
+
+	/* a confidential search reads nothing */
+	secret = run(context, "search \"steak\", engines: [\"secret\"] | fields url, page_content", FALSE, &error);
+	g_assert_no_error(error);
+	g_assert_true(secret->confidential);
+	g_assert_true(lql_value_is_null(lql_record_get(lql_table_get_row(secret->table, 0), "page_content")));
+	g_assert_cmpuint(lrs_test_server_hits(server, "/r1.html"), ==, 1);
+
+	/* reader.max_pages bounds the reads */
+	one = page_context(server, "  max_pages: 1\n");
+	capped = run(one, "search \"steak\", engines: [\"eng\"] | fields url, page_content", FALSE, &error);
+	g_assert_no_error(error);
+	/* the first readable row only (page_context() registered the routes
+	 * again, which reset their hit counts): r2 is never asked, so no warning */
+	g_assert_cmpuint(lrs_test_server_hits(server, "/r1.html"), ==, 1);
+	g_assert_false(lql_value_is_null(lql_record_get(lql_table_get_row(capped->table, 0), "page_content")));
+	g_assert_cmpuint(capped->warnings->len, ==, 0);
+}
+
+static void
+test_run_read(void)
+{
+	g_autoptr(LrsTestServer) server = lrs_test_server_new();
+	g_autoptr(LrsContext) context = page_context(server, NULL);
+	g_autoptr(GError) error = NULL;
+	g_autoptr(LrsLqlResult) result = NULL;
+	g_autoptr(LrsLqlResult) failed = NULL;
+	g_autoptr(LrsLqlResult) mixed = NULL;
+	g_autofree gchar *good = lrs_test_server_url(server, "/r1.html");
+	g_autofree gchar *bad = lrs_test_server_url(server, "/missing.html");
+	g_autofree gchar *text = g_strdup_printf("read \"%s\" | fields kind, adapter, title", good);
+	g_autofree gchar *both = g_strdup_printf("read [\"%s\", \"%s\"] | fields url, kind", good, bad);
+	g_autofree gchar *only_bad = g_strdup_printf("read \"%s\"", bad);
+	g_autoptr(GPtrArray) kinds = NULL;
+
+	result = run(context, text, FALSE, &error);
+	g_assert_no_error(error);
+	kinds = column_strings(result->table, "kind");
+	g_assert_cmpstr(g_ptr_array_index(kinds, 0), ==, "recipe");
+
+	/* a URL that fails gives a NULL row and a warning; all failing is an error */
+	mixed = run(context, both, FALSE, &error);
+	g_assert_no_error(error);
+	g_assert_cmpuint(lql_table_get_n_rows(mixed->table), ==, 2);
+	g_assert_cmpuint(mixed->warnings->len, ==, 1);
+	failed = run(context, only_bad, FALSE, &error);
+	g_assert_null(failed);
+	g_assert_error(error, LQL_ERROR, LQL_ERROR_SOURCE);
+	g_clear_error(&error);
+
+	/* arguments are checked */
+	g_clear_pointer(&failed, lrs_lql_result_unref);
+	failed = run(context, "read 42", FALSE, &error);
+	g_assert_error(error, LQL_ERROR, LQL_ERROR_ARGUMENT);
+	g_clear_error(&error);
+	failed = run(context, "read \"https://a.example/\", nope: 1", FALSE, &error);
+	g_assert_error(error, LQL_ERROR, LQL_ERROR_ARGUMENT);
+}
+
 int
 main(
 	int     argc,
@@ -1304,6 +1438,8 @@ main(
 	g_test_add("/lql/run/explain-typed-operators", Fixture, NULL, fixture_setup, test_run_explain_typed_operators,
 	           fixture_teardown);
 	g_test_add("/lql/run/columns", Fixture, NULL, fixture_setup, test_run_columns, fixture_teardown);
+	g_test_add_func("/lql/run/page-content", test_run_page_content);
+	g_test_add_func("/lql/run/read", test_run_read);
 	g_test_add("/lql/run/errors", Fixture, NULL, fixture_setup, test_run_errors, fixture_teardown);
 	g_test_add_func("/lql/run/disabled", test_run_disabled);
 	g_test_add_func("/lql/run/limits", test_run_limits);

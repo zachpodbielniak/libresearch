@@ -5,8 +5,10 @@ description: >
   web research via its CLI or REST API, structured research with LQL (libresearch query,
   /api/v1/query: filter by site/date/stars, reshape, summarize), research mode (a private
   Perplexity: libresearch research, /research, /api/v1/research, LQL research "q": cited
-  answers from the pages read, org output for notes), libresearchd hosting, engines,
-  plugins, themes.
+  answers from the pages read, org output for notes), the reader (libresearch read, /read,
+  /api/v1/read, LQL page_content and read "url": Wikipedia, Stack Overflow, recipes,
+  GitHub/GitLab/Forgejo, arXiv, man pages, MDN, Reddit as structured records), LQL charts,
+  libresearchd hosting, engines, plugins, themes.
 ---
 
 # Skill: libresearch
@@ -19,6 +21,7 @@ libresearch is a private metasearch engine written in C on GLib/GObject. It quer
 - The user mentions libresearch, `libresearch`, `libresearchd`, `/api/v1/search`, "my metasearch", or a SearXNG-compatible endpoint they host.
 - Research that needs structure: only certain sites or file types, recent results only, repositories above a star count, counts per host, a reshaped table, per-result summaries or relevance scores. That is LQL: `libresearch query`, `lql: ...`, `TEXT | filter ...`, `/api/v1/query`, the `/query` page.
 - A cited, written answer to a question from the instance's own model: research mode ("research mode", "cited answer", "private Perplexity", `libresearch research`, `/research`, `/api/v1/research`, LQL `research "q"`), including an org note of the answer for the user's notes.
+- Reading a known page as structured data instead of flattened text: Wikipedia (infobox facts), a Stack Overflow question with its accepted answer, a recipe's ingredients and steps, a GitHub README or issue, an arXiv abstract, a man page, MDN, a Reddit thread ("reader", "reader view", `libresearch read`, `/read`, `page_content`, `read "url"`).
 - Monitoring a query over time as an RSS feed: saved queries (`libresearch saved`, `/saved`, `/feeds/NAME`, `/api/v1/saved`).
 - Configuring, hosting, securing or troubleshooting a libresearch instance.
 - Adding or fixing an engine (YAML), a module or crispy script plugin, a theme, a bang or a lens.
@@ -81,6 +84,15 @@ libresearch is a private metasearch engine written in C on GLib/GObject. It quer
    - Monitor an answer: `libresearch saved add NAME 'research "q"'` → a feed item per changed answer.
    - Follow-up questions about an answer are on the `/research` page; dead pages are read from the Wayback Machine (`archive_url`); `local_only: true` guarantees page text stays on the user's network.
    - From Emacs/cmacs: the user keeps a small elisp file in their own config (never upstream cmacs); its tested source and install steps are in [references/research.md](references/research.md) ("Emacs / cmacs").
+
+2c. **Read a known page as a record: the reader** — read [references/reader.md](references/reader.md). For Wikipedia, Stack Exchange, GitHub/GitLab/Forgejo, arXiv, man7.org, MDN, Reddit and recipe sites, prefer it to `fetch`:
+   ```bash
+   libresearch read --json 'https://stackoverflow.com/questions/1642028' | yq -p json '.answers[0]'
+   libresearch read -f org 'https://en.wikipedia.org/wiki/Tallow' > ~/Documents/notes/00_inbox/tallow.org
+   libresearch query 'search "beef stew recipe" | filter is_not_null(page_content) | fields title, page_content.recipe.ingredients'
+   ```
+   - `page_content` is read only when the query names it, for the first `reader.max_pages` rows a site adapter knows; test with `is_not_null(...)`.
+   - Keep `license`/`attribution` when quoting; Reddit often refuses automated clients (exit 5 or a warning).
 
 3. **Over HTTP**, use the REST API ([references/api.md](references/api.md)):
    ```bash

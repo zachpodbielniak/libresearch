@@ -3,8 +3,8 @@
 #+authors: Zach Podbielniak
 #+categories: libresearch documentation
 #+created: 2026-10-28T00:00:00-04:00
-#+updated: 2026-11-07T20:58:37-05:00
-#+version: 0.9.3
+#+updated: 2026-12-08T00:00:00-05:00
+#+version: 0.10.0
 
 * Overview
 =libresearch COMMAND [OPTIONS] [ARGS]=. Every command runs in-process by default, building the same engine stack =libresearchd= uses from the same configuration. With =--server URL= (or =LIBRESEARCH_SERVER=) it calls a running =libresearchd= instead and prints exactly what the local run would.
@@ -111,6 +111,7 @@ libresearch query -f rss 'search "sabaton", engines: ["genius"] | fields title, 
                              ^
   #+end_example
 - *Engines that failed* are reported on stderr, one line each, while the rows still print. =json= and =yaml= carry them in =engines[]=.
+- *Warnings* (a =page_content= page or a =read= URL that could not be read) are =libresearch: ! warning: ...= lines on stderr (not with =-q=); =json= and =yaml= carry them in =warnings[]=.
 - *With =--server=* the query goes to =/api/v1/query= with =explain= and the search options =-C=, =-e=, =-t=, =-l=, =--safesearch=, =--no-cache=, =-p= and =-n=; =--fields= and the format are applied locally to the returned document, so the output is the same as a local run.
 - =--fzf= is refused: it picks search results; use =search --fzf=.
 - With =lql.enabled: false= the command fails (exit 2).
@@ -154,6 +155,40 @@ libresearch fetch --archive-only https://example.org/changed-page
 =-m, --max-chars N= caps the text (default =extract.max_chars=). Loopback and private addresses are refused unless =safe_fetch.allow_private= is true.
 
 =-a, --archive= reads the Wayback Machine's newest snapshot when the live page is gone or unreachable: an HTTP error, a network failure, a timeout or a refusal (captcha, 403, 429). A policy refusal (a private address, an oversized page) is final and never falls back. =--archive-only= skips the live page and reads the snapshot directly. When a snapshot was used, the plain output says =(archived copy from DATE: URL)= under the title, and the JSON document's =archive_url= and =archived_at= are set (both =null= for the live page); =url= stays the page you asked for. If there is no snapshot the live error is returned with "no archived copy in the Wayback Machine" appended. The snapshot comes from =archive.wayback_url= through the same SSRF guard; =archive.availability_url= is the Wayback availability API asked for the newest timestamp. Only the timestamp is taken from that answer, so it cannot redirect the fetch to another page.
+
+** read URL
+Reads a page through the [[file:reader.org][reader]] and prints it: Wikipedia and other MediaWiki sites, Stack Exchange questions with their answers, GitHub/GitLab/Forgejo READMEs and issues, arXiv papers, man7.org man pages, MDN, Reddit threads and recipe sites become one structured record; any other page is read by the generic adapter (schema.org data and its readable text).
+#+begin_src sh
+libresearch read https://en.wikipedia.org/wiki/Tallow
+libresearch read -f org https://stackoverflow.com/questions/1642028 > ~/Documents/notes/00_inbox/so.org
+libresearch read --json https://www.seriouseats.com/the-food-lab-best-chili-recipe | yq -p json '.recipe.ingredients'
+libresearch read --fresh https://github.com/neovim/neovim
+libresearch --server http://127.0.0.1:8087 read https://man7.org/linux/man-pages/man2/open.2.html
+#+end_src
+| Option        | Meaning                                                                  |
+|---------------+--------------------------------------------------------------------------|
+| (none)        | plain text: the title, the body by section, then answers or comments     |
+| =-f org=      | an org document: =#+title=, =#+source=, =#+license=, facts, headings, src blocks |
+| =--json=, =--yaml= (=-f json=, =-f yaml=) | the record (=libresearch schema page=)         |
+| =--fresh=     | read again instead of using the cached record (=reader.cache_ttl=)       |
+With =--server= the page is read by that libresearchd (=GET /api/v1/read=). Exit codes: =2= without a URL or with another format, =5= when the page cannot be read (a refused address, the site or its API failing, a timeout). Real output and every field: [[file:reader.org][reader.org]].
+#+begin_src sh
+libresearch read https://github.com/neovim/neovim | head -12
+#+end_src
+#+begin_example
+neovim/neovim
+
+Documentation | Chat
+
+Coverity Scan analysis
+
+Debian CI
+
+Neovim is a project that seeks to aggressively refactor Vim in order to:
+
+- Simplify maintenance and encourage contributions
+- Split the work between multiple developers
+#+end_example
 
 ** infobox QUERY...
 Instant answers only, no engines:
@@ -218,8 +253,8 @@ libresearch config reference             # the org reference table
 libresearch config paths                 # where configuration, plugins, themes and cache live
 #+end_src
 
-** schema [search|fetch|engines|bangs]
-Prints the JSON Schema of an output document, so tools can validate or discover the format.
+** schema [search|fetch|engines|bangs|page]
+Prints the JSON Schema of an output document, so tools can validate or discover the format. =page= is the reader's record (=libresearch read --json=, =/api/v1/read=, LQL =page_content=).
 
 * Exit codes
 | Code | Meaning                                                              |

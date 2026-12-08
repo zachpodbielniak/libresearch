@@ -124,7 +124,12 @@ $(OBJDIR)/clients/cli/%.o: clients/cli/%.c $(VERSION_H) | $(YAML_GLIB_LIB) $(LQL
 $(OBJDIR)/clients/web/%.o: clients/web/%.c $(VERSION_H) | $(HTMX_GLIB_LIB) $(YAML_GLIB_LIB) $(LQL_LIB)
 	@$(MKDIR_P) $(dir $@)
 	@echo "  CC      $<"
-	$(Q)$(CC) $(CFLAGS) $(CFLAGS_HTMX_GLIB) -Iclients/web -c $< -o $@
+	$(Q)$(CC) $(CFLAGS) $(CFLAGS_HTMX_GLIB) $(CFLAGS_LQL_CHART) -Iclients/web -c $< -o $@
+
+$(OBJDIR)/lql-chart/%.o: $(LQL_DIR)/tools/common/chart/%.c | $(LQL_LIB)
+	@$(MKDIR_P) $(dir $@)
+	@echo "  CC      $<"
+	$(Q)$(CC) $(CFLAGS) $(CFLAGS_LQL_CHART) -c $< -o $@
 
 $(OBJDIR)/tests/support/%.o: tests/support/%.c $(VERSION_H) | $(HTMX_GLIB_LIB) $(YAML_GLIB_LIB) $(LQL_LIB)
 	@$(MKDIR_P) $(dir $@)
@@ -324,7 +329,7 @@ generate: $(CLI_BIN)
 
 GIR_FILE     := $(OUTDIR)/Libresearch-$(API_VERSION).gir
 TYPELIB_FILE := $(OUTDIR)/Libresearch-$(API_VERSION).typelib
-GIR_HDRS := $(filter-out src/lrs-private.h,$(LIB_HDRS))
+GIR_HDRS := $(filter-out src/lrs-private.h %-private.h,$(LIB_HDRS))
 # the LQL types in libresearch's API (LqlEnvironment, LqlTable, ...) come
 # from LQL's own GIR, built in its tree
 LQL_GIR  := $(LQL_OUT)/Lql-1.0.gir
@@ -366,7 +371,7 @@ install: all
 	ln -sf $(LIB_NAME).so.$(VERSION) $(DESTDIR)$(LIBDIR)/$(LIB_NAME).so.$(VERSION_MAJOR)
 	ln -sf $(LIB_NAME).so.$(VERSION_MAJOR) $(DESTDIR)$(LIBDIR)/$(LIB_NAME).so
 	$(INSTALL) -m 644 $(PC_FILE) $(DESTDIR)$(PKGCONFIGDIR)/
-	cd src && for h in $(patsubst src/%,%,$(LIB_HDRS)); do \
+	cd src && for h in $(patsubst src/%,%,$(filter-out %-private.h,$(LIB_HDRS))); do \
 		$(INSTALL) -D -m 644 $$h $(DESTDIR)$(INCLUDEDIR)/$(LIB_NAME)/$$h; done
 	$(INSTALL) -m 644 $(VERSION_H) $(DESTDIR)$(INCLUDEDIR)/$(LIB_NAME)/
 	for m in $(MODULE_SOS); do $(INSTALL) -m 755 $$m $(DESTDIR)$(MODULEDIR)/; done

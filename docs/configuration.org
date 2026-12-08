@@ -3,8 +3,8 @@
 #+authors: Zach Podbielniak
 #+categories: libresearch documentation
 #+created: 2026-10-28T00:00:00-04:00
-#+updated: 2026-11-18T22:57:58-05:00
-#+version: 0.9.4
+#+updated: 2026-12-08T00:00:00-05:00
+#+version: 0.10.0
 
 * Overview
 Configuration is YAML, validated against one schema (=src/config/lrs-config.c=). The schema also generates the commented example (=data/default-config.yaml=) and the full key table ([[file:config-reference.org][config-reference.org]]); a test fails if either drifts from the schema. Run =make generate= after changing the schema.
@@ -56,7 +56,8 @@ The authoritative list with types, ranges and defaults is [[file:config-referenc
 | =extract=     | longest text returned by =fetch=                                                 |
 | =archive=     | archive links on results (Wayback Machine, archive.today), and where =fetch --archive= reads snapshots |
 | =privacy=     | whether query text is logged (off)                                               |
-| =lql=         | LQL on or off (=enabled=) and its limits: =max_query_chars=, =max_stages=, =max_rows=, =max_model_rows=, =timeout_ms= ([[file:lql.org][lql.org]]) |
+| =lql=         | LQL on or off (=enabled=) and its limits: =max_query_chars=, =max_stages=, =max_rows=, =max_model_rows=, =timeout_ms=, =max_bytes= ([[file:lql.org][lql.org]]) |
+| =reader=      | the reader: on/off, adapters, extra sites, page cap, deadline, cache, API bases and keys, recipe sites, comment limits, public use ([[file:reader.org][reader.org]]) |
 | =saved=       | saved LQL queries and their RSS feeds: on/off, the file, =max_queries=, =max_seen=, =allow_public= ([[file:saved-queries.org][saved-queries.org]]) |
 | =plugins=     | modules on/off, extra module and engine directories, the =config.c= script       |
 | =engines=     | per-engine overrides and inline engine definitions ([[file:engines.org][engines.org]]) |
@@ -73,10 +74,31 @@ lql:
   max_rows: 10000          # most rows any stage may produce (100..1000000)
   max_model_rows: 20       # most rows one model function (ai_*, decide_*) receives per stage (1..1000)
   timeout_ms: 30000        # wall-clock limit for one query (1000..600000)
+  max_bytes: 268435456     # memory budget of one query, bytes of values held at once (1 MiB..4 GiB)
 rate_limit:
   query_per_minute: 10     # /query and /api/v1/query per client, when rate limiting is on
 #+end_src
 For one run, =-s lql.timeout_ms=120000= (slow model providers) or =-s lql.max_model_rows=50= is simpler than editing a file.
+
+The =reader= section with its defaults (every key is explained in [[file:reader.org::*Configuration][reader.org]]):
+#+begin_src yaml
+reader:
+  enabled: true
+  adapters: [mediawiki, stackexchange, forge, arxiv, man7, mdn, reddit, recipe]
+  sites: []                 # more hosts: forgejo=git.example.org, mediawiki=wiki.example.org/w/api.php, recipe=...
+  allow_public: false       # read pages for visitors of a public instance
+  max_pages: 5              # result pages one query reads for page_content (1..50)
+  timeout_ms: 15000         # one page, every request included
+  cache_ttl: 86400          # seconds; 0 disables
+  max_blocks: 800
+  user_agent: ""            # empty: libresearch's own
+  stackexchange_key: ""     # secret; raises the API quota
+  stackexchange_answers: 5
+  reddit_comments: 50
+  reddit_depth: 3
+  issue_comments: 50
+#+end_src
+=-s reader.max_pages=10= or =-s reader.cache_ttl=0= work for one run too.
 
 * Example
 #+begin_src yaml

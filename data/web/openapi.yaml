@@ -184,6 +184,25 @@ components:
         updated: { type: string, format: date-time }
         seen: { type: integer, description: Rows in the feed history }
         feed_url: { type: [string, "null"], description: "BASE/feeds/NAME?key=KEY" }
+    PageRecord:
+      type: object
+      description: "A reader record (libresearch.page/1); the full JSON Schema is `libresearch schema page`."
+      required: [schema, kind, adapter, url, facts, sections, truncated]
+      properties:
+        schema: { type: string, enum: ["libresearch.page/1"] }
+        kind: { type: string, enum: [article, qa, recipe, readme, issue, paper, manpage, thread] }
+        adapter: { type: string }
+        site: { type: string, nullable: true }
+        url: { type: string }
+        title: { type: string, nullable: true }
+        summary: { type: string, nullable: true }
+        author: { type: string, nullable: true }
+        published: { type: string, nullable: true }
+        license: { type: string, nullable: true }
+        attribution: { type: string, nullable: true }
+        facts: { type: object, additionalProperties: true }
+        sections: { type: array, items: { type: object } }
+        truncated: { type: boolean }
     FetchResponse:
       description: The libresearch.fetch/1 document
       type: object
@@ -435,6 +454,31 @@ paths:
               schema: { $ref: "#/components/schemas/FetchResponse" }
         "403": { $ref: "#/components/responses/Error" }
         "502": { $ref: "#/components/responses/Error" }
+  /api/v1/read:
+    get:
+      summary: Read a page through the reader into a structured record (docs/reader.org)
+      description: >
+        Site adapters read Wikipedia and other MediaWiki sites, Stack Exchange, GitHub/GitLab/Forgejo,
+        arXiv, man7.org, MDN, Reddit and recipe sites; any other page goes to the generic adapter.
+        The record never holds markup. Counted against the query rate limit.
+      parameters:
+        - { name: url, in: query, required: true, schema: { type: string } }
+        - { name: format, in: query, schema: { type: string, enum: [json, org, text, html], default: json } }
+        - { name: fresh, in: query, description: "1 or true skips the cached record", schema: { type: string } }
+      responses:
+        "200":
+          description: The record (libresearch.page/1; libresearch schema page), or its org, text or HTML rendering
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PageRecord" }
+            text/org: { schema: { type: string } }
+            text/plain: { schema: { type: string } }
+            text/html: { schema: { type: string } }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "502": { $ref: "#/components/responses/Error" }
+        "504": { $ref: "#/components/responses/Error" }
   /api/v1/autocomplete:
     get:
       summary: Suggestions in the OpenSearch format [query, [suggestions...]]

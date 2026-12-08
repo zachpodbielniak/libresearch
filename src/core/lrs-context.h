@@ -180,6 +180,12 @@ lrs_context_fetch_finish(
 	GError       **error
 );
 
+void
+lrs_context_emit_page_read(
+	LrsContext        *self,
+	LrsExtractResult  *page
+);
+
 G_END_DECLS
 
 #endif /* LRS_CONTEXT_H */

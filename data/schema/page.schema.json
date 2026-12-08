@@ -1,0 +1,112 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "libresearch.page/1",
+  "title": "libresearch page_content record (the reader)",
+  "description": "A page read by a reader adapter: the same record is the LQL page_content column, the rows of read \"url\", /api/v1/read and libresearch read --json. It never holds markup: text is plain, page bodies are blocks.",
+  "type": "object",
+  "required": ["schema", "kind", "adapter", "site", "url", "title", "lang", "summary", "author", "published", "updated", "license", "attribution", "image", "facts", "sections", "truncated"],
+  "properties": {
+    "schema": { "const": "libresearch.page/1" },
+    "kind": { "enum": ["article", "qa", "recipe", "readme", "issue", "paper", "manpage", "thread"] },
+    "adapter": { "enum": ["mediawiki", "stackexchange", "forge", "arxiv", "man7", "mdn", "reddit", "recipe", "generic"] },
+    "site": { "type": ["string", "null"], "description": "the site's name: Wikipedia, Stack Overflow, GitHub, the page's og:site_name, or its host" },
+    "url": { "type": "string", "description": "the page as asked for" },
+    "title": { "type": ["string", "null"] },
+    "lang": { "type": ["string", "null"], "description": "a language tag when the site says" },
+    "summary": { "type": ["string", "null"], "description": "the site's description, or the first paragraph of at least 40 characters (cut to 400)" },
+    "author": { "type": ["string", "null"], "description": "author(s), comma-separated" },
+    "published": { "type": ["string", "null"], "description": "ISO 8601 when known" },
+    "updated": { "type": ["string", "null"], "description": "ISO 8601 when known" },
+    "license": { "type": ["string", "null"], "description": "the content licence (CC BY-SA 4.0 for Wikipedia, each post's for Stack Exchange, the repository's SPDX id)" },
+    "attribution": { "type": ["string", "null"], "description": "who to credit when quoting" },
+    "image": { "type": ["string", "null"], "description": "the lead image, an absolute http(s) URL" },
+    "facts": { "type": "object", "description": "key facts as name: value (an infobox, a recipe's times, a question's score, a repository's stars)", "additionalProperties": { "type": ["string", "integer", "number", "boolean"] } },
+    "sections": {
+      "type": "array",
+      "description": "the body, grouped at headings of level 1 to 3; the first section has no heading when text comes before the first heading",
+      "items": {
+        "type": "object",
+        "required": ["heading", "level", "blocks"],
+        "properties": {
+          "heading": { "type": ["string", "null"] },
+          "level": { "type": "integer", "minimum": 0, "maximum": 3 },
+          "blocks": { "$ref": "#/$defs/blocks" }
+        }
+      }
+    },
+    "truncated": { "type": "boolean", "description": "blocks beyond reader.max_blocks were left out" },
+    "question": { "$ref": "#/$defs/post", "description": "qa: the question (also the page's sections); has tags" },
+    "answers": { "type": "array", "items": { "$ref": "#/$defs/post" }, "description": "qa: the accepted answer first, then by votes; each has accepted" },
+    "recipe": {
+      "type": "object",
+      "description": "recipe: from the page's schema.org Recipe data",
+      "properties": {
+        "ingredients": { "type": "array", "items": { "type": "string" } },
+        "steps": { "type": "array", "items": { "type": "object", "properties": { "section": { "type": ["string", "null"] }, "text": { "type": "string" } } } },
+        "yield": { "type": ["string", "null"] },
+        "times": { "type": "object", "properties": { "prep": { "type": ["string", "null"] }, "cook": { "type": ["string", "null"] }, "total": { "type": ["string", "null"] } } },
+        "nutrition": { "type": "object", "additionalProperties": { "type": "string" } },
+        "category": { "type": ["string", "null"] },
+        "cuisine": { "type": ["string", "null"] },
+        "keywords": { "type": ["string", "null"] },
+        "rating": { "type": ["string", "null"] },
+        "rating_count": { "type": ["string", "null"] }
+      }
+    },
+    "paper": {
+      "type": "object",
+      "description": "paper: from the arXiv API",
+      "properties": {
+        "id": { "type": "string" },
+        "authors": { "type": "array", "items": { "type": "string" } },
+        "abstract": { "type": ["string", "null"] },
+        "primary_category": { "type": ["string", "null"] },
+        "categories": { "type": "array", "items": { "type": "string" } },
+        "pdf": { "type": ["string", "null"] },
+        "comment": { "type": ["string", "null"] },
+        "journal_ref": { "type": ["string", "null"] },
+        "doi": { "type": ["string", "null"] }
+      }
+    },
+    "thread": {
+      "type": "object",
+      "description": "thread and issue: the opening post and the comments in reading order, each with its depth",
+      "properties": {
+        "post": { "$ref": "#/$defs/post" },
+        "comments": { "type": "array", "items": { "$ref": "#/$defs/post" } }
+      }
+    }
+  },
+  "$defs": {
+    "post": {
+      "type": "object",
+      "properties": {
+        "author": { "type": ["string", "null"] },
+        "published": { "type": ["string", "null"] },
+        "score": { "type": ["integer", "null"] },
+        "depth": { "type": "integer" },
+        "accepted": { "type": "boolean" },
+        "license": { "type": ["string", "null"] },
+        "url": { "type": ["string", "null"] },
+        "tags": { "type": "array", "items": { "type": "string" } },
+        "blocks": { "$ref": "#/$defs/blocks" }
+      }
+    },
+    "blocks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["type"],
+        "oneOf": [
+          { "properties": { "type": { "const": "paragraph" }, "text": { "type": "string" } } },
+          { "properties": { "type": { "const": "heading" }, "level": { "type": "integer", "minimum": 1, "maximum": 6 }, "text": { "type": "string" } } },
+          { "properties": { "type": { "const": "list" }, "ordered": { "type": "boolean" }, "items": { "type": "array", "items": { "type": "string" } } } },
+          { "properties": { "type": { "const": "code" }, "lang": { "type": ["string", "null"] }, "text": { "type": "string", "description": "whitespace kept" } } },
+          { "properties": { "type": { "const": "quote" }, "text": { "type": "string" } } },
+          { "properties": { "type": { "const": "table" }, "header": { "type": "boolean" }, "rows": { "type": "array", "items": { "type": "array", "items": { "type": "string" } } } } },
+          { "properties": { "type": { "const": "image" }, "src": { "type": "string", "description": "absolute http(s)" }, "alt": { "type": ["string", "null"] } } }
+        ]
+      }
+    }
+  }
+}

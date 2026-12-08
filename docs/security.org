@@ -3,14 +3,14 @@
 #+authors: Zach Podbielniak
 #+categories: libresearch documentation
 #+created: 2026-10-28T00:00:00-04:00
-#+updated: 2026-11-20T00:00:00-05:00
-#+version: 0.9.6
+#+updated: 2026-12-08T00:00:00-05:00
+#+version: 0.10.0
 
 * Threat model
 A public instance takes untrusted queries, untrusted URLs (image proxy, =fetch=) and untrusted engine responses. The goals: no request reaches the operator's internal network, no engine or query text can run script in a visitor's browser, visitors' addresses and queries are not leaked to third parties or logs, and one abusive client cannot exhaust the instance or get it banned by engines. Configuration, modules, script plugins, themes and =config.c= are trusted operator input.
 
 * SSRF guard
-=/proxy=, =/api/v1/fetch= and =libresearch fetch= fetch URLs chosen by the requester. Every hop:
+=/proxy=, =/api/v1/fetch=, =libresearch fetch= and the [[file:reader.org][reader]] (=/read=, =/api/v1/read=, =libresearch read=, LQL =page_content= and =read=) fetch URLs chosen by the requester or taken from results. Every hop:
 1. only =http= and =https=; no credentials in the URL; a host is required; at most 4096 bytes.
 2. host names =localhost=, =*.localhost=, =*.local=, =*.internal= are refused; IP literals and every address a name resolves to must be public: not loopback, private (RFC 1918), link-local, CGNAT, "this network", benchmarking, documentation, multicast or reserved space, in IPv4 or IPv6. IPv4-mapped, IPv4-compatible and NAT64 IPv6 forms are checked by their embedded IPv4 address, and numeric host spellings (=2130706433=, =0x7f.1=) are caught after resolution.
 3. for direct connections the *actually connected* peer is checked before any request byte is sent, defeating DNS rebinding between check and connect.
@@ -62,6 +62,15 @@ An engine with a token, or one marked =confidential: true= (=venture=), makes it
 * Abuse and engine bans
 Rate limits are token buckets per client address and scope (=rate_limit.*=), always on when =server.public=. =X-Forwarded-For= is trusted only from =server.trusted_proxies=, walked from the right, so clients cannot choose their own key. Engines that start refusing are suspended with exponential backoff instead of being hammered. Engine responses are cached (=cache.ttl_search=) so repeated queries do not reach the engines at all.
 
+* The reader view
+=/read= and =/query='s /Read it here/ show pages from the reader's records, never the site's HTML:
+- a record holds no markup: page text is reduced to blocks by a whitelist sanitizer (paragraphs, headings, lists, code, quotes, tables, images); scripts, styles, forms, iframes, event handlers and hidden elements are dropped, and only http(s) image URLs are kept;
+- every string is escaped when rendered; links go only to http(s) URLs, with =rel="noopener noreferrer nofollow"=;
+- images load through =/proxy= when the visitor's image proxy is on (always on public instances), so image hosts never see visitors;
+- the page uses the instance's style sheets only: LQL's chart SVG is inlined without its =<style>= (the Content-Security-Policy would refuse it) and coloured by =main.css=;
+- the reader identifies itself to the sites it reads (=reader.user_agent=), as Wikimedia and Reddit ask, instead of the rotated browser User-Agent engines get;
+- records are cached for =reader.cache_ttl= and, with the index module, saved to the personal index like fetched pages.
+
 * Privacy defaults
 - Query text is not logged (=privacy.log_queries: false=); logs contain engine outcomes and timings.
 - Results link directly to their targets: no redirect through the instance, no click tracking.
@@ -71,8 +80,8 @@ Rate limits are token buckets per client address and scope (=rate_limit.*=), alw
 
 * LQL queries
 =libresearch query=, =/api/v1/query=, the =/query= page and the search box accept LQL ([[file:lql.org][lql.org]]): untrusted query text that runs a small program over search results. What bounds it:
-- *Reach.* A query reads rows only from sources registered in its environment: the =search= source (the ordinary search service, with its bangs, lens, engine health, cache and confidential rules) and sources that active modules add (=fetch personal_index=). The LQL library itself registers no file sources (reading JSON, CSV or YAML files is the separate =lql= program's), so a query cannot read local files, and no source fetches an arbitrary URL; =data= builds rows from literals in the query and the URL functions only parse text. Every outbound request a query causes is an engine request, as for a typed search.
-- *Limits* (=lql.*=, checked by the LQL executor): =max_query_chars= (4096) for the text, =max_stages= (32, sub-pipelines included), =max_rows= (10000) per stage, =timeout_ms= (30 s) of wall time, and =max_model_rows= (20) rows per model function call; at most 32 constraints per search. A limit answers =422= on the API.
+- *Reach.* A query reads rows only from sources registered in its environment: the =search= source (the ordinary search service, with its bangs, lens, engine health, cache and confidential rules), the =read= source (the reader) and sources that active modules add (=fetch personal_index=). The LQL library itself registers no file sources (reading JSON, CSV or YAML files is the separate =lql= program's), so a query cannot read local files; =data= builds rows from literals in the query and the URL functions only parse text. Outbound requests a query causes are engine requests, as for a typed search, and reader requests: the pages of =read "url"= and, when the query names =page_content=, the result pages a site adapter knows. Reader requests go through the SSRF guard above (a query cannot reach the local network; =safe_fetch.allow_private= is ignored on public instances), are at most =reader.max_pages= per query, share one =reader.timeout_ms= deadline per page, are never made for a confidential search, and on a =server.public= instance happen only with =reader.allow_public=.
+- *Limits* (=lql.*=, checked by the LQL executor): =max_query_chars= (4096) for the text, =max_stages= (32, sub-pipelines included), =max_rows= (10000) per stage, =timeout_ms= (30 s) of wall time (plus one =reader.timeout_ms= when the query reads pages, decided by configuration, never by the query), =max_bytes= (256 MiB) of values held at once, and =max_model_rows= (20) rows per model function call; at most 32 constraints per search. A limit answers =422= on the API.
 - *Rate limiting.* =/query= and =/api/v1/query= share a separate per-client bucket, =rate_limit.query_per_minute= (10), because one query may run several searches and model calls. It applies whenever rate limiting is on (always on a =server.public= instance). Searches a query runs also go through the engines' health and the cache.
 - *Model functions and confidential results.* The =ai_*= and =decide_*= functions send rows to a provider. They refuse when any search of the query touched a confidential engine (a token, =confidential: true=), so private repositories and business records never reach a provider through LQL either; on a =server.public= instance they exist only with the module's =allow_public: true=. A model sees only the rows (no tools, no files) and an answer with the wrong shape is an error.
 - *Output.* On the =/query= page every value, column name, error message and plan is HTML-escaped; links are emitted only for http(s) URLs, with =rel="noreferrer"=. The page uses no inline script. The typed query comes back only escaped: in the editor and in the error's caret excerpt.

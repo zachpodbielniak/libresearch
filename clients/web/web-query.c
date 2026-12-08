@@ -2,6 +2,7 @@
 /* web-query.c - LQL over HTTP: /api/v1/query and the /query page */
 
 #include "web-app.h"
+#include "chart/lql-chart-svg.h"
 
 #include <string.h>
 
@@ -403,6 +404,106 @@ cell_html(
 	}
 }
 
+/* ------------------------------------------------------------------------ */
+/* page_content and charts                                                  */
+/* ------------------------------------------------------------------------ */
+
+/* Reader images through /proxy when the visitor wants that. */
+static gchar *
+query_image_url(
+	const gchar  *url,
+	gpointer      user_data
+){
+	WebPrefs *prefs = user_data;
+	g_autofree gchar *encoded = NULL;
+
+	if (!lrs_url_is_http(url))
+		return NULL;
+	if (!prefs->image_proxy)
+		return g_strdup(url);
+	encoded = g_uri_escape_string(url, NULL, FALSE);
+	return g_strconcat("/proxy?url=", encoded, NULL);
+}
+
+/* Whether @value is a page_content record (its "schema" says so). */
+static gboolean
+is_page_record(
+	LqlValue  *value
+){
+	LqlRecord *record;
+	LqlValue *schema;
+
+	if (value == NULL || lql_value_get_value_type(value) != LQL_VALUE_TYPE_RECORD)
+		return FALSE;
+	record = lql_value_get_record(value);
+	schema = lql_record_get(record, "schema");
+	return schema != NULL && lql_value_get_value_type(schema) == LQL_VALUE_TYPE_STRING &&
+	       strcmp(lql_value_get_string(schema), LRS_READER_SCHEMA) == 0;
+}
+
+/* A page record folded: "Read it here" opens the reader's rendering. */
+static void
+render_page_record(
+	GString    *out,
+	LqlValue   *value,
+	WebPrefs   *prefs
+){
+	g_autoptr(JsonNode) node = lrs_lql_value_to_json(value);
+	g_autofree gchar *html = lrs_reader_render_html(node, query_image_url, prefs);
+	JsonObject *o = json_node_get_object(node);
+	g_autofree gchar *kind = web_escape(json_object_get_string_member_with_default(o, "kind", ""));
+	g_autofree gchar *site = web_escape(json_object_get_string_member_with_default(o, "site", ""));
+
+	g_string_append_printf(out, "<details class=\"reader-inline\"><summary>Read it here <small>%s · %s</small>"
+	                       "</summary>%s</details>", kind, site, html);
+}
+
+/* The table's chart (the chart command), as inline SVG. Its <style> is
+ * dropped: the page's CSP allows only the instance's own style sheets, and
+ * main.css styles .lql-chart from the visitor's theme instead. */
+static void
+render_chart(
+	GString   *out,
+	LqlTable  *table
+){
+	g_autoptr(GError) error = NULL;
+	g_autofree gchar *svg = NULL;
+	gchar *style;
+	gchar *end;
+
+	if (lql_table_get_chart(table) == NULL)
+		return;
+	svg = lql_chart_render_svg(table, 760, 320, TRUE, NULL, &error);
+	if (svg == NULL) {
+		g_autofree gchar *message = web_escape(error->message);
+
+		g_string_append_printf(out, "<div class=\"notice\">The chart could not be drawn: %s</div>", message);
+		return;
+	}
+	while ((style = strstr(svg, "<style>")) != NULL && (end = strstr(style, "</style>")) != NULL)
+		memmove(style, end + strlen("</style>"), strlen(end + strlen("</style>")) + 1);
+	g_string_append_printf(out, "<figure class=\"lql-chart-figure\">%s</figure>\n", svg);
+}
+
+/* What failed without stopping the run (unread pages, ...). */
+static void
+render_warnings(
+	GString       *out,
+	LrsLqlResult  *result
+){
+	guint i;
+
+	if (result->warnings == NULL || result->warnings->len == 0)
+		return;
+	g_string_append(out, "<div class=\"notice warning\"><strong>Warnings</strong><ul>");
+	for (i = 0; i < result->warnings->len; i++) {
+		g_autofree gchar *line = web_escape(g_ptr_array_index(result->warnings, i));
+
+		g_string_append_printf(out, "<li>%s</li>", line);
+	}
+	g_string_append(out, "</ul></div>");
+}
+
 /* Rows that are still results: a card each, the other columns as chips. */
 static void
 render_cards(
@@ -410,7 +511,9 @@ render_cards(
 	LqlTable    *table,
 	WebPrefs    *prefs
 ){
-	static const gchar * const card_columns[] = { "url", "title", "snippet", "host", "url_path", "thumbnail", NULL };
+	static const gchar * const card_columns[] = {
+		"url", "title", "snippet", "host", "url_path", "thumbnail", LRS_LQL_PAGE_CONTENT, NULL
+	};
 	const gchar *target = prefs->new_tab ? " target=\"_blank\"" : "";
 	guint i;
 	guint j;
@@ -431,6 +534,8 @@ render_cards(
 
 			g_string_append_printf(out, "<p>%s</p>", snippet);
 		}
+		if (is_page_record(lql_record_get(row, LRS_LQL_PAGE_CONTENT)))
+			render_page_record(out, lql_record_get(row, LRS_LQL_PAGE_CONTENT), prefs);
 		g_string_append(out, "<div class=\"facts lql-chips\">");
 		for (j = 0; j < lql_table_get_n_columns(table); j++) {
 			const gchar *name = lql_column_get_name(lql_table_get_column(table, j));
@@ -458,7 +563,8 @@ static void
 render_table(
 	GString   *out,
 	LqlTable  *table,
-	guint      preview
+	guint      preview,
+	WebPrefs  *prefs
 ){
 	guint i;
 	guint j;
@@ -484,7 +590,11 @@ render_table(
 			gboolean numeric = value != NULL && (lql_value_get_value_type(value) == LQL_VALUE_TYPE_INT ||
 			                                     lql_value_get_value_type(value) == LQL_VALUE_TYPE_DOUBLE);
 
-			if (strcmp(name, "url") == 0 && lrs_url_is_http(raw)) {
+			if (is_page_record(value)) {
+				g_string_append(out, "<td class=\"reader-cell\">");
+				render_page_record(out, value, prefs);
+				g_string_append(out, "</td>");
+			} else if (strcmp(name, "url") == 0 && lrs_url_is_http(raw)) {
 				g_autofree gchar *href = web_safe_url(raw);
 
 				g_string_append_printf(out, "<td><a href=\"%s\" rel=\"noreferrer\">%s</a></td>", href, text);
@@ -563,6 +673,8 @@ render_query_page(
 		                       n, n == 1 ? "" : "s", result->elapsed_ms,
 		                       result->confidential ? "<span>confidential</span>" : "",
 		                       save != NULL ? save : "");
+		render_warnings(out, result);
+		render_chart(out, table);
 		if (n == 0)
 			g_string_append(out, "<div class=\"notice\">No rows.</div>");
 		else if (web_research_render_answer(out, table))
@@ -570,7 +682,7 @@ render_query_page(
 		else if (lql_table_has_column(table, "url") && lql_table_has_column(table, "title"))
 			render_cards(out, table, job->prefs);
 		else
-			render_table(out, table, job->preview);
+			render_table(out, table, job->preview, job->prefs);
 	}
 	g_string_append(out, "</section><aside>");
 	if (result != NULL)
@@ -583,6 +695,9 @@ render_query_page(
 			"search \"x\" | filter extra.stars > 100",
 			"search \"x\" | summarize count(), by: {host}",
 			"search \"x\" | sort score DESC | limit 10",
+			"search \"beef stew recipe\" | filter is_not_null(page_content)",
+			"read \"https://en.wikipedia.org/wiki/Tallow\"",
+			"search \"x\" | summarize n = count(), by: {host} | chart bar",
 			NULL
 		};
 		guint c;
