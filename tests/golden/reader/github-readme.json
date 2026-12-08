@@ -1,0 +1,77 @@
+{
+  "schema" : "libresearch.page/1",
+  "kind" : "readme",
+  "adapter" : "forge",
+  "site" : "GitHub",
+  "url" : "https://github.com/o/r",
+  "title" : "o/r",
+  "lang" : null,
+  "summary" : "A demo repository",
+  "author" : "o",
+  "published" : "2020-01-01T00:00:00Z",
+  "updated" : "2026-11-30T12:00:00Z",
+  "license" : "AGPL-3.0",
+  "attribution" : null,
+  "image" : null,
+  "facts" : {
+    "repository" : "o/r",
+    "description" : "A demo repository",
+    "stars" : 1234,
+    "forks" : 56,
+    "language" : "C",
+    "license" : "AGPL-3.0",
+    "topics" : "glib, search",
+    "default_branch" : "main"
+  },
+  "sections" : [
+    {
+      "heading" : "demo",
+      "level" : 1,
+      "blocks" : [
+        {
+          "type" : "paragraph",
+          "text" : "A small library for tallow."
+        }
+      ]
+    },
+    {
+      "heading" : "Usage",
+      "level" : 2,
+      "blocks" : [
+        {
+          "type" : "code",
+          "lang" : "c",
+          "text" : "lrs_reader_read_async(ctx, url);"
+        },
+        {
+          "type" : "list",
+          "ordered" : false,
+          "items" : [
+            "one",
+            "two continued"
+          ]
+        },
+        {
+          "type" : "table",
+          "header" : true,
+          "rows" : [
+            [
+              "a",
+              "b"
+            ],
+            [
+              "1",
+              "2"
+            ]
+          ]
+        },
+        {
+          "type" : "image",
+          "src" : "https://raw.githubusercontent.com/o/r/main/docs/logo.png",
+          "alt" : "logo"
+        }
+      ]
+    }
+  ],
+  "truncated" : false
+}

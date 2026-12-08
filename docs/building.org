@@ -3,8 +3,8 @@
 #+authors: Zach Podbielniak
 #+categories: libresearch documentation
 #+created: 2026-10-28T00:00:00-04:00
-#+updated: 2026-11-04T00:00:00-05:00
-#+version: 0.9.0
+#+updated: 2026-12-08T00:00:00-05:00
+#+version: 0.10.0
 
 * Dependencies
 ** Fedora packages
@@ -39,7 +39,9 @@ With =INDEX=1= (the personal index, [[file:personal-index.org][personal-index.or
 git submodule update --init --recursive   # --recursive fetches ai-glib's own submodules
 make deps            # force-rebuild the vendored archives after a submodule bump
 #+end_src
-=deps/libre-query-language= is LQL, the query language behind =libresearch query= ([[file:lql.org][lql.org]]). The submodule is pinned to a release (currently =v0.14.1=; the =research= module needs =lql_source_get_extra_time_ms()= from 0.9); bump it by checking out a newer tag in the submodule and committing the new pointer, then =make deps=. Only its =lib= target is built (=liblql-1.0.a=, into =build/<type>/= of its tree, =-sanitize= with =SANITIZE=1=): the library needs GLib alone, so none of LQL's own vendored dependencies or its =lql= program are built. Its archive is linked whole-archive into =libresearch-1.0.so= (like yaml-glib), so every =lql_*= symbol the public API exposes is in the shared library and modules resolve them from the host.
+=deps/libre-query-language= is LQL, the query language behind =libresearch query= ([[file:lql.org][lql.org]]). The submodule is pinned to a release (currently =v0.24.0=; the =research= module needs =lql_source_get_extra_time_ms()= from 0.9, the reader's =page_content= needs column demand, =lql_fetch_request_references_column()=, from 0.24); bump it by checking out a newer tag in the submodule and committing the new pointer, then =make deps=. Only its =lib= target is built (=liblql-1.0.a=, into =build/<type>/= of its tree, =-sanitize= with =SANITIZE=1=): the library needs GLib alone, so none of LQL's own vendored dependencies or its =lql= program are built. Its archive is linked whole-archive into =libresearch-1.0.so= (like yaml-glib), so every =lql_*= symbol the public API exposes is in the shared library and modules resolve them from the host.
+
+The web client also compiles two of LQL's tool sources, =tools/common/chart/lql-chart-model.c= and =lql-chart-svg.c= (the chart model and SVG renderer, which need only liblql), into =libresearchd= with =-I deps/libre-query-language/tools/common=, so =/query= draws the =chart= command's SVG. They build into =build/<type>/obj/lql-chart/= with libresearch's own warning flags; no LQL tool archive is built and no new package is needed.
 
 =research.so= also compiles in the ai module's shared pieces (=modules/ai/ai-setup.c=, =ai-policy.c=, =ai-render.c=), so it works with or without =ai.so= loaded; both link the one =libresearch-ai-glib.so=. LQL's optional =lql -i= needs =ncurses-devel=, but libresearch builds only LQL's library, so no new Fedora package is required.
 

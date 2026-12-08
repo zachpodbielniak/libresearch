@@ -493,6 +493,35 @@ lql_get_columns(
 }
 
 static void
+on_lql_pages_read(
+	GObject       *source,
+	GAsyncResult  *result,
+	gpointer       user_data
+){
+	g_autoptr(GTask) task = user_data;
+	g_autoptr(GError) error = NULL;
+	LqlTable *table;
+
+	(void)source;
+	table = lrs_lql_read_pages_finish(result, &error);
+	if (table == NULL) {
+		g_task_return_error(task, g_steal_pointer(&error));
+		return;
+	}
+	g_task_return_pointer(task, table, (GDestroyNotify)lql_table_unref);
+}
+
+static gint64
+lql_get_extra_time_ms(
+	LqlSource        *source,
+	LqlFetchRequest  *request
+){
+	LrsIndexModule *self = LRS_INDEX_MODULE(source);
+
+	return self->context != NULL ? lrs_lql_read_pages_extra_time_ms(self->context, request) : 0;
+}
+
+static void
 lql_fetch_async(
 	LqlSource            *source,
 	LqlFetchRequest      *request,
@@ -551,7 +580,12 @@ lql_fetch_async(
 	table = lrs_lql_search_table_new();
 	for (i = 0; i < results->len; i++)
 		lql_table_take_row(table, lrs_lql_search_row(g_ptr_array_index(results, i)));
-	g_task_return_pointer(task, g_steal_pointer(&table), (GDestroyNotify)lql_table_unref);
+	if (self->context == NULL) {
+		g_task_return_pointer(task, g_steal_pointer(&table), (GDestroyNotify)lql_table_unref);
+		return;
+	}
+	/* page_content, when the query names it: the same reader as search */
+	lrs_lql_read_pages_async(self->context, request, table, cancellable, on_lql_pages_read, g_steal_pointer(&task));
 }
 
 static LqlTable *
@@ -581,6 +615,7 @@ lql_source_init(LqlSourceInterface *iface)
 	iface->accepts_limit = lql_accepts_limit;
 	iface->fetch_async = lql_fetch_async;
 	iface->fetch_finish = lql_fetch_finish;
+	iface->get_extra_time_ms = lql_get_extra_time_ms;
 }
 
 /* in_personal_index([url]): the argument, or the row's url column. */

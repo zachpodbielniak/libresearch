@@ -3,8 +3,8 @@
 #+authors: Zach Podbielniak
 #+categories: libresearch documentation
 #+created: 2026-10-28T00:00:00-04:00
-#+updated: 2026-11-07T20:58:37-05:00
-#+version: 0.9.3
+#+updated: 2026-12-08T00:00:00-05:00
+#+version: 0.10.0
 
 * Shape
 libresearch is one library with thin surfaces. Every surface (HTML pages, REST API, SearXNG-compatible endpoint, CLI, embedders) builds an =LrsQuery= and calls the same operation, =lrs_search_service_search_async()=. The CLI's =--server= mode calls the REST API, whose JSON it parses back into the same =LrsSearchResponse=, so local and remote runs print identical output.
@@ -34,8 +34,9 @@ libresearch is one library with thin surfaces. Every surface (HTML pages, REST A
 | =src/module/=       | module base class, loader/manager, crispy script compiler                   |
 | =src/lens/=, =bang/= | domain rules and bang shortcuts                                            |
 | =src/extract/=      | readable-text extraction for =fetch=                                        |
+| =src/reader/=       | the reader: site adapters, the block sanitizer (HTML and Markdown), page records, the HTML/org/text renderers |
 | =src/core/=         | composition (context), the search service, ranking, serializers, helpers    |
-| =src/lql/=          | LQL: the environment, the =search= source, predicates and pushdown, running and serializing queries |
+| =src/lql/=          | LQL: the environment, the =search= and =read= sources, predicates and pushdown, =page_content=, running and serializing queries |
 | =clients/=          | CLI and web server; no business rules live here                             |
 | =data/=             | engine definitions, bangs, schemas, web assets and themes (GResources)      |
 
@@ -65,6 +66,31 @@ Partial failure is normal and visible: every response carries one status per sel
 7. *Module functions.* A batch function (=ai_*=, =decide_*=) receives a whole stage's rows in one call; it checks =lrs_lql_check_model_call()= (confidential runs are refused) and the executor has already enforced its row cap (=lql.max_model_rows=). It answers asynchronously on the main context, so a query never blocks the loop.
 8. *Result.* =LrsLqlResult= carries the table, every search response (for =engines[]=), the plan for =explain=, the confidential flag and the elapsed time; =lrs_serialize_table()= renders it, and =--server= parses the =libresearch.query/1= document back with =lrs_lql_result_from_json()=.
 =--explain= stops after step 3 and prints, for each search, the constraints and the query each engine would receive (=src/lql/lrs-lql.c=, =lrs_lql_explain()=).
+
+* How the reader reads a page
+=lrs_reader_read_async()= (=src/reader/lrs-reader.c=) serves =/read=, =/api/v1/read=, =libresearch read=, LQL =read= and =page_content=; see [[file:reader.org][reader.org]] for the user's view.
+#+begin_example
+  URL ──► lrs_reader_match()  ── first enabled adapter whose match() accepts it (offline)
+           │                      (LRS_READER_FLAG_ANY_PAGE: else the generic adapter)
+           ▼
+       cache "reader" ── hit ──► record
+           │ miss
+           ▼
+       adapter->start(job) ── lrs_reader_job_fetch() ×N ── SSRF guard (safe_fetch.*),
+           │                                               reader.user_agent, one
+           │                                               reader.timeout_ms deadline
+           ▼
+       blocks (lrs-reader-blocks.c: HTML/Markdown → paragraph, heading, list, code,
+               quote, table, image) ──► lrs_reader_page_set_body() → sections
+           ▼
+       lrs_reader_job_return() ── cache ── page-read signal (index module) ──► record
+#+end_example
+1. *Match.* Each adapter (=lrs-reader-mediawiki.c=, =-stackexchange.c=, =-forge.c=, =-arxiv.c=, =-man7.c=, =-mdn.c=, =-reddit.c=, =-recipe.c= with the generic adapter) declares =match()= and =start()= (contract in =lrs-reader-private.h=). =reader.adapters= lists the enabled ones, =reader.sites= adds hosts.
+2. *Job.* A =LrsReaderJob= owns its own =GCancellable= (chained to the caller's) and the deadline source; adapters chain fetches through =lrs_reader_job_fetch()= and finish with =lrs_reader_job_return()= or =_fail()=.
+3. *Record.* A =JsonObject= (=libresearch.page/1=); =lrs_lql_value_from_json()= turns it into the LQL Record of =page_content=.
+4. *Rendering.* =lrs-reader-render.c=: HTML for the reader view (images through the caller's URL function, =/proxy= in the web UI), org, text.
+
+In LQL, the =search= source checks =lql_fetch_request_references_column(request, "page_content")= (LQL's column demand). When the query names the column, =lrs_lql_read_pages_async()= reads the first =reader.max_pages= readable rows in parallel after the search and fills them in place; failures go to =lrs_lql_executor_add_warning()= and so to =LrsLqlResult.warnings=. =get_extra_time_ms= adds one =reader.timeout_ms=. =fetch personal_index= does the same. =read "url"= is =LrsLqlReadSource= (=src/lql/lrs-lql-read.c=).
 
 * How a research run flows
 The [[file:research.org][research]] module's =LrsResearchRun= (=modules/research/research-run.c=) drives one answer; every surface (=/x/research/start=, the LQL =research= command behind =libresearch research=, =/api/v1/research= and feeds) starts one through the module, which counts it against =max_busy= and emits =run-started=.

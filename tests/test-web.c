@@ -1684,6 +1684,117 @@ test_host_check_any(
 	g_assert_cmpuint(get_as_host(f, "/", "anything.example"), ==, 200);
 }
 
+/* ------------------------------------------------------------------------ */
+/* The reader: /read, /api/v1/read, Reader links, page_content and charts   */
+/* ------------------------------------------------------------------------ */
+
+static void
+test_reader(
+	Fixture        *f,
+	gconstpointer   data
+){
+	g_autofree gchar *page_url = NULL;
+	g_autofree gchar *encoded = NULL;
+	g_autofree gchar *path = NULL;
+	g_autofree gchar *body = NULL;
+
+	(void)data;
+	lrs_test_server_add_fixture(f->engines, "/recipe.html", 200, "text/html; charset=utf-8", "reader/recipe.html");
+	page_url = lrs_test_server_url(f->engines, "/recipe.html");
+	encoded = g_uri_escape_string(page_url, NULL, FALSE);
+
+	/* the reader view: the record rendered, images through /proxy */
+	path = g_strdup_printf("/read?url=%s", encoded);
+	g_assert_cmpuint(get(f, path, NULL, &body, NULL), ==, 200);
+	g_assert_nonnull(strstr(body, "<article class=\"reader reader-kind-recipe\">"));
+	g_assert_nonnull(strstr(body, "Butter-Basted Ribeye"));
+	g_assert_nonnull(strstr(body, "src=\"/proxy?url=http"));
+	g_assert_nonnull(strstr(body, "<li>Sear in a hot pan.</li>"));
+	g_assert_null(strstr(body, "grandmother"));
+	g_clear_pointer(&body, g_free);
+
+	/* the form, and a URL that cannot be read */
+	g_assert_cmpuint(get(f, "/read", NULL, &body, NULL), ==, 200);
+	g_assert_nonnull(strstr(body, "class=\"reader-form\""));
+	g_assert_nonnull(strstr(body, "<strong>stackexchange</strong>"));
+	g_clear_pointer(&body, g_free);
+	g_assert_cmpuint(get(f, "/read?url=javascript%3Aalert(1)", NULL, &body, NULL), ==, 400);
+	g_assert_nonnull(strstr(body, "could not be read"));
+	g_assert_null(strstr(body, "href=\"javascript:"));
+	g_clear_pointer(&body, g_free);
+
+	/* the API: json (the record), org, and bad arguments */
+	g_free(path);
+	path = g_strdup_printf("/api/v1/read?url=%s", encoded);
+	g_assert_cmpuint(get(f, path, NULL, &body, NULL), ==, 200);
+	g_assert_nonnull(strstr(body, "\"schema\" : \"libresearch.page/1\""));
+	g_clear_pointer(&body, g_free);
+	g_free(path);
+	path = g_strdup_printf("/api/v1/read?url=%s&format=org", encoded);
+	g_assert_cmpuint(get(f, path, NULL, &body, NULL), ==, 200);
+	g_assert_true(g_str_has_prefix(body, "#+title: Butter-Basted Ribeye\n"));
+	g_clear_pointer(&body, g_free);
+	g_free(path);
+	path = g_strdup_printf("/api/v1/read?url=%s&format=pdf", encoded);
+	g_assert_cmpuint(get(f, path, NULL, &body, NULL), ==, 400);
+	g_clear_pointer(&body, g_free);
+	g_assert_cmpuint(get(f, "/api/v1/read", NULL, &body, NULL), ==, 400);
+	g_clear_pointer(&body, g_free);
+
+	/* /query: page_content folded under "Read it here" */
+	g_free(path);
+	{
+		g_autofree gchar *q = g_strdup_printf("read \"%s\"", page_url);
+		g_autofree gchar *q_encoded = g_uri_escape_string(q, NULL, FALSE);
+
+		path = g_strdup_printf("/query?q=%s", q_encoded);
+	}
+	g_assert_cmpuint(get(f, path, NULL, &body, NULL), ==, 200);
+	g_assert_nonnull(strstr(body, "<details class=\"reader-inline\"><summary>Read it here"));
+	g_clear_pointer(&body, g_free);
+}
+
+/* Results from a site the reader knows get a Reader link, except from a
+ * confidential engine. */
+static void
+test_reader_links(
+	Fixture        *f,
+	gconstpointer   data
+){
+	g_autofree gchar *body = NULL;
+
+	(void)data;
+	lrs_test_server_add(f->engines, "/known", 200, "application/json",
+	                    "{\"results\":[{\"url\":\"https://en.wikipedia.org/wiki/Tallow\",\"title\":\"Tallow\"},"
+	                    "{\"url\":\"https://unknown.example/x\",\"title\":\"Other\"}]}");
+	g_assert_cmpuint(get(f, "/search?q=tallow&engines=known", NULL, &body, NULL), ==, 200);
+	g_assert_nonnull(strstr(body, "class=\"reader-link\" href=\"/read?url=https%3A%2F%2Fen.wikipedia.org%2Fwiki%2FTallow\""));
+	g_assert_null(strstr(body, "/read?url=https%3A%2F%2Funknown.example"));
+	g_clear_pointer(&body, g_free);
+	g_assert_cmpuint(get(f, "/search?q=tallow&engines=secret", NULL, &body, NULL), ==, 200);
+	g_assert_nonnull(strstr(body, "Tallow"));
+	g_assert_null(strstr(body, "reader-link"));
+}
+
+/* the chart command draws inline SVG on /query, without a <style> the CSP
+ * would refuse */
+static void
+test_query_chart(
+	Fixture        *f,
+	gconstpointer   data
+){
+	g_autofree gchar *body = NULL;
+	g_autofree gchar *q = g_uri_escape_string("data {h: \"a\", n: 3}, {h: \"b\", n: 5} | chart bar, x: h, y: n",
+	                                          NULL, FALSE);
+	g_autofree gchar *path = g_strdup_printf("/query?q=%s", q);
+
+	(void)data;
+	g_assert_cmpuint(get(f, path, NULL, &body, NULL), ==, 200);
+	g_assert_nonnull(strstr(body, "<figure class=\"lql-chart-figure\"><svg"));
+	g_assert_null(strstr(body, "<style>"));
+	g_assert_nonnull(strstr(body, "class=\"lql-table\""));
+}
+
 int
 main(
 	int     argc,
@@ -1691,6 +1802,16 @@ main(
 ){
 	lrs_test_init(&argc, &argv);
 	g_test_add("/web/home-headers", Fixture, NULL, fixture_setup, test_home_and_security_headers, fixture_teardown);
+	g_test_add("/web/reader", Fixture,
+	           "safe_fetch:\n  allow_private: true\nreader:\n  cache_ttl: 0\n  sites: [\"recipe=127.0.0.1\"]\n",
+	           fixture_setup, test_reader, fixture_teardown);
+	g_test_add("/web/reader-links", Fixture,
+	           "  known:\n    categories: [web]\n    format: json\n    url: \"@BASE@/known?q={query}\"\n"
+	           "    results: results\n    fields: { url: url, title: title }\n"
+	           "  secret:\n    categories: [web]\n    format: json\n    url: \"@BASE@/known?q={query}\"\n"
+	           "    confidential: true\n    results: results\n    fields: { url: url, title: title }\n",
+	           fixture_setup, test_reader_links, fixture_teardown);
+	g_test_add("/web/query-chart", Fixture, NULL, fixture_setup, test_query_chart, fixture_teardown);
 	g_test_add("/web/help", Fixture,
 	           "bangs:\n  - { trigger: zz, name: \"Zed <b>& co\", url: \"https://zz.example/?q={query}\" }\n"
 	           "privacy:\n  log_queries: false\n",

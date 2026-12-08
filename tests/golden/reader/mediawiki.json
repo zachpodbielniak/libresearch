@@ -1,0 +1,76 @@
+{
+  "schema" : "libresearch.page/1",
+  "kind" : "article",
+  "adapter" : "mediawiki",
+  "site" : "127.0.0.1",
+  "url" : "http://mock/wiki/Tallow",
+  "title" : "Tallow",
+  "lang" : null,
+  "summary" : "Tallow is a rendered form of beef or mutton suet.",
+  "author" : null,
+  "published" : null,
+  "updated" : null,
+  "license" : null,
+  "attribution" : null,
+  "image" : "https://upload.wikimedia.org/tallow.jpg",
+  "facts" : {
+    "Melting point" : "40–45 °C",
+    "Source" : "Suet"
+  },
+  "sections" : [
+    {
+      "heading" : null,
+      "level" : 0,
+      "blocks" : [
+        {
+          "type" : "paragraph",
+          "text" : "Tallow is a rendered form of beef or mutton suet."
+        }
+      ]
+    },
+    {
+      "heading" : "Uses",
+      "level" : 2,
+      "blocks" : [
+        {
+          "type" : "list",
+          "ordered" : false,
+          "items" : [
+            "Soap: bars; flakes",
+            "Frying (deep)"
+          ]
+        }
+      ]
+    },
+    {
+      "heading" : "Composition",
+      "level" : 3,
+      "blocks" : [
+        {
+          "type" : "table",
+          "header" : true,
+          "rows" : [
+            [
+              "Fat",
+              "Share"
+            ],
+            [
+              "Saturated",
+              "50%"
+            ]
+          ]
+        },
+        {
+          "type" : "code",
+          "lang" : "c",
+          "text" : "int x = 1;"
+        },
+        {
+          "type" : "paragraph",
+          "text" : "Click safe."
+        }
+      ]
+    }
+  ],
+  "truncated" : false
+}

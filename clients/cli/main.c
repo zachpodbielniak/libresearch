@@ -85,6 +85,8 @@ typedef struct
 	gint        max_chars;
 	gboolean    archive;
 	gboolean    archive_only;
+	/* read */
+	gboolean    fresh;
 	/* saved */
 	gchar      *description;
 	gboolean    replace;
@@ -158,6 +160,12 @@ static GOptionEntry fetch_entries[] = {
 	{ NULL }
 };
 
+static GOptionEntry read_entries[] = {
+	{ "fresh", 0, 0, G_OPTION_ARG_NONE, &opt.fresh,
+	  "read: read the page again instead of using a cached copy (reader.cache_ttl)", NULL },
+	{ NULL }
+};
+
 static GOptionEntry research_entries[] = {
 	{ "deep", 'd', 0, G_OPTION_ARG_NONE, &opt.deep,
 	  "research: let the model write follow-up searches and read their pages too", NULL },
@@ -215,6 +223,14 @@ static const Command commands[] = {
 	  "  libresearch fetch https://docs.gtk.org/gobject/concepts.html\n"
 	  "  libresearch fetch --json -m 4000 https://example.org/article\n"
 	  "  libresearch fetch --archive https://example.org/dead-link   # Wayback copy if gone\n" },
+	{ "read", "URL", "Read a page into the reader's structured form (Wikipedia, Stack Overflow, recipes, ...)",
+	  FALSE, FALSE,
+	  "  libresearch read https://en.wikipedia.org/wiki/Tallow\n"
+	  "  libresearch read -f org https://stackoverflow.com/questions/1642028 > ~/Documents/notes/00_inbox/so.org\n"
+	  "  libresearch read --json https://www.seriouseats.com/the-food-lab-best-chili-recipe | yq '.recipe.ingredients'\n"
+	  "  libresearch read --fresh https://github.com/libsoup/libsoup         # skip the cached copy\n"
+	  "  libresearch --server http://127.0.0.1:8087 read https://man7.org/linux/man-pages/man2/open.2.html\n"
+	  "  libresearch query 'search \"beef stew recipe\" | filter is_not_null(page_content) | fields title, page_content.recipe.ingredients'\n" },
 	{ "infobox", "QUERY...", "Compute only the instant answers for a query", FALSE, FALSE,
 	  "  libresearch infobox '2^10 + sqrt(144)'\n"
 	  "  libresearch infobox 100 usd to eur\n"
@@ -249,7 +265,7 @@ static const Command commands[] = {
 	  "  libresearch config check\n"
 	  "  libresearch -s server.port=9000 config dump\n"
 	  "  libresearch config defaults > ~/.config/libresearch/config.yaml\n" },
-	{ "schema", "[search|fetch|engines|bangs]", "Print the JSON schema of an output document", FALSE, FALSE,
+	{ "schema", "[search|fetch|engines|bangs|page]", "Print the JSON schema of an output document", FALSE, FALSE,
 	  "  libresearch schema search\n" },
 	{ "help", "[COMMAND]", "Show help for a command", FALSE, FALSE,
 	  "  libresearch help search\n" },
@@ -941,6 +957,9 @@ print_query_result(
 	if (rendered == NULL)
 		return report_error(error, EXIT_USAGE);
 	print_text(rendered);
+	/* what failed without stopping the run (pages page_content could not read) */
+	for (i = 0; !opt.quiet && result->warnings != NULL && i < result->warnings->len; i++)
+		g_printerr("libresearch: ! warning: %s\n", (const gchar *)g_ptr_array_index(result->warnings, i));
 	for (i = 0; i < statuses->len; i++) {
 		LrsEngineStatus *status = g_ptr_array_index(statuses, i);
 
@@ -1214,6 +1233,87 @@ cmd_search(
 	if (lrs_search_response_all_failed(response))
 		return EXIT_ALL_FAILED;
 	return response->results->len > 0 || response->infoboxes->len > 0 ? EXIT_OK : EXIT_NO_RESULTS;
+}
+
+/*
+ * libresearch read URL: the page through the reader (any page: site
+ * adapters first, the generic one otherwise), printed as text, org
+ * (-f org) or the page_content record (--json, -f json/yaml).
+ */
+static gint
+cmd_read(
+	const gchar  *url
+){
+	g_autoptr(JsonNode) page = NULL;
+	g_autoptr(GError) error = NULL;
+	g_autofree gchar *out = NULL;
+	const gchar *format = opt.format;
+
+	if (url == NULL) {
+		g_printerr("libresearch: read needs a URL (try `libresearch help read`)\n");
+		return EXIT_USAGE;
+	}
+	if (opt.as_json)
+		format = "json";
+	else if (opt.as_yaml)
+		format = "yaml";
+	if (format != NULL && strcmp(format, "json") != 0 && strcmp(format, "yaml") != 0 &&
+	    strcmp(format, "org") != 0 && strcmp(format, "text") != 0 && strcmp(format, "plain") != 0) {
+		g_printerr("libresearch: read prints text, org, json or yaml, not '%s'\n", format);
+		return EXIT_USAGE;
+	}
+
+	/* the record: from the server, or read here */
+	if (remote_server() != NULL) {
+		g_autoptr(GString) params = g_string_new(NULL);
+		g_autofree gchar *path = NULL;
+
+		append_param(params, "url", url);
+		append_param(params, "fresh", opt.fresh ? "1" : NULL);
+		path = g_strdup_printf("/api/v1/read?%s", params->str);
+		page = remote_get(path, &error);
+		if (page == NULL)
+			return report_error(error, exit_code_for(error));
+	} else {
+		g_autoptr(LrsContext) context = NULL;
+		g_autoptr(GMainContext) main_context = g_main_context_new();
+		gint code = 0;
+		Waiter waiter;
+
+		context = build_context(&code);
+		if (context == NULL)
+			return code;
+		g_main_context_push_thread_default(main_context);
+		waiter.loop = g_main_loop_new(main_context, FALSE);
+		waiter.result = NULL;
+		lrs_reader_read_async(context, url,
+		                      LRS_READER_FLAG_ANY_PAGE | (opt.fresh ? LRS_READER_FLAG_NO_CACHE : 0),
+		                      NULL, on_waited, &waiter);
+		waiter_run(&waiter);
+		page = lrs_reader_read_finish(context, waiter.result, &error);
+		g_object_unref(waiter.result);
+		g_main_loop_unref(waiter.loop);
+		/* finish fire-and-forget work (HTTP stream closes) queued on it */
+		while (g_main_context_iteration(main_context, FALSE))
+			;
+		g_main_context_pop_thread_default(main_context);
+		if (page == NULL)
+			return report_error(error, exit_code_for(error));
+	}
+
+	/* the rendering */
+	if (format != NULL && (strcmp(format, "json") == 0 || strcmp(format, "yaml") == 0)) {
+		print_document(page);
+		return EXIT_OK;
+	}
+	if (format != NULL && strcmp(format, "org") == 0)
+		out = lrs_reader_render_org(page);
+	else
+		out = lrs_reader_render_text(page);
+	print_text(out);
+	if (out[0] != '\0' && out[strlen(out) - 1] != '\n')
+		g_print("\n");
+	return EXIT_OK;
 }
 
 static gint
@@ -1934,7 +2034,7 @@ cmd_schema(
 	g_autoptr(GBytes) data = g_resources_lookup_data(path, 0, NULL);
 
 	if (data == NULL) {
-		g_printerr("libresearch: no schema '%s' (search, fetch, engines, bangs)\n", which);
+		g_printerr("libresearch: no schema '%s' (search, fetch, engines, bangs, page)\n", which);
 		return EXIT_USAGE;
 	}
 	fwrite(g_bytes_get_data(data, NULL), 1, g_bytes_get_size(data), stdout);
@@ -2120,6 +2220,11 @@ command_help(
 		g_option_group_add_entries(group, research_entries);
 		g_option_context_add_group(ctx, group);
 	}
+	if (g_strcmp0(command->name, "read") == 0) {
+		group = g_option_group_new("read", "Read options:", "Show read options", NULL, NULL);
+		g_option_group_add_entries(group, read_entries);
+		g_option_context_add_group(ctx, group);
+	}
 	return g_option_context_get_help(ctx, FALSE, NULL);
 }
 
@@ -2162,6 +2267,9 @@ main(
 	g_option_context_add_group(ctx, group);
 	group = g_option_group_new("research", "Research options:", "Show research options", NULL, NULL);
 	g_option_group_add_entries(group, research_entries);
+	g_option_context_add_group(ctx, group);
+	group = g_option_group_new("read", "Read options:", "Show read options", NULL, NULL);
+	g_option_group_add_entries(group, read_entries);
 	g_option_context_add_group(ctx, group);
 
 	/* --help / -h are handled by us so every command gets examples */
@@ -2234,9 +2342,9 @@ main(
 		return EXIT_USAGE;
 	}
 
-	if (opt.format != NULL && g_strcmp0(command->name, "research") != 0 &&
+	if (opt.format != NULL && g_strcmp0(command->name, "research") != 0 && g_strcmp0(command->name, "read") != 0 &&
 	    !lrs_output_format_from_string(opt.format, &output_format)) {
-		g_printerr("libresearch: format '%s' is only for research\n", opt.format);
+		g_printerr("libresearch: format '%s' is only for research and read\n", opt.format);
 		return EXIT_USAGE;
 	}
 	if (g_strcmp0(command->name, "search") == 0 || g_strcmp0(command->name, "infobox") == 0) {
@@ -2256,6 +2364,8 @@ main(
 	}
 	if (g_strcmp0(command->name, "fetch") == 0)
 		return cmd_fetch(argc > 2 ? argv[2] : NULL);
+	if (g_strcmp0(command->name, "read") == 0)
+		return cmd_read(argc > 2 ? argv[2] : NULL);
 	if (g_strcmp0(command->name, "engines") == 0)
 		return cmd_engines();
 	if (g_strcmp0(command->name, "bangs") == 0)

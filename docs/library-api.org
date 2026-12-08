@@ -3,8 +3,8 @@
 #+authors: Zach Podbielniak
 #+categories: libresearch documentation
 #+created: 2026-10-28T00:00:00-04:00
-#+updated: 2026-11-20T00:00:00-05:00
-#+version: 0.9.6
+#+updated: 2026-12-08T00:00:00-05:00
+#+version: 0.10.0
 
 * Overview
 =libresearch-1.0= is the whole engine: the CLI and the web server are thin clients of it. Include only =<libresearch.h>=, link with =pkg-config --cflags --libs libresearch-1.0=. Everything is GLib/GObject; asynchronous operations follow the GIO =_async= / =_finish= convention on the thread-default main context. Public symbols carry GObject-Introspection annotations; =make GIR=1 gir= builds =Libresearch-1.0.gir= / =.typelib=.
@@ -84,6 +84,12 @@ main(void)
 | =lrs_context_new(config, previous, flags, &e)= | build services (=previous= keeps health/cache on reload) |
 | =lrs_context_list_engines=, =_get_engine=, =_add_engine= | engines                              |
 | =lrs_context_fetch_async= / =_finish=         | SSRF-guarded fetch + extraction; emits =LrsContext::page-read= on success |
+| =lrs_reader_read_async= / =_finish=           | a page through the reader: a =libresearch.page/1= =JsonNode= (=LrsReaderFlags=: =ANY_PAGE=, =NO_CACHE=) |
+| =lrs_reader_match= / =lrs_reader_can_read=    | which adapter would read a URL (offline), and whether the reader may run here |
+| =lrs_reader_render_html= / =_org= / =_text=   | a record as the reader view fragment (with an image URL function), org or text |
+| =lrs_lql_read_pages_async= / =_finish=        | fill =page_content= of a source's rows when the query names it (sources of result rows) |
+| =lrs_lql_executor_add_warning=                | add a line to a run's =LrsLqlResult.warnings= |
+| =lrs_context_emit_page_read=                  | announce a page read some other way (the index module saves it) |
 | =lrs_context_fetch_archive_async=             | the same, with a Wayback Machine fallback or archive-only (=LrsFetchArchive=); finish with =lrs_context_fetch_archive_finish= |
 | =lrs_url_wayback= / =lrs_url_archive_today=   | archive links for a URL (newest or a given snapshot) |
 | =lrs_context_autocomplete_async= / =_finish=  | suggestions                                       |

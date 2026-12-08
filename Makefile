@@ -39,6 +39,11 @@ CLI_SRCS := $(sort $(wildcard clients/cli/*.c))
 CLI_OBJS := $(patsubst %.c,$(OBJDIR)/%.o,$(CLI_SRCS))
 WEB_SRCS := $(sort $(wildcard clients/web/*.c))
 WEB_OBJS := $(patsubst %.c,$(OBJDIR)/%.o,$(WEB_SRCS))
+# LQL's chart model and SVG renderer (liblql-tools sources that need only
+# liblql), compiled into the web client for charts on /query
+LQL_CHART_SRCS := $(LQL_DIR)/tools/common/chart/lql-chart-model.c $(LQL_DIR)/tools/common/chart/lql-chart-svg.c
+LQL_CHART_OBJS := $(patsubst $(LQL_DIR)/tools/common/chart/%.c,$(OBJDIR)/lql-chart/%.o,$(LQL_CHART_SRCS))
+WEB_OBJS += $(LQL_CHART_OBJS)
 
 # modules linking ai-glib (ai, decide) are built only with AI=1. Their
 # objects are kept so test-ai can link them directly; each module's

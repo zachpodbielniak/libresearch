@@ -3,8 +3,8 @@
 #+authors: Zach Podbielniak
 #+categories: libresearch documentation
 #+created: 2026-10-28T00:00:00-04:00
-#+updated: 2026-11-01T00:00:00-04:00
-#+version: 0.6.3
+#+updated: 2026-12-08T00:00:00-05:00
+#+version: 0.10.0
 
 * Overview
 A theme is a set of colour values; the layout (=data/web/main.css=) only ever uses those values. The page carries the visitor's choice as =<html data-theme="NAME" data-accent="ACCENT">=, set on the server from the preferences cookie, so there is no flash of the wrong theme and no script is needed.
@@ -56,6 +56,10 @@ LQL in the search box, the =/query= editor and examples is coloured by =--lql-*=
 - *Engine agreement:* the engine chips under a result take a tint of the accent when two engines returned it and the accent itself when three or more did, so results that several engines agree on stand out.
 - *Infobox:* an accent edge along the top and a faint accent wash behind the heading.
 - *Motion:* hover transitions only, all turned off under =prefers-reduced-motion=.
+
+* The reader and charts
+- *Reader view* (=/read=, /Read it here/ on =/query=): =.reader-*= classes in =main.css=, all coloured from the palette roles: the site name in the accent, the facts grid on =surface0=, code on =mantle=, the accepted answer edged in =green=, scores as accent badges, comments indented by depth (=.reader-depth-1= ... =9=), recipe list markers in the accent. A theme needs nothing extra; to restyle, override a class in its selector, e.g. =:root[data-theme="my-theme"] .reader-facts { background: var(--mantle); }=.
+- *Charts* (the LQL =chart= command on =/query=): LQL's SVG renderer writes its colours as a =<style>= element, which the page's Content-Security-Policy refuses, so libresearch drops it and =main.css= colours the same classes (=.lql-chart text=, =.grid=, =.axis=, =.c0= ... =.c7=, =.ref=, =.mark=) from the theme: series 0 is =--accent=, then =green=, =peach=, =red= (the anomaly colour LQL expects fourth), =blue=, =teal=, =yellow=, =pink=. A theme or accent change recolours charts with the rest of the page; a =theme:= named in the query is not used on =/query=.
 
 * Adding a theme
 - *As the operator*: drop =NAME.css= into =~/.config/libresearch/themes/= (names are =[a-z0-9-]=). It appears in settings after a restart or =SIGHUP=, and can be the default with =ui.theme: NAME=.

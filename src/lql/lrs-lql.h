@@ -23,6 +23,21 @@ G_BEGIN_DECLS
 #define LRS_LQL_SEARCH_COMMAND "search"
 
 /**
+ * LRS_LQL_READ_COMMAND:
+ *
+ * The LQL source command that reads pages by URL: read "https://...".
+ */
+#define LRS_LQL_READ_COMMAND "read"
+
+/**
+ * LRS_LQL_PAGE_CONTENT:
+ *
+ * The column a search row's page record goes in, filled only when the
+ * query names it.
+ */
+#define LRS_LQL_PAGE_CONTENT "page_content"
+
+/**
  * LRS_LQL_PREFIX:
  *
  * A search box prefix that marks the rest of the text as LQL.
@@ -44,6 +59,8 @@ G_BEGIN_DECLS
  * @explain: (nullable): the plan, when it was asked for
  * @confidential: whether any search touched a confidential engine
  * @elapsed_ms: wall time of the whole query
+ * @warnings: (element-type utf8): parts of the run that did not work but
+ *   did not stop it, such as a page_content page that could not be read
  *
  * What running an LQL query returns.
  */
@@ -56,6 +73,7 @@ struct _LrsLqlResult
 	gchar        *explain;
 	gboolean      confidential;
 	gint64        elapsed_ms;
+	GPtrArray    *warnings;
 
 	/*< private >*/
 	gint          ref_count;
@@ -87,6 +105,40 @@ lrs_lql_search_columns(void);
 
 LqlTable *
 lrs_lql_search_table_new(void);
+
+void
+lrs_lql_read_pages_async(
+	LrsContext           *context,
+	LqlFetchRequest      *request,
+	LqlTable             *table,
+	GCancellable         *cancellable,
+	GAsyncReadyCallback   callback,
+	gpointer              user_data
+);
+
+LqlTable *
+lrs_lql_read_pages_finish(
+	GAsyncResult  *result,
+	GError       **error
+);
+
+gint64
+lrs_lql_read_pages_extra_time_ms(
+	LrsContext       *context,
+	LqlFetchRequest  *request
+);
+
+void
+lrs_lql_executor_add_warning(
+	LqlExecutor  *executor,
+	const gchar  *warning
+);
+
+LqlValue *
+lrs_lql_value_from_json(
+	JsonNode      *node,
+	LqlValueType   type
+);
 
 LqlRecord *
 lrs_lql_search_row(

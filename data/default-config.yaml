@@ -96,6 +96,8 @@ lql:
   max_model_rows: 20
   # Wall-clock limit for one LQL query
   timeout_ms: 30000
+  # Memory budget of one LQL query: bytes its values may hold at once
+  max_bytes: 268435456
 
 saved:
   # Saved LQL queries and their RSS feeds (/saved, /feeds/NAME, /api/v1/saved, libresearch saved)
@@ -174,6 +176,46 @@ archive:
   today_url: https://archive.ph
   # Wayback availability API fetch asks for the newest snapshot of a page
   availability_url: https://archive.org/wayback/available
+
+reader:
+  # Read known sites into structured page_content (the /read view, libresearch read, LQL page_content)
+  enabled: true
+  # Site adapters in use, in match order (the generic one serves /read and read "url" for other pages)
+  adapters: [mediawiki, stackexchange, forge, arxiv, man7, mdn, reddit, recipe]
+  # More sites for an adapter, as ADAPTER=HOST: mediawiki=wiki.example.org/w/api.php (API path), gitlab=gitlab.example.org, forgejo=git.example.org, recipe=food.example.org, reddit, man7, mdn
+  sites: []
+  # Let a public instance (server.public) read pages for visitors
+  allow_public: false
+  # Most result pages one LQL search reads to fill page_content (the first rows a site adapter knows)
+  max_pages: 5
+  # Deadline for reading one page, every request it needs included
+  timeout_ms: 15000
+  # Seconds a read page is kept in the cache (0 disables)
+  cache_ttl: 86400
+  # Most text blocks kept per page; longer pages are marked truncated
+  max_blocks: 800
+  # User-Agent the reader sends; empty sends libresearch's own (Wikimedia and Reddit ask for one)
+  user_agent: ""
+  # MediaWiki sites, each HOST or HOST=API_PATH (default /w/api.php)
+  mediawiki_hosts: [wikipedia.org, wiktionary.org, wikibooks.org, wikivoyage.org, wikiquote.org, wikisource.org, wikiversity.org, wikinews.org, mediawiki.org, wikidata.org, "wiki.archlinux.org=/api.php", "wiki.gentoo.org=/api.php"]
+  # Stack Exchange API base URL
+  stackexchange_api: https://api.stackexchange.com/2.3
+  # Stack Exchange API key (raises the 300 requests/day quota to 10000)
+  stackexchange_key: ""
+  # Most answers kept per question (accepted first, then by votes)
+  stackexchange_answers: 5
+  # GitHub API base URL
+  github_api: https://api.github.com
+  # arXiv API (Atom) URL
+  arxiv_api: https://export.arxiv.org/api/query
+  # Recipe sites the recipe adapter reads (schema.org Recipe data); /read tries it on any page
+  recipe_hosts: [allrecipes.com, seriouseats.com, bbcgoodfood.com, simplyrecipes.com, foodnetwork.com, budgetbytes.com, kingarthurbaking.com, cooking.nytimes.com, bonappetit.com, epicurious.com, food.com, tasteofhome.com, delish.com, thekitchn.com, food52.com, smittenkitchen.com, recipetineats.com, amazingribs.com, heygrillhey.com, traeger.com, meatchurch.com, thepioneerwoman.com, eatingwell.com, myrecipes.com]
+  # Most Reddit comments kept per thread
+  reddit_comments: 50
+  # Deepest Reddit reply level kept
+  reddit_depth: 3
+  # Most comments kept per forge issue or pull request
+  issue_comments: 50
 
 privacy:
   # Log query text (off by default; only engine outcomes are logged)

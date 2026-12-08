@@ -103,7 +103,8 @@ lrs_context_class_init(LrsContextClass *klass)
 	 * Emitted whenever lrs_context_fetch_async() (or the archive
 	 * variant) read a page successfully, whoever asked: `libresearch
 	 * fetch`, /api/v1/fetch, the ai module's summaries and deep
-	 * research. The index module saves pages from it.
+	 * research, and the reader (lrs_reader_read_async(), the text of
+	 * the record). The index module saves pages from it.
 	 */
 	signals[SIGNAL_PAGE_READ] = g_signal_new("page-read", G_TYPE_FROM_CLASS(klass), G_SIGNAL_RUN_LAST,
 	                                         0, NULL, NULL, NULL, G_TYPE_NONE, 1,
@@ -1293,4 +1294,22 @@ lrs_context_fetch_finish(
 ){
 	g_return_val_if_fail(g_task_is_valid(result, self), NULL);
 	return g_task_propagate_pointer(G_TASK(result), error);
+}
+
+/**
+ * lrs_context_emit_page_read:
+ * @self: a #LrsContext
+ * @page: a page read some other way than lrs_context_fetch_async()
+ *
+ * Emits #LrsContext::page-read for @page, so the personal index (and any
+ * other listener) sees pages the reader read too.
+ */
+void
+lrs_context_emit_page_read(
+	LrsContext        *self,
+	LrsExtractResult  *page
+){
+	g_return_if_fail(LRS_IS_CONTEXT(self));
+	g_return_if_fail(page != NULL);
+	g_signal_emit(self, signals[SIGNAL_PAGE_READ], 0, page);
 }

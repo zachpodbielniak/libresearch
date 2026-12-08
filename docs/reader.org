@@ -1,0 +1,490 @@
+#+title: The reader
+#+description: Reading known sites (Wikipedia, Stack Overflow, recipe sites, forges, arXiv, man pages, MDN, Reddit) into one structured record, page_content, shown in libresearch's own reader view and available to LQL, the CLI and the REST API
+#+authors: Zach Podbielniak
+#+categories: libresearch documentation
+#+created: 2026-12-08T00:00:00-05:00
+#+updated: 2026-12-08T00:00:00-05:00
+#+version: 0.10.0
+
+* Overview
+The reader turns a page of a well-known, standardised site into one structured record, the /page record/, and shows it in libresearch's own reader view. You never land on the site's layout, its ads, its cookie banner or its scripts: every page looks the same, in your theme.
+
+The same record is available everywhere:
+| Surface                  | How                                                                 |
+|--------------------------+---------------------------------------------------------------------|
+| web                      | the *Reader* link on results, and =/read?url=...=                   |
+| LQL                      | the =page_content= column of =search= rows, and the =read "url"= command |
+| CLI                      | =libresearch read URL= (text, org, json, yaml)                      |
+| REST                     | =GET /api/v1/read?url=...&format=json\vert{}org\vert{}text\vert{}html= |
+| personal index (=INDEX=1=) | every page the reader reads is saved like a fetched page          |
+
+How it works, in one paragraph: a /site adapter/ recognises the URL (offline, no request), fetches what it needs, usually the site's own API rather than its HTML, through the SSRF guard, and builds the record. The record never holds markup: text is plain, and a page body is a list of /blocks/ (paragraph, heading, list, code, quote, table, image). Renderers turn the record into the reader view, org or text, escaping everything.
+
+* Supported sites
+| Adapter         | Reads                                                                 | Matched by                                              | Upstream                              | =kind=                      |
+|-----------------+-----------------------------------------------------------------------+---------------------------------------------------------+---------------------------------------+-----------------------------|
+| =mediawiki=     | Wikipedia (every language), Wiktionary, Wikibooks, Wikivoyage, Wikiquote, Wikisource, Wikiversity, Wikinews, MediaWiki.org, Wikidata, ArchWiki, the Gentoo wiki | =reader.mediawiki_hosts=, =mediawiki== in =reader.sites=; =/wiki/TITLE=, =/title/TITLE=, =?title== | the wiki's parse API (=api.php?action=parse=) | =article= |
+| =stackexchange= | Stack Overflow (and =ru.=, =ja.=, ...), Super User, Server Fault, Ask Ubuntu, MathOverflow, every =*.stackexchange.com= site | =/questions/ID=, =/q/ID=, =/a/ID=                        | =api.stackexchange.com= (=reader.stackexchange_api=) | =qa= |
+| =forge=         | GitHub, GitLab, Forgejo/Gitea (Codeberg): repository READMEs, issues, pull and merge requests | =github.com=, =gitlab.com=, =codeberg.org=, =gitlab== and =forgejo== in =reader.sites= | GitHub REST (=reader.github_api=), GitLab =/api/v4=, Forgejo =/api/v1= | =readme=, =issue= |
+| =arxiv=         | arXiv papers                                                          | =arxiv.org/abs/ID=, =/pdf/ID=, =/html/ID=                | the arXiv API (=reader.arxiv_api=)    | =paper=                     |
+| =man7=          | Linux manual pages                                                    | =man7.org/linux/man-pages/manN/NAME.N.html=, =man7==    | the page                              | =manpage=                   |
+| =mdn=           | MDN Web Docs                                                          | =developer.mozilla.org/LOCALE/docs/...=, =mdn==         | the document's =index.json=           | =article=                   |
+| =reddit=        | Reddit threads                                                        | =*.reddit.com/.../comments/...=, =redd.it/ID=, =reddit== | the thread's =.json=                 | =thread=                    |
+| =recipe=        | recipe sites: Allrecipes, Serious Eats, BBC Good Food, Simply Recipes, Food Network, Budget Bytes, King Arthur, NYT Cooking, Bon Appétit, Epicurious, AmazingRibs, Hey Grill Hey, Meat Church, ... | =reader.recipe_hosts=, =recipe== | the page's schema.org Recipe data | =recipe= (=article= without recipe data) |
+| =generic=       | any other page, *only when one page is asked for* (=/read=, =read "url"=, =libresearch read=; never for search rows) | everything else | the page: schema.org Recipe or Article data, Open Graph, readable blocks | =recipe= or =article= |
+
+Known limits:
+- Stack Exchange allows 300 API requests a day per address without a key; a read takes two. Set =reader.stackexchange_key= for 10000.
+- GitHub allows 60 unauthenticated API requests an hour per address; a read takes two.
+- Reddit refuses many automated clients (403, 429). The reader identifies itself (=reader.user_agent=) and retries once on =old.reddit.com=; a second refusal is the read's error, which a search turns into a warning.
+- A recipe site that hides its recipe data (or a page that is a list of recipes) is read as an article.
+- Wikipedia pages read through the parse API: infobox rows become =facts=, navigation boxes, references, edit links and maintenance banners are left out.
+
+* The page record
+Every record has the same members, in this order (=libresearch schema page= prints the JSON schema, =data/schema/page.schema.json=):
+
+| Member        | Type          | Meaning                                                                                      |
+|---------------+---------------+----------------------------------------------------------------------------------------------|
+| =schema=      | String        | always ="libresearch.page/1"=                                                                |
+| =kind=        | String        | =article=, =qa=, =recipe=, =readme=, =issue=, =paper=, =manpage= or =thread=                   |
+| =adapter=     | String        | which adapter read it                                                                        |
+| =site=        | String        | the site's name: Wikipedia, Stack Overflow, GitHub, the page's =og:site_name=, or its host    |
+| =url=         | String        | the page as asked for                                                                        |
+| =title=       | String        | NULL when unknown                                                                            |
+| =lang=        | String        | a language tag when the site says                                                            |
+| =summary=     | String        | the site's description, or the first paragraph of at least 40 characters (cut to 400)       |
+| =author=      | String        | author(s), comma-separated                                                                   |
+| =published=, =updated= | String | ISO 8601 when known                                                                    |
+| =license=     | String        | the content licence: =CC BY-SA 4.0= (Wikimedia), each post's (Stack Exchange), the SPDX id (forges), =CC BY-SA 2.5= (MDN) |
+| =attribution= | String        | who to credit when quoting                                                                   |
+| =image=       | String        | the lead image (an absolute http(s) URL)                                                     |
+| =facts=       | Record        | key facts as name: value; what they are depends on the site (see each kind below)           |
+| =sections=    | Array         | the body: =[{heading, level, blocks}]=, grouped at headings of level 1 to 3; the first section's =heading= is NULL when text comes before any heading |
+| =truncated=   | Boolean       | blocks beyond =reader.max_blocks= were left out                                              |
+
+** Blocks
+| =type=      | Members                       | Notes                                              |
+|-------------+-------------------------------+----------------------------------------------------|
+| =paragraph= | =text=                        | whitespace collapsed                               |
+| =heading=   | =level= (1-6), =text=         | only levels 4 to 6 stay blocks; 1 to 3 start sections |
+| =list=      | =ordered=, =items= (Strings)  | a nested list is folded into its item: ="Soap: bars; flakes"= |
+| =code=      | =lang= (or NULL), =text=      | whitespace kept; the language from =lang-*=, =language-*=, =brush:=, =mw-highlight-lang-*= classes or a Markdown fence |
+| =quote=     | =text=                        |                                                    |
+| =table=     | =header=, =rows= (Arrays of Strings) | at most 200 rows of 20 cells; a one-cell layout table is read as text |
+| =image=     | =src=, =alt=                  | =src= absolute and http(s) only; data: URIs and lazy-load placeholders are skipped (=data-src= is used) |
+
+** Per kind
+- *=article=* (MediaWiki, MDN, generic): =facts= is the infobox (MediaWiki), empty otherwise.
+- *=qa=*: =question= (=score=, =author=, =published=, =license=, =url=, =tags=, =blocks=) and =answers= (each also =accepted=), the accepted answer first, then by votes, at most =reader.stackexchange_answers=. The question's blocks are also the =sections=. =facts=: =score=, =views=, =answers=, =has_accepted_answer=, =tags=.
+- *=recipe=*: =recipe= holds =ingredients= (Strings), =steps= (=[{section, text}]=, =section= from a HowToSection), =yield=, =times= (=prep=, =cook=, =total=, as ="1 h 20 min"=), =nutrition= (=calories=, =fatContent=, ...), =category=, =cuisine=, =keywords=, =rating=, =rating_count=. The =sections= are /Ingredients/ and /Instructions/. =facts=: =yield=, =prep_time=, =cook_time=, =total_time=, =calories=, =cuisine=, =rating=.
+- *=readme=*: the README (Markdown) as =sections=, relative images resolved against the default branch's raw files. =facts=: =repository=, =description=, =stars=, =forks=, =language=, =license=, =topics=, =default_branch=, =archived=.
+- *=issue=*: =thread= holds =post= and =comments= (oldest first, at most =reader.issue_comments=, GitLab system notes left out). =facts=: =repository=, =type= (issue, pull request, merge request), =number=, =state=, =labels=, =comments=.
+- *=paper=*: =paper= holds =id=, =authors=, =abstract=, =primary_category=, =categories=, =pdf=, =comment=, =journal_ref=, =doi=. The abstract is the one section.
+- *=manpage=*: one section per man page section (NAME to before COLOPHON), text kept preformatted. =facts=: =page=, =section=. The NAME line is the summary.
+- *=thread=* (Reddit): =thread.post= (with =score=) and =thread.comments= in reading order, each with its =depth= (0 for top level), down to =reader.reddit_depth=, at most =reader.reddit_comments=. =facts=: =subreddit=, =score=, =comments=, =link= (a link post), =nsfw=.
+
+** An example record
+=libresearch read --json https://en.wikipedia.org/wiki/Tallow=, a few members picked with yq:
+#+begin_src sh
+libresearch read --json https://en.wikipedia.org/wiki/Tallow \
+    | yq -p json -o json '{"kind": .kind, "adapter": .adapter, "site": .site, "title": .title, "lang": .lang,
+                           "license": .license, "facts": .facts, "sections": [.sections[] | .heading]}'
+#+end_src
+#+begin_example
+{
+  "kind": "article",
+  "adapter": "mediawiki",
+  "site": "Wikipedia",
+  "title": "Tallow",
+  "lang": "en",
+  "license": "CC BY-SA 4.0",
+  "facts": {
+    "Energy": "902 kcal (3,770 kJ)",
+    "Carbohydrates": "0 g",
+    "Fat": "100 g",
+    "Saturated": "50 g",
+    "Monounsaturated": "42 g",
+    "Polyunsaturated": "4 g",
+    "Protein": "0 g",
+    "Other constituents": "Quantity",
+    "Water": "0 g",
+    "Cholesterol": "109 mg"
+  },
+  "sections": [
+    null,
+    "Composition",
+    "Uses",
+    "Food",
+    "Fuel",
+    "Printing",
+    "Candles",
+    "Lubrication",
+    "Industrial",
+    "Textiles",
+    "See also",
+    "References"
+  ]
+}
+#+end_example
+The full records of every kind, as the tests check them, are in =tests/golden/reader/=: =mediawiki.json=, =stackexchange.json=, =recipe.json=, =github-readme.json=, =github-issue.json=, =arxiv.json=, =man7.json=, =mdn.json=, =reddit.json=.
+
+* The web reader view
+- Results from a site an adapter knows carry a *Reader* link next to their archive links (never on results of a confidential search). It opens =/read?url=...=.
+- =/read?url=URL= reads the page (any page: the generic adapter takes the ones no site adapter knows) and shows it in one centred reading column in your theme: the site, title and byline; the lead image; the facts as a grid; the body; per kind, the answers (the accepted one marked green, scores as badges), the comments indented by depth, the PDF link; and a footer with the licence, the attribution and a link to the original. =&fresh=1= skips the cached copy.
+- =/read= without =url= shows a form and the list of adapters.
+- Images load through =/proxy= when the visitor's image proxy is on (always on public instances), so image hosts never see visitors. Nothing from the site runs: no script, no style, no iframe; every string is escaped; links go only to http(s) URLs.
+- Styling is =data/web/main.css= (=.reader-*= classes), coloured by the theme ([[file:themes.org][themes.org]]).
+
+On the =/query= page a row's =page_content= is folded under /Read it here/ (in cards and in tables): opening it shows the same reader rendering inline.
+
+* LQL
+** The page_content column
+=search= rows (and =fetch personal_index= rows) have a =page_content= column, a Record. It is *filled only when the query names it*: libresearch asks LQL which columns the stages after the source refer to (LQL's /column demand/, =lql_fetch_request_references_column()=, LQL 0.24). A plain =search "x"= therefore never fetches a result page, and its =page_content= is NULL.
+
+When the query names =page_content= (anywhere: =filter=, =fields=, =sort=, =summarize=, nested access like =page_content.recipe.ingredients=), the search source reads the first =reader.max_pages= rows (default 5) whose URL a *site* adapter knows, in parallel, and fills their =page_content=. Rows on other sites stay NULL (the generic adapter is never used for search rows). A page that cannot be read stays NULL and becomes one of the run's warnings. The run's time limit grows by one =reader.timeout_ms=. A confidential search reads nothing.
+
+LQL's NULL is SQL's: =page_content != NULL= is never true. Test for a page with =is_not_null(page_content)=.
+
+** The read command
+=read "url"= is a source command that reads pages by URL, any page (the generic adapter included):
+#+begin_src text
+read "URL" [, "URL" ...] [, fresh: TRUE]
+read ["URL", "URL"]
+#+end_src
+One row per URL, in order: =url=, =title=, =host=, =site=, =kind=, =adapter=, =summary=, =page_content=. At most =reader.max_pages= URLs. =fresh: TRUE= skips cached copies. A page that cannot be read gives a row with NULLs and a warning; when no page can be read the query fails with the first error.
+
+** Cookbook
+Every output below is a real run.
+
+Which kinds of pages, read by which adapters:
+#+begin_src sh
+libresearch query 'read "https://arxiv.org/abs/1706.03762", "https://man7.org/linux/man-pages/man2/open.2.html", "https://github.com/neovim/neovim" | fields kind, adapter, title'
+#+end_src
+#+begin_example
+kind     adapter  title
+-------  -------  -------------------------
+paper    arxiv    Attention Is All You Need
+manpage  man7     open(2)
+readme   forge    neovim/neovim
+#+end_example
+
+A recipe's total time and ingredients, without its life story:
+#+begin_src sh
+libresearch query 'read "https://www.seriouseats.com/the-food-lab-complete-guide-to-pan-seared-steaks" | fields title, total = page_content.recipe.times.total, ingredients = page_content.recipe.ingredients'
+#+end_src
+#+begin_example
+title                                             total       ingredients
+------------------------------------------------  ----------  ------------------------------------------------------------------ ...
+Pan-Seared, Butter-Basted Thick-Cut Steak Recipe  1 h 20 min  ["1 large bone-in T-bone or ribeye steak (see note)", "Kosher salt and freshly ground black pepper", "1/4 cup (60ml) vegetable or canola oil", "3 tablespoons ...
+#+end_example
+
+Search, then read the results a site adapter knows; infobox facts are fields too:
+#+begin_src sh
+libresearch query 'search "beef wikipedia" | filter is_not_null(page_content) | fields title, kind = page_content.kind, protein = page_content.facts.Protein | limit 3'
+#+end_src
+#+begin_example
+title                                                   kind     protein
+------------------------------------------------------  -------  -------
+Beef - Wikipedia                                        article  26 g
+Beef - Simple English Wikipedia, the free encyclopedia  article
+Beef cattle - Wikipedia                                 article
+#+end_example
+
+The accepted answer to a Stack Overflow question:
+#+begin_src sh
+libresearch query 'read "https://stackoverflow.com/questions/1642028" | fields accepted = page_content.answers[0].author, score = page_content.answers[0].score, tags = page_content.question.tags'
+#+end_src
+#+begin_example
+accepted        score  tags
+--------------  -----  --------------------------------------------------------------------
+Charles Salvia  9981   ["c++", "c", "operators", "code-formatting", "standards-compliance"]
+#+end_example
+
+More patterns (same columns, your own search terms):
+#+begin_src sh
+# only recipes among the results, with their times
+libresearch query 'search "smoked brisket recipe" | filter page_content.kind == "recipe" | fields title, page_content.recipe.times.total, page_content.recipe.yield'
+# arXiv abstracts for a topic
+libresearch query 'search "attention transformer arxiv" | filter page_content.adapter == "arxiv" | fields title, page_content.paper.abstract'
+# the summaries of the Wikipedia articles a search found
+libresearch query 'search "suet" | filter is_not_null(page_content) and site("wikipedia.org") | fields title, page_content.summary'
+# how many result pages of each kind could be read (with a chart on /query)
+libresearch query 'search "tallow" | filter is_not_null(page_content) | summarize n = count(), by: {kind = page_content.kind} | chart bar, x: kind, y: n'
+#+end_src
+
+* The CLI
+#+begin_src sh
+libresearch read URL                 # plain text: title, sections, answers or comments
+libresearch read -f org URL          # an org document for notes
+libresearch read --json URL          # the record (--yaml too)
+libresearch read --fresh URL         # skip the cached copy
+libresearch --server http://127.0.0.1:8087 read URL   # ask a libresearchd (GET /api/v1/read)
+#+end_src
+=-f org= writes =#+title=, =#+description=, =#+author=, =#+date=, =#+source=, =#+site=, =#+license= and =#+kind=, then the facts as a description list and the body as org: headings, lists, =#+begin_src= blocks (lines escaped the way org expects), =#+begin_quote=, tables, image links; a Q&A gets =* Question= and one heading per answer, a thread =* Post= and nested comment headings. Text that would read as org markup (a line starting with =*=, =#+= or =|=) gets a zero-width space in front.
+
+#+begin_src sh
+libresearch read -f org https://stackoverflow.com/questions/1642028 | head -32
+#+end_src
+#+begin_example
+#+title: What is the '-->' operator in C/C++?
+#+description: After reading Hidden Features and Dark Corners of C++/STL on comp.lang.c++.moderated, I was completely surprised that the following snippet compiled and worked in both Visual Studio 2008 and G++ 4.4. I would assume this…
+#+author: GManNickG
+#+date: 2009-10-29T06:57:45Z
+#+source: https://stackoverflow.com/questions/1642028
+#+site: Stack Overflow
+#+license: CC BY-SA 4.0
+#+kind: qa
+
+- Score :: 10270
+- Views :: 1062934
+- Answers :: 26
+- Has accepted answer :: yes
+- Tags :: c++, c, operators, code-formatting, standards-compliance
+
+* Question (GManNickG, 2009-10-29, score 10270)
+After reading Hidden Features and Dark Corners of C++/STL on comp.lang.c++.moderated, ...
+
+Here's the code:
+
+#+begin_src text
+#include <stdio.h>
+int main()
+{
+    int x = 10;
+    while (x --> 0) // x goes to 0
+    {
+        printf("%d ", x);
+    }
+}
+#+end_src
+#+end_example
+
+Exit codes are the usual ones ([[file:cli.org][cli.org]]): =2= for usage errors (no URL, a format other than text, org, json or yaml), the fetch's own code otherwise (=5= for a refused address).
+
+* The REST API
+=GET /api/v1/read?url=URL[&format=json|org|text|html][&fresh=1]=
+- =json= (default): the record, =application/json=.
+- =org=, =text=: the renderings, =text/org= and =text/plain=.
+- =html=: the reader view's =<article class="reader">= fragment, images through =/proxy= when the visitor's image proxy is on.
+- Errors are =libresearch= error documents: =400= (no or bad URL, unknown format), =403= (the reader is off, or a public instance without =reader.allow_public=), =404= (no adapter reads it), =502= (the site or its API failed), =504= (=reader.timeout_ms= passed).
+#+begin_src sh
+S=http://127.0.0.1:8087
+curl -fsS "$S/api/v1/read?url=https%3A%2F%2Farxiv.org%2Fabs%2F1706.03762" | yq -p json '.paper.authors'
+curl -fsS "$S/api/v1/read?url=https%3A%2F%2Farxiv.org%2Fabs%2F1706.03762&format=org" > ~/Documents/notes/00_inbox/attention.org
+#+end_src
+=/read= and =/api/v1/read= count against =rate_limit.query_per_minute=, like queries.
+
+* Emacs and cmacs
+The org rendering is meant for notes. This block is not part of any package: copy it into your own Emacs or cmacs configuration. =M-x libresearch-read-to-inbox= asks for a URL (the one at point by default) and opens the page as a new org file in your inbox; =M-x libresearch-read-org= shows it in a buffer without saving. =tests/test-emacs.c= byte-compiles this block exactly as published, with warnings as errors, and runs its commands against a fake =libresearch= (=tests/emacs/libresearch-read-test.el=).
+#+name: libresearch-read-el
+#+begin_src emacs-lisp
+;;; libresearch-read.el --- libresearch's reader into org -*- lexical-binding: t; -*-
+
+(require 'thingatpt)
+
+(defgroup libresearch-read nil
+  "Read pages with libresearch's reader into org."
+  :group 'applications)
+
+(defcustom libresearch-read-program "libresearch"
+  "The libresearch program."
+  :type 'string)
+
+(defcustom libresearch-read-server nil
+  "A libresearchd URL to read through (--server), or nil to read locally."
+  :type '(choice (const nil) string))
+
+(defcustom libresearch-read-inbox "~/Documents/notes/00_inbox/"
+  "Directory `libresearch-read-to-inbox' writes pages to."
+  :type 'directory)
+
+(defun libresearch-read--org (url)
+  "Return URL read by `libresearch read -f org' as a string.
+Signal an error when libresearch fails."
+  (with-temp-buffer
+    (let ((status (apply #'call-process libresearch-read-program nil (list t nil) nil
+                         (append (when libresearch-read-server
+                                   (list "--server" libresearch-read-server))
+                                 (list "read" "-f" "org" url)))))
+      (unless (eql status 0)
+        (error "libresearch read failed (exit %s) for %s" status url))
+      (buffer-string))))
+
+(defun libresearch-read--slug (org)
+  "A file name slug from the #+title of ORG."
+  (let ((title (if (string-match "^#\\+title: \\(.*\\)$" org) (match-string 1 org) "page")))
+    (let ((slug (downcase (replace-regexp-in-string "[^[:alnum:]]+" "_" title))))
+      (substring slug 0 (min 60 (length slug))))))
+
+(defun libresearch-read-org (url)
+  "Show URL through libresearch's reader in an org buffer."
+  (interactive (list (read-string "URL: " (thing-at-point 'url t))))
+  (let ((org (libresearch-read--org url)))
+    (with-current-buffer (get-buffer-create "*libresearch read*")
+      (erase-buffer)
+      (insert org)
+      (when (fboundp 'org-mode)
+        (org-mode))
+      (goto-char (point-min))
+      (pop-to-buffer (current-buffer)))))
+
+(defun libresearch-read-to-inbox (url)
+  "Read URL with libresearch's reader into a new org file in the inbox.
+Return the file's name."
+  (interactive (list (read-string "URL: " (thing-at-point 'url t))))
+  (let* ((org (libresearch-read--org url))
+         (file (expand-file-name (format "%s_%s.org" (format-time-string "%Y-%m-%d")
+                                         (libresearch-read--slug org))
+                                 libresearch-read-inbox)))
+    (make-directory (file-name-directory file) t)
+    (with-temp-file file
+      (insert org))
+    (when (called-interactively-p 'interactive)
+      (find-file file))
+    file))
+
+(provide 'libresearch-read)
+;;; libresearch-read.el ends here
+#+end_src
+
+* Configuration
+Every key, its default and what it does (see also [[file:config-reference.org][config-reference.org]]):
+| Key                            | Default                         | Meaning                                                                  |
+|--------------------------------+---------------------------------+--------------------------------------------------------------------------|
+| =reader.enabled=               | =true=                          | the whole reader                                                         |
+| =reader.adapters=              | all eight site adapters         | which site adapters run, in match order                                  |
+| =reader.sites=                 | =[]=                            | more sites, =ADAPTER=HOST[PATH]=                                         |
+| =reader.allow_public=          | =false=                         | read pages for visitors of a public instance                             |
+| =reader.max_pages=             | =5=                             | most result pages one query reads for =page_content=, most URLs per =read= |
+| =reader.timeout_ms=            | =15000=                         | deadline for one page, every request included                            |
+| =reader.cache_ttl=             | =86400=                         | seconds a record is cached (0: off)                                      |
+| =reader.max_blocks=            | =800=                           | most blocks kept per page                                                |
+| =reader.user_agent=            | libresearch's own               | the User-Agent the reader sends                                          |
+| =reader.mediawiki_hosts=       | Wikimedia projects, ArchWiki, Gentoo | MediaWiki sites, =HOST= or =HOST=/api.php=                          |
+| =reader.stackexchange_api=     | =https://api.stackexchange.com/2.3= | the API                                                              |
+| =reader.stackexchange_key=     | empty (secret)                  | raises the daily quota                                                   |
+| =reader.stackexchange_answers= | =5=                             | answers kept per question                                                |
+| =reader.github_api=            | =https://api.github.com=        | the API (GitHub Enterprise: its =/api/v3=)                               |
+| =reader.arxiv_api=             | =https://export.arxiv.org/api/query= | the API                                                             |
+| =reader.recipe_hosts=          | 24 recipe sites                 | sites the recipe adapter reads                                           |
+| =reader.reddit_comments=       | =50=                            | comments kept per thread                                                 |
+| =reader.reddit_depth=          | =3=                             | deepest reply level kept                                                 |
+| =reader.issue_comments=        | =50=                            | comments kept per issue                                                  |
+
+Your own sites (a self-hosted Forgejo and wiki, a favourite recipe blog), in =~/.config/libresearch/config.yaml=:
+#+begin_src yaml
+reader:
+  sites:
+    - forgejo=git.example.org
+    - gitlab=gitlab.example.com
+    - mediawiki=wiki.example.org/w/api.php
+    - recipe=carnivore-recipes.example
+  stackexchange_key: "your-key"   # optional
+  max_pages: 8
+#+end_src
+
+** Caching and the personal index
+A record is cached under its adapter and URL (namespace =reader= of the response cache) for =reader.cache_ttl= seconds; =fresh= skips it. Every record read is also announced with the context's =page-read= signal as text (=lrs_reader_render_text()=), so with the index module's =auto_save= the personal index keeps it, searchable like any fetched page.
+
+* Security and limits
+- Every request goes through the SSRF guard ([[file:security.org][security.org]]): result URLs, API URLs built from them, redirects. Loopback and private addresses are refused unless =safe_fetch.allow_private= (never on a public instance).
+- One deadline per page (=reader.timeout_ms=), and per request =safe_fetch.timeout_ms= and =safe_fetch.max_bytes=.
+- A query reads at most =reader.max_pages= pages, and only when it names =page_content= (or uses =read=); its time limit grows by one =reader.timeout_ms=, decided by configuration, never by the query.
+- Confidential searches read nothing, show no Reader links, and =read= refuses in a query that touched a confidential engine.
+- Public instances: off unless =reader.allow_public=; then rate limited with queries.
+- The record holds no markup; renderers escape every string; the reader view runs nothing from the site and loads images through =/proxy=.
+- Licences: Wikipedia, Stack Exchange and MDN content is CC BY-SA. The record carries =license= and =attribution=, and every rendering ends with them and a link to the original. Keep them when you quote.
+
+* Writing a new adapter
+An adapter is a =LrsReaderAdapter= in =src/reader/= (contract in =src/reader/lrs-reader-private.h=): an id, a description, =match()= and =start()=.
+#+begin_src c
+/* lrs-reader-example.c - pages of docs.example.org through its JSON API */
+
+#include "lrs-error.h"
+#include "reader/lrs-reader-private.h"
+#include "config/lrs-config.h"
+
+static gboolean
+example_match(
+	LrsConfig  *config,
+	GUri       *uri
+){
+	/* offline and cheap: the host, and a path that is a document */
+	return (g_strcmp0(g_uri_get_host(uri), "docs.example.org") == 0 ||
+	        lrs_reader_site_match(config, "example", g_uri_get_host(uri), NULL)) &&
+	       g_str_has_prefix(g_uri_get_path(uri), "/doc/");
+}
+
+static void
+on_json(
+	LrsReaderJob  *job,
+	GBytes        *body,
+	const gchar   *content_type,
+	const gchar   *final_url,
+	const GError  *error
+){
+	g_autoptr(GError) parse_error = NULL;
+	g_autoptr(JsonNode) root = NULL;
+	g_autoptr(JsonArray) blocks = json_array_new();
+	JsonObject *page;
+
+	(void)content_type;
+	(void)final_url;
+	if (body == NULL) {
+		lrs_reader_job_fail_fetch(job, "the document", error);
+		return;
+	}
+	root = lrs_reader_parse_json(body, &parse_error);
+	if (root == NULL || !JSON_NODE_HOLDS_OBJECT(root)) {
+		lrs_reader_job_fail(job, LRS_ERROR_PARSE, "example: not a document");
+		return;
+	}
+	/* the record: shared members, then the body as blocks */
+	page = lrs_reader_page_new("article", job->adapter->id, "Example Docs", job->url);
+	lrs_reader_set_string(page, "title", lrs_reader_json_string(json_node_get_object(root), "title"));
+	lrs_reader_blocks_from_html(blocks, lrs_reader_json_string(json_node_get_object(root), "html"), -1,
+	                            job->url, NULL);
+	lrs_reader_page_set_body(page, blocks, (guint)lrs_config_get_int(job->config, "reader.max_blocks"));
+	lrs_reader_job_return(job, page);
+}
+
+static void
+example_start(
+	LrsReaderJob  *job
+){
+	g_autofree gchar *url = g_strconcat(job->url, ".json", NULL);
+
+	/* through the SSRF guard, under the job's deadline */
+	lrs_reader_job_fetch(job, url, "application/json", on_json);
+}
+
+const LrsReaderAdapter lrs_reader_adapter_example = {
+	"example",
+	"Example Docs through their JSON API",
+	example_match,
+	example_start,
+};
+#+end_src
+Then:
+1. declare it in =lrs-reader-private.h= and add it to =adapters[]= in =lrs-reader.c= (match order matters: specific before general);
+2. add its id to the default of =reader.adapters= in =src/config/lrs-config.c= and run =make generate=;
+3. add a fixture under =tests/fixtures/reader/= and a case in =tests/test-reader.c= that serves it from the mock server and checks a golden record (=LRS_UPDATE_GOLDEN=1=);
+4. document it in the tables above, in the same commit.
+
+Helpers: =lrs_reader_blocks_from_html()= (the sanitizer, with classes to skip), =lrs_reader_blocks_from_markdown()=, =lrs_reader_parse_html()=, =lrs_reader_find_json_ld()= (schema.org data), =lrs_reader_json_ld_text()=, =lrs_reader_iso_duration_text()=, =lrs_reader_epoch_to_iso()=, =lrs_reader_origin()=. Use =lrs_reader_job_fetch()= for every request; never send from an adapter by other means.
+
+* Troubleshooting
+=page_content= is NULL:
+1. Does the query name =page_content=? A plain =search "x"= never reads pages.
+2. Did you test it with =!= NULL=? Use =is_not_null(page_content)=.
+3. Is the row's site one a site adapter knows (=lrs_reader_match()=; the /Reader/ link on the results page shows it)? The generic adapter does not read search rows.
+4. Is the row among the first =reader.max_pages= readable rows?
+5. Was the search confidential (the =/query= meta line says /confidential/)? Then nothing is read.
+6. Look at the warnings: under the table on =/query=, =! warning:= lines from =libresearch query=, =warnings= in the JSON document. They name the page and why it failed (an HTTP error, Reddit refusing, =reader.timeout_ms=).
+7. Is it a public instance? Set =reader.allow_public=.
+
+Other problems:
+- /Reddit always fails/: Reddit blocks the address. Nothing in libresearch fixes that; the rest of the query still works.
+- /Stack Exchange fails after a while/: the daily quota is used up; set =reader.stackexchange_key=.
+- /A recipe site shows an article/: the page has no schema.org Recipe data (or hides it behind a script).
+- /Pages are stale/: =fresh: TRUE=, =--fresh=, =&fresh=1=, or lower =reader.cache_ttl=.

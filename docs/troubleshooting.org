@@ -3,8 +3,8 @@
 #+authors: Zach Podbielniak
 #+categories: libresearch documentation
 #+created: 2026-10-28T00:00:00-04:00
-#+updated: 2026-11-04T00:00:00-05:00
-#+version: 0.9.0
+#+updated: 2026-12-08T00:00:00-05:00
+#+version: 0.10.0
 
 * Start here
 #+begin_src sh
@@ -50,6 +50,13 @@ Edited script plugins need a restart (reload cannot replace already-registered c
 
 ** Research mode
 See [[file:research.org::*Troubleshooting][research.org: Troubleshooting]]. In short: "unknown command 'research'" means the module is not active (=libresearch modules=); "the model answered with no text" means raise =modules.research.max_tokens=; a time-limit error means raise =modules.research.timeout= or use a faster model.
+
+* The reader and page_content
+- /=page_content= is NULL/: the query must name the column (a plain =search "x"= never reads pages), only rows a site adapter knows are read (the /Reader/ link on the results page shows which), at most =reader.max_pages=, never for a confidential search; test with =is_not_null(page_content)=, not =!= NULL=. The run's warnings say why a page failed. Full checklist: [[file:reader.org::*Troubleshooting][reader.org]].
+- /Reddit always fails/: Reddit refuses the address (403/429); the reader already retries once on =old.reddit.com=.
+- /Stack Exchange stopped working/: the 300 requests/day quota; set =reader.stackexchange_key=.
+- /=403= from =/read=/: =reader.enabled: false=, or a public instance without =reader.allow_public=.
+- /stale pages/: =--fresh=, =&fresh=1=, =fresh: TRUE=, or lower =reader.cache_ttl=.
 
 * Web server
 | Symptom                                | Check                                                         |

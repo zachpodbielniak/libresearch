@@ -54,6 +54,7 @@ lrs_lql_result_new(void)
 
 	self->ref_count = 1;
 	self->responses = g_ptr_array_new_with_free_func((GDestroyNotify)lrs_search_response_unref);
+	self->warnings = g_ptr_array_new_with_free_func(g_free);
 	return self;
 }
 
@@ -86,6 +87,7 @@ lrs_lql_result_unref(
 		return;
 	g_clear_pointer(&self->table, lql_table_unref);
 	g_ptr_array_unref(self->responses);
+	g_clear_pointer(&self->warnings, g_ptr_array_unref);
 	g_free(self->explain);
 	g_free(self);
 }
@@ -125,6 +127,7 @@ typedef struct
 	LrsQuery   *base;          /* nullable: defaults for every search */
 	LrsLens    *lens;          /* nullable: the context's lens */
 	GPtrArray  *responses;     /* LrsSearchResponse */
+	GPtrArray  *warnings;      /* gchar*: lrs_lql_executor_add_warning() */
 	gboolean    confidential;
 } RunState;
 
@@ -137,6 +140,7 @@ run_state_free(
 	g_clear_pointer(&run->base, lrs_query_unref);
 	g_clear_object(&run->lens);
 	g_ptr_array_unref(run->responses);
+	g_ptr_array_unref(run->warnings);
 	g_free(run);
 }
 
@@ -154,6 +158,7 @@ run_state_get(
 	if (run == NULL) {
 		run = g_new0(RunState, 1);
 		run->responses = g_ptr_array_new_with_free_func((GDestroyNotify)lrs_search_response_unref);
+		run->warnings = g_ptr_array_new_with_free_func(g_free);
 		g_object_set_data_full(G_OBJECT(executor), RUN_DATA_KEY, run, run_state_free);
 	}
 	return run;
@@ -178,6 +183,29 @@ lrs_lql_executor_is_confidential(
 	g_return_val_if_fail(executor == NULL || LQL_IS_EXECUTOR(executor), FALSE);
 	run = executor != NULL ? g_object_get_data(G_OBJECT(executor), RUN_DATA_KEY) : NULL;
 	return run != NULL && run->confidential;
+}
+
+/**
+ * lrs_lql_executor_add_warning:
+ * @executor: (nullable): the executor running a query
+ * @warning: what failed without stopping the run
+ *
+ * Adds a line to the run's warnings (#LrsLqlResult's @warnings): shown
+ * under the /query table, as "! warning:" lines by the CLI and in the
+ * JSON document's "warnings".
+ */
+void
+lrs_lql_executor_add_warning(
+	LqlExecutor  *executor,
+	const gchar  *warning
+){
+	RunState *run = run_state_get(executor);
+
+	g_return_if_fail(warning != NULL);
+	if (run == NULL)
+		return;
+	if (run->warnings->len < 50)
+		g_ptr_array_add(run->warnings, g_strdup(warning));
 }
 
 /**
@@ -616,6 +644,182 @@ request_constraints(
 }
 
 /* ------------------------------------------------------------------------ */
+/* page_content: reading result pages on demand                             */
+/* ------------------------------------------------------------------------ */
+
+/*
+ * A source whose rows carry a "url" (search, personal_index) calls
+ * lrs_lql_read_pages_async() with its table before returning it. Nothing
+ * happens unless the query names page_content (LQL's column demand), the
+ * reader may run here and the run is not confidential; then the first
+ * reader.max_pages rows a site adapter knows are read in parallel and
+ * their page_content filled. A page that cannot be read stays NULL and
+ * becomes one of the run's warnings.
+ */
+
+typedef struct
+{
+	LqlTable      *table;
+	LqlExecutor   *executor;   /* nullable, borrowed: outlives the fetch */
+	guint          pending;
+} ReadPages;
+
+typedef struct
+{
+	GTask      *task;
+	LqlRecord  *row;
+	gchar      *url;
+} ReadSlot;
+
+static void
+read_pages_free(
+	gpointer  data
+){
+	ReadPages *r = data;
+
+	lql_table_unref(r->table);
+	g_free(r);
+}
+
+static gboolean
+pages_wanted(
+	LrsContext       *context,
+	LqlFetchRequest  *request
+){
+	LrsConfig *config = lrs_context_get_config(context);
+
+	if (!lql_fetch_request_references_column(request, LRS_LQL_PAGE_CONTENT))
+		return FALSE;
+	if (!lrs_config_get_bool(config, "reader.enabled"))
+		return FALSE;
+	return !lrs_config_get_bool(config, "server.public") || lrs_config_get_bool(config, "reader.allow_public");
+}
+
+static void
+on_page_read(
+	GObject       *source,
+	GAsyncResult  *result,
+	gpointer       user_data
+){
+	ReadSlot *slot = user_data;
+	GTask *task = slot->task;
+	ReadPages *r = g_task_get_task_data(task);
+	g_autoptr(GError) error = NULL;
+	g_autoptr(JsonNode) page = lrs_reader_read_finish(LRS_CONTEXT(source), result, &error);
+
+	if (page != NULL) {
+		lql_record_take(slot->row, LRS_LQL_PAGE_CONTENT, lrs_lql_value_from_json(page, LQL_VALUE_TYPE_ANY));
+	} else if (!g_error_matches(error, G_IO_ERROR, G_IO_ERROR_CANCELLED)) {
+		g_autofree gchar *warning = g_strdup_printf("page_content: %s: %s", slot->url, error->message);
+
+		lrs_lql_executor_add_warning(r->executor, warning);
+	}
+	lql_record_unref(slot->row);
+	g_free(slot->url);
+	g_free(slot);
+	if (--r->pending == 0)
+		g_task_return_pointer(task, lql_table_ref(r->table), (GDestroyNotify)lql_table_unref);
+	g_object_unref(task);
+}
+
+/**
+ * lrs_lql_read_pages_async:
+ * @context: the context
+ * @request: the fetch the rows answer
+ * @table: rows with "url" and page_content columns; they are filled in place
+ * @cancellable: (nullable): a #GCancellable
+ * @callback: completion callback
+ * @user_data: data for @callback
+ *
+ * Fills page_content for the first reader.max_pages rows a site adapter
+ * reads, when @request's query names page_content (see the top of this
+ * section). Sources of result rows call it before returning their table.
+ */
+void
+lrs_lql_read_pages_async(
+	LrsContext           *context,
+	LqlFetchRequest      *request,
+	LqlTable             *table,
+	GCancellable         *cancellable,
+	GAsyncReadyCallback   callback,
+	gpointer              user_data
+){
+	LrsConfig *config = lrs_context_get_config(context);
+	g_autoptr(GTask) task = g_task_new(context, cancellable, callback, user_data);
+	ReadPages *r = g_new0(ReadPages, 1);
+	guint max = (guint)lrs_config_get_int(config, "reader.max_pages");
+	guint started = 0;
+	guint i;
+
+	g_task_set_source_tag(task, lrs_lql_read_pages_async);
+	r->table = lql_table_ref(table);
+	r->executor = lql_fetch_request_get_executor(request);
+	g_task_set_task_data(task, r, read_pages_free);
+
+	/* the rows to read; none when the query does not want them or the
+	 * rows came from a confidential engine */
+	r->pending = 1;
+	if (pages_wanted(context, request) && !lrs_lql_executor_is_confidential(r->executor)) {
+		for (i = 0; i < lql_table_get_n_rows(table) && started < max; i++) {
+			LqlRecord *row = lql_table_get_row(table, i);
+			LqlValue *url = lql_record_get(row, "url");
+			ReadSlot *slot;
+
+			if (url == NULL || lql_value_get_value_type(url) != LQL_VALUE_TYPE_STRING ||
+			    !lrs_reader_can_read(config, lql_value_get_string(url)))
+				continue;
+			slot = g_new0(ReadSlot, 1);
+			slot->task = g_object_ref(task);
+			slot->row = lql_record_ref(row);
+			slot->url = g_strdup(lql_value_get_string(url));
+			r->pending++;
+			started++;
+			lrs_reader_read_async(context, slot->url, LRS_READER_FLAG_NONE, cancellable, on_page_read, slot);
+		}
+	}
+	/* the reference the loop held */
+	if (--r->pending == 0)
+		g_task_return_pointer(task, lql_table_ref(table), (GDestroyNotify)lql_table_unref);
+}
+
+/**
+ * lrs_lql_read_pages_finish:
+ * @result: the #GAsyncResult
+ * @error: return location for a #GError
+ *
+ * Returns: (transfer full) (nullable): the table, page_content filled
+ */
+LqlTable *
+lrs_lql_read_pages_finish(
+	GAsyncResult  *result,
+	GError       **error
+){
+	return g_task_propagate_pointer(G_TASK(result), error);
+}
+
+/**
+ * lrs_lql_read_pages_extra_time_ms:
+ * @context: the context
+ * @request: the fetch about to start
+ *
+ * What a source that calls lrs_lql_read_pages_async() asks the run's time
+ * limit to grow by: one reader.timeout_ms (pages are read in parallel)
+ * when the query names page_content, else nothing. From configuration
+ * only, as LQL requires.
+ *
+ * Returns: the extra milliseconds
+ */
+gint64
+lrs_lql_read_pages_extra_time_ms(
+	LrsContext       *context,
+	LqlFetchRequest  *request
+){
+	if (!pages_wanted(context, request))
+		return 0;
+	return lrs_config_get_int(lrs_context_get_config(context), "reader.timeout_ms");
+}
+
+/* ------------------------------------------------------------------------ */
 /* The search source                                                        */
 /* ------------------------------------------------------------------------ */
 
@@ -668,6 +872,10 @@ static const struct
 	{ "thumbnail", LQL_VALUE_TYPE_STRING, "a thumbnail URL" },
 	{ "relevance", LQL_VALUE_TYPE_DOUBLE, "the decide module's relevance, 0 to 1; NULL when not scored" },
 	{ "extra", LQL_VALUE_TYPE_RECORD, "engine-specific fields (stars, language, forks, ...)" },
+	{ LRS_LQL_PAGE_CONTENT, LQL_VALUE_TYPE_RECORD,
+	  "the page read by a site adapter (Wikipedia, Stack Overflow, recipes, ...): kind, title, summary, "
+	  "facts, sections and per-kind members; read only when the query names this column, for the first "
+	  "reader.max_pages rows a site adapter knows; NULL otherwise" },
 };
 
 static const gchar *
@@ -1107,13 +1315,46 @@ lrs_lql_search_row(
 	for (l = keys; l != NULL; l = l->next)
 		lql_record_take(extra, l->data, infer_extra(g_hash_table_lookup(result->extra, l->data)));
 	lql_record_take(row, "extra", lql_value_new_record(extra));
+	lql_record_take(row, LRS_LQL_PAGE_CONTENT, lql_value_new_null());
 	return row;
 }
 
 typedef struct
 {
-	RunState  *run;   /* borrowed: owned by the executor, which outlives the fetch */
+	RunState         *run;       /* borrowed: owned by the executor, which outlives the fetch */
+	LrsContext       *context;   /* borrowed */
+	LqlFetchRequest  *request;
 } FetchData;
+
+static void
+fetch_data_free(
+	gpointer  data
+){
+	FetchData *d = data;
+
+	if (d->request != NULL)
+		lql_fetch_request_unref(d->request);
+	g_free(d);
+}
+
+static void
+on_pages_read(
+	GObject       *source,
+	GAsyncResult  *result,
+	gpointer       user_data
+){
+	g_autoptr(GTask) task = user_data;
+	g_autoptr(GError) error = NULL;
+	LqlTable *table;
+
+	(void)source;
+	table = lrs_lql_read_pages_finish(result, &error);
+	if (table == NULL) {
+		g_task_return_error(task, g_steal_pointer(&error));
+		return;
+	}
+	g_task_return_pointer(task, table, (GDestroyNotify)lql_table_unref);
+}
 
 static void
 on_search_done(
@@ -1126,6 +1367,7 @@ on_search_done(
 	g_autoptr(GError) error = NULL;
 	g_autoptr(LrsSearchResponse) response = NULL;
 	g_autoptr(LqlTable) table = NULL;
+	GCancellable *cancellable;
 	guint i;
 
 	response = lrs_search_service_search_finish(LRS_SEARCH_SERVICE(object), result, &error);
@@ -1148,7 +1390,13 @@ on_search_done(
 	table = lrs_lql_search_table_new();
 	for (i = 0; i < response->results->len; i++)
 		lql_table_take_row(table, lrs_lql_search_row(g_ptr_array_index(response->results, i)));
-	g_task_return_pointer(task, g_steal_pointer(&table), (GDestroyNotify)lql_table_unref);
+	/* page_content, when the query names it; never for confidential rows */
+	if (response->query->confidential) {
+		g_task_return_pointer(task, g_steal_pointer(&table), (GDestroyNotify)lql_table_unref);
+		return;
+	}
+	cancellable = g_task_get_cancellable(task);
+	lrs_lql_read_pages_async(data->context, data->request, table, cancellable, on_pages_read, g_steal_pointer(&task));
 }
 
 static void
@@ -1167,8 +1415,10 @@ search_source_fetch_async(
 	FetchData *data = g_new0(FetchData, 1);
 
 	g_task_set_source_tag(task, search_source_fetch_async);
-	g_task_set_task_data(task, data, g_free);
+	g_task_set_task_data(task, data, fetch_data_free);
 	data->run = run_state_get(lql_fetch_request_get_executor(request));
+	data->context = self->context;
+	data->request = lql_fetch_request_ref(request);
 	query = build_query(request, data->run != NULL ? data->run->base : NULL, &error);
 	if (query == NULL) {
 		g_task_return_error(task, g_steal_pointer(&error));
@@ -1177,6 +1427,15 @@ search_source_fetch_async(
 	service = lrs_search_service_new(self->context);
 	lrs_search_service_search_async(service, query, data->run != NULL ? data->run->lens : NULL, cancellable,
 	                                on_search_done, g_steal_pointer(&task));
+}
+
+/* Reading result pages adds one reader deadline, when the query wants them. */
+static gint64
+search_source_get_extra_time_ms(
+	LqlSource        *source,
+	LqlFetchRequest  *request
+){
+	return lrs_lql_read_pages_extra_time_ms(LRS_LQL_SEARCH_SOURCE(source)->context, request);
 }
 
 static LqlTable *
@@ -1200,6 +1459,7 @@ lrs_lql_search_source_iface_init(LqlSourceInterface *iface)
 	iface->explain = search_source_explain;
 	iface->fetch_async = search_source_fetch_async;
 	iface->fetch_finish = search_source_fetch_finish;
+	iface->get_extra_time_ms = search_source_get_extra_time_ms;
 }
 
 /* ------------------------------------------------------------------------ */
@@ -1296,7 +1556,7 @@ register_predicates(
  *
  * Builds the LQL environment of @context: the built-in functions and
  * commands, the constants WEB, IMAGES, VIDEOS, NEWS and CODE, the `search`
- * source command, the search predicate functions (site, filetype, intitle,
+ * and `read` source commands, the search predicate functions (site, filetype, intitle,
  * inurl, intext, phrase), the functions and sources active modules
  * contribute, and the limits of the lql configuration section.
  *
@@ -1338,6 +1598,13 @@ lrs_lql_environment_new(
 	g_object_unref(search);
 	register_predicates(environment);
 
+	/* read "url": the reader as a source */
+	{
+		g_autoptr(LqlSource) read = lrs_lql_read_source_new(context);
+
+		(void)lql_environment_register_source_command(environment, LRS_LQL_READ_COMMAND, read, NULL);
+	}
+
 	/* what modules contribute: functions, and sources for "fetch NAME" */
 	providers = lrs_module_manager_get_implementors(lrs_context_get_modules(context), LQL_TYPE_FUNCTION_PROVIDER);
 	for (i = 0; i < providers->len; i++) {
@@ -1369,6 +1636,7 @@ lrs_lql_environment_new(
 	lql_environment_set_limit(environment, LQL_LIMIT_MAX_STAGES, lrs_config_get_int(config, "lql.max_stages"));
 	lql_environment_set_limit(environment, LQL_LIMIT_MAX_ROWS, lrs_config_get_int(config, "lql.max_rows"));
 	lql_environment_set_limit(environment, LQL_LIMIT_TIMEOUT_MS, lrs_config_get_int(config, "lql.timeout_ms"));
+	lql_environment_set_limit(environment, LQL_LIMIT_MAX_BYTES, lrs_config_get_int(config, "lql.max_bytes"));
 	return environment;
 }
 
@@ -1694,6 +1962,8 @@ on_executed(
 		for (i = 0; i < run->responses->len; i++)
 			g_ptr_array_add(out->responses, lrs_search_response_ref(g_ptr_array_index(run->responses, i)));
 		out->confidential = run->confidential;
+		for (i = 0; i < run->warnings->len; i++)
+			g_ptr_array_add(out->warnings, g_strdup(g_ptr_array_index(run->warnings, i)));
 	}
 	g_task_return_pointer(task, g_steal_pointer(&out), (GDestroyNotify)lrs_lql_result_unref);
 }

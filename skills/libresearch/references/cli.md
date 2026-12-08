@@ -33,13 +33,15 @@ libresearch research [-d|--deep] [-P N] [-f text|markdown|org|json|yaml] QUESTIO
                                           # research module: cited answer from the pages read; search options
                                           # shape its searches; exit 4 = module not loaded/active (research.md)
 libresearch fetch [-m MAXCHARS] [--archive|--archive-only] URL   # readable text (SSRF-guarded); --archive: Wayback copy if dead
+libresearch read [-f org|text] [--json|--yaml] [--fresh] URL   # the reader: Wikipedia, Stack Overflow, recipes, forges,
+                                          # arXiv, man7, MDN, Reddit (any page via the generic adapter); see reader.md
 libresearch infobox QUERY...              # instant answers only
 libresearch engines [-C category]         # ids, state, categories, why disabled
 libresearch bangs                         # !shortcuts
 libresearch modules                       # loaded modules + errors (exit 4 on errors)
 libresearch health                        # engine health (meaningful with --server)
 libresearch config check|dump|defaults|reference|paths
-libresearch schema search|fetch|engines|bangs   # JSON Schema of each document
+libresearch schema search|fetch|engines|bangs|page   # JSON Schema of each document (page: the reader's record)
 ```
 
 Categories: `web` (default), `images`, `videos`, `news`, `code`.

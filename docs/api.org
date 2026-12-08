@@ -3,8 +3,8 @@
 #+authors: Zach Podbielniak
 #+categories: libresearch documentation
 #+created: 2026-10-28T00:00:00-04:00
-#+updated: 2026-11-20T00:00:00-05:00
-#+version: 0.9.6
+#+updated: 2026-12-08T00:00:00-05:00
+#+version: 0.10.0
 
 * Overview
 =libresearchd= serves a versioned REST API under =/api/v1=, a SearXNG-compatible endpoint at =/search?format=json=, and the HTML interface. The machine-readable description is =GET /api/v1/openapi.yaml= (OpenAPI 3.1).
@@ -136,6 +136,7 @@ The document (=libresearch.query/1=):
   "engines": [{"id": "bing", "name": "Bing", "state": "ok", "http_status": 200, "results": 10,
                "elapsed_ms": 492, "cached": false, "message": null}],
   "confidential": false,
+  "warnings": [],
   "explain": null,
   "elapsed_ms": 512
 }
@@ -148,6 +149,7 @@ The document (=libresearch.query/1=):
 | =rows=         | one object per row, members in column order; NULL is =null=, Timestamps ISO 8601 strings, Durations LQL literals (="1h30m"=), Arrays and Records JSON |
 | =engines=      | the engine statuses (as in =libresearch.search/1=) of every search the query ran              |
 | =confidential= | =true= when any search touched a confidential engine; model functions refused to run then    |
+| =warnings=     | what failed without stopping the run, one line each: a =page_content= page or a =read= URL that could not be read |
 | =explain=      | the plan as text with =explain=1=, else =null=                                               |
 | =elapsed_ms=   | the query's wall time                                                                        |
 =jsonl= prints one row object per line, =csv= a header row and the rows (NULL empty, Arrays and Records as LQL text), =plain= an aligned table (or the plan, or =(no rows)=), =yaml= the document, and =rss= an RSS 2.0 channel with one item per row (=application/rss+xml=; the channel links to the =/query= page; the row-to-item mapping is in [[file:saved-queries.org][saved-queries.org]]). To monitor a query over time, save it: a saved query's feed remembers when each row first appeared.
@@ -224,6 +226,21 @@ The readable text of a page, SSRF-guarded (=libresearch.fetch/1=):
 #+begin_src sh
 curl -fsS "$S/api/v1/fetch?url=https%3A%2F%2Fexample.org%2Fgone&archive=fallback" | jq '{archive_url, archived_at}'
 #+end_src
+
+** GET /api/v1/read?url=&format=&fresh=
+A page through the [[file:reader.org][reader]]: a site adapter (Wikipedia and other MediaWiki sites, Stack Exchange, GitHub/GitLab/Forgejo, arXiv, man7.org, MDN, Reddit, recipe sites) or, for any other page, the generic one.
+| Parameter | Values                         | Meaning                                                                 |
+|-----------+--------------------------------+-------------------------------------------------------------------------|
+| =url=     | an http(s) URL (required)      | the page                                                                |
+| =format=  | =json= (default), =org=, =text=, =html= | the record (=libresearch.page/1=, =libresearch schema page=), an org document, plain text, or the reader view's =<article class="reader">= fragment |
+| =fresh=   | =1=, =true=                    | skip the cached record (=reader.cache_ttl=)                             |
+#+begin_src sh
+S=http://127.0.0.1:8087
+curl -fsS "$S/api/v1/read?url=https%3A%2F%2Fen.wikipedia.org%2Fwiki%2FTallow" | yq -p json '{"kind": .kind, "title": .title, "license": .license}'
+curl -fsS "$S/api/v1/read?url=https%3A%2F%2Fstackoverflow.com%2Fquestions%2F1642028&format=org" > so.org
+curl -fsS "$S/api/v1/read?url=https%3A%2F%2Farxiv.org%2Fabs%2F1706.03762" | yq -p json '.paper.authors'
+#+end_src
+Errors use the error document: =400 invalid_argument= (no =url=, an unknown =format=), and from the read: =400= (not an http(s) URL), =403= (=reader.enabled: false=, or a public instance without =reader.allow_public=), =404= (no adapter reads the page), =502= (the site or its API failed; Reddit often refuses automated clients), =504= (=reader.timeout_ms= passed). Counted against =rate_limit.query_per_minute=. The page =/read?url=...= shows the same record as the reader view.
 
 ** GET /api/v1/autocomplete?q=
 OpenSearch suggestions: =["query", ["suggestion", …]]= from =search.autocomplete=.

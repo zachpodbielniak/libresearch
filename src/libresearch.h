@@ -41,6 +41,7 @@
 #include "infobox/lrs-calculator.h"
 #include "infobox/lrs-infobox-builtin.h"
 #include "extract/lrs-extractor.h"
+#include "reader/lrs-reader.h"
 #include "module/lrs-module.h"
 #include "module/lrs-module-manager.h"
 #include "module/lrs-script-loader.h"
@@ -50,6 +51,7 @@
 #include "core/lrs-serialize.h"
 #include "lql/lrs-lql.h"
 #include "lql/lrs-lql-research.h"
+#include "lql/lrs-lql-read.h"
 #include "core/lrs-saved.h"
 
 #undef LRS_INSIDE

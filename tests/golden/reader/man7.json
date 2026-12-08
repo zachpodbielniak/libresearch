@@ -1,0 +1,45 @@
+{
+  "schema" : "libresearch.page/1",
+  "kind" : "manpage",
+  "adapter" : "man7",
+  "site" : "man7.org",
+  "url" : "http://mock/linux/man-pages/man2/open.2.html",
+  "title" : "open(2)",
+  "lang" : null,
+  "summary" : "open, openat, creat - open and possibly create a file",
+  "author" : null,
+  "published" : null,
+  "updated" : null,
+  "license" : null,
+  "attribution" : "The Linux man-pages project",
+  "image" : null,
+  "facts" : {
+    "page" : "open(2)",
+    "section" : "2"
+  },
+  "sections" : [
+    {
+      "heading" : "NAME",
+      "level" : 2,
+      "blocks" : [
+        {
+          "type" : "code",
+          "lang" : null,
+          "text" : "       open, openat, creat - open and possibly create a file"
+        }
+      ]
+    },
+    {
+      "heading" : "SYNOPSIS",
+      "level" : 2,
+      "blocks" : [
+        {
+          "type" : "code",
+          "lang" : null,
+          "text" : "       #include <fcntl.h>\n\n       int open(const char *pathname, int flags);"
+        }
+      ]
+    }
+  ],
+  "truncated" : false
+}

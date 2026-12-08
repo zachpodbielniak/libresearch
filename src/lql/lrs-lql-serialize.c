@@ -18,6 +18,7 @@
  *                 Durations as "1h30m", Arrays and Records as JSON
  *   engines       the engine statuses of every search the query ran
  *   confidential  whether a search touched a confidential engine
+ *   warnings      what failed without stopping the run (unread pages)
  *   explain       the plan when asked for, else null
  *   elapsed_ms    wall time
  *
@@ -145,6 +146,8 @@ project_table(
 		}
 		lql_table_take_row(out, projected);
 	}
+	/* a chart (the chart command) still applies to the projected rows */
+	lql_table_copy_presentation(out, table);
 	return out;
 }
 
@@ -235,6 +238,11 @@ lrs_lql_result_to_json(
 	json_builder_end_array(b);
 	json_builder_set_member_name(b, "confidential");
 	json_builder_add_boolean_value(b, self->confidential);
+	json_builder_set_member_name(b, "warnings");
+	json_builder_begin_array(b);
+	for (i = 0; self->warnings != NULL && i < self->warnings->len; i++)
+		json_builder_add_string_value(b, g_ptr_array_index(self->warnings, i));
+	json_builder_end_array(b);
 	json_builder_set_member_name(b, "explain");
 	if (self->explain != NULL)
 		json_builder_add_string_value(b, self->explain);
@@ -248,6 +256,26 @@ lrs_lql_result_to_json(
 
 /* A JSON value back to an LQL value of the column's @type; Timestamps and
  * Durations come back from their text forms. */
+static LqlValue *value_from_json(JsonNode *node, LqlValueType type);
+
+/**
+ * lrs_lql_value_from_json:
+ * @node: (nullable): a JSON value
+ * @type: the type wanted for scalars (%LQL_VALUE_TYPE_ANY to infer);
+ *   Timestamps come from ISO 8601 text
+ *
+ * Objects become Records (members in order), arrays Arrays.
+ *
+ * Returns: (transfer full): the value; NULL for a JSON null
+ */
+LqlValue *
+lrs_lql_value_from_json(
+	JsonNode      *node,
+	LqlValueType   type
+){
+	return value_from_json(node, type);
+}
+
 static LqlValue *
 value_from_json(
 	JsonNode      *node,
@@ -370,6 +398,17 @@ lrs_lql_result_from_json(
 		self->explain = g_strdup(json_object_get_string_member(root, "explain"));
 	self->confidential = json_object_get_boolean_member_with_default(root, "confidential", FALSE);
 	self->elapsed_ms = json_object_get_int_member_with_default(root, "elapsed_ms", 0);
+	if (json_object_has_member(root, "warnings") && JSON_NODE_HOLDS_ARRAY(json_object_get_member(root, "warnings"))) {
+		JsonArray *warnings = json_object_get_array_member(root, "warnings");
+		guint w;
+
+		for (w = 0; w < json_array_get_length(warnings); w++) {
+			JsonNode *item = json_array_get_element(warnings, w);
+
+			if (JSON_NODE_HOLDS_VALUE(item) && json_node_get_value_type(item) == G_TYPE_STRING)
+				g_ptr_array_add(self->warnings, g_strdup(json_node_get_string(item)));
+		}
+	}
 	return g_steal_pointer(&self);
 }
 

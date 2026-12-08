@@ -120,6 +120,7 @@ CFLAGS_YAML_GLIB := -I$(YAML_GLIB_DIR)/src
 CFLAGS_HTMX_GLIB := -I$(HTMX_GLIB_DIR)/src -I$(HTMX_GLIB_DIR)/build/$(BUILD_TYPE)
 CFLAGS_CRISPY    := -I$(CRISPY_DIR)/src -I$(CRISPY_DIR)/build/$(BUILD_TYPE)
 CFLAGS_LQL       := -I$(LQL_DIR)/src -I$(LQL_OUT)/include
+CFLAGS_LQL_CHART := -I$(LQL_DIR)/tools/common
 
 # ---------------------------------------------------------------------------
 # Optional AI modules (AI=1): ai (summaries, chat) and decide (relevance)

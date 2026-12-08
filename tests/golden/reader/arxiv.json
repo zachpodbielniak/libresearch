@@ -1,0 +1,51 @@
+{
+  "schema" : "libresearch.page/1",
+  "kind" : "paper",
+  "adapter" : "arxiv",
+  "site" : "arXiv",
+  "url" : "https://arxiv.org/abs/1706.03762",
+  "title" : "Attention Is All You Need",
+  "lang" : null,
+  "summary" : "The dominant sequence transduction models are based on recurrent networks. We propose the Transformer.",
+  "author" : "Ashish Vaswani, Noam Shazeer",
+  "published" : "2017-06-12T17:57:34Z",
+  "updated" : "2023-08-02T00:41:18Z",
+  "license" : null,
+  "attribution" : "Ashish Vaswani, Noam Shazeer",
+  "image" : null,
+  "facts" : {
+    "arxiv_id" : "1706.03762",
+    "categories" : "cs.CL, cs.LG",
+    "comment" : "15 pages, 5 figures"
+  },
+  "sections" : [
+    {
+      "heading" : "Abstract",
+      "level" : 2,
+      "blocks" : [
+        {
+          "type" : "paragraph",
+          "text" : "The dominant sequence transduction models are based on recurrent networks. We propose the Transformer."
+        }
+      ]
+    }
+  ],
+  "truncated" : false,
+  "paper" : {
+    "id" : "1706.03762",
+    "authors" : [
+      "Ashish Vaswani",
+      "Noam Shazeer"
+    ],
+    "abstract" : "The dominant sequence transduction models are based on recurrent networks. We propose the Transformer.",
+    "primary_category" : "cs.CL",
+    "categories" : [
+      "cs.CL",
+      "cs.LG"
+    ],
+    "pdf" : "http://arxiv.org/pdf/1706.03762v7",
+    "comment" : "15 pages, 5 figures",
+    "journal_ref" : null,
+    "doi" : null
+  }
+}

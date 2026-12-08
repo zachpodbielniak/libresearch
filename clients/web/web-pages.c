@@ -391,7 +391,8 @@ render_result(
 	WebApp       *app,
 	LrsResult    *result,
 	WebPrefs     *prefs,
-	const gchar  *query
+	const gchar  *query,
+	gboolean      confidential
 ){
 	g_autofree gchar *url = web_safe_url(result->url);
 	g_autofree gchar *title = web_escape(result->title);
@@ -474,6 +475,16 @@ render_result(
 	}
 	if (prefs->archive_links)
 		render_archive_links(out, app, result->url, target);
+	/* the reader view, for sites a reader adapter knows; never for
+	 * confidential results, whose pages must not be fetched by us */
+	if (!confidential && lrs_reader_can_read(web_app_config(app), result->url)) {
+		g_autofree gchar *encoded = g_uri_escape_string(result->url, NULL, FALSE);
+		g_autofree gchar *href = g_strconcat("/read?url=", encoded, NULL);
+		g_autofree gchar *escaped = web_escape(href);
+
+		g_string_append_printf(out, "<a class=\"reader-link\" href=\"%s\" title=\"Read it here, in libresearch's "
+		                       "reader view\">Reader</a>", escaped);
+	}
 	web_ext_render_result_actions(out, app, result);
 	g_string_append(out, "</div>");
 	if (media)
@@ -535,7 +546,8 @@ render_hidden(
 	label = web_escape(raw);
 	g_string_append_printf(out, "<details class=\"hidden-results\"><summary>Show the %s</summary>", label);
 	for (i = 0; i < response->hidden->len; i++)
-		render_result(out, app, g_ptr_array_index(response->hidden, i), prefs, response->query->text);
+		render_result(out, app, g_ptr_array_index(response->hidden, i), prefs, response->query->text,
+		              response->query->confidential);
 	g_string_append(out, "</details>\n");
 }
 
@@ -558,7 +570,8 @@ render_results_body(
 		if (images)
 			render_image(out, g_ptr_array_index(response->results, i), prefs);
 		else
-			render_result(out, app, g_ptr_array_index(response->results, i), prefs, query->text);
+			render_result(out, app, g_ptr_array_index(response->results, i), prefs, query->text,
+			              response->query->confidential);
 	}
 	if (images)
 		g_string_append(out, "</div>");

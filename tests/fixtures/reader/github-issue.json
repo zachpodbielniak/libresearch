@@ -1,0 +1,1 @@
+{"title": "Crash when reading", "body": "It crashes:\n\n```\nSIGSEGV\n```", "user": {"login": "reporter"}, "created_at": "2026-01-01T00:00:00Z", "updated_at": "2026-01-02T00:00:00Z", "state": "open", "labels": [{"name": "bug"}, {"name": "reader"}], "comments": 2}
