@@ -113,6 +113,38 @@ title_of(
 	return NULL;
 }
 
+/*
+ * Whether @title (percent-encoded) is in another namespace than the
+ * articles': "Special:Random", "File:Tallow.jpg", "User_talk:Someone". A
+ * colon alone does not say so: "2001:_A_Space_Odyssey" and "Re:Zero" are
+ * articles. The part before it must be one of MediaWiki's canonical
+ * namespace names, which every wiki understands in any language, with no
+ * space after the colon (wikis write such titles without one).
+ */
+static gboolean
+in_other_namespace(
+	const gchar  *title
+){
+	static const gchar * const namespaces[] = {
+		"special", "media", "file", "image", "talk", "user", "project", "wikipedia", "mediawiki", "template",
+		"help", "category", "portal", "draft", "module", "timedtext", "book", "archwiki", "wt", "wp", NULL
+	};
+	g_autofree gchar *decoded = g_uri_unescape_string(title, NULL);
+	g_autofree gchar *name = NULL;
+	const gchar *colon = decoded != NULL ? strchr(decoded, ':') : NULL;
+
+	if (decoded == NULL)
+		return TRUE;
+	if (colon == NULL || colon[1] == '_' || colon[1] == ' ')
+		return FALSE;
+	name = g_ascii_strdown(decoded, (gssize)(colon - decoded));
+	g_strdelimit(name, "_", ' ');
+	g_strstrip(name);
+	if (g_str_has_suffix(name, " talk"))
+		name[strlen(name) - strlen(" talk")] = '\0';
+	return g_strv_contains(namespaces, name);
+}
+
 static gboolean
 mediawiki_match(
 	LrsConfig  *config,
@@ -123,9 +155,16 @@ mediawiki_match(
 
 	if (api == NULL)
 		return FALSE;
+	/* ?title=X&action=edit is a form, not the article */
+	if (g_uri_get_query(uri) != NULL) {
+		g_autoptr(GHashTable) params = g_uri_parse_params(g_uri_get_query(uri), -1, "&", G_URI_PARAMS_NONE, NULL);
+		const gchar *action = params != NULL ? g_hash_table_lookup(params, "action") : NULL;
+
+		if (action != NULL && strcmp(action, "view") != 0)
+			return FALSE;
+	}
 	title = title_of(uri);
-	/* Special:, File: and talk pages are not articles */
-	return title != NULL && strchr(title, ':') == NULL && strstr(title, "%3A") == NULL;
+	return title != NULL && !in_other_namespace(title);
 }
 
 /* The infobox: label/value rows become facts, its first image the page's. */

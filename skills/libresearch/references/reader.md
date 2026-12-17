@@ -8,7 +8,7 @@ The reader turns a page of a known site into one structured record (`libresearch
 |---|---|---|---|
 | `mediawiki` | Wikipedia (all languages) and sister projects, ArchWiki, Gentoo wiki, `reader.mediawiki_hosts` | the wiki's parse API | `article` (infobox → `facts`) |
 | `stackexchange` | Stack Overflow, Super User, Server Fault, Ask Ubuntu, `*.stackexchange.com` (`/questions/ID`, `/q/ID`, `/a/ID`) | api.stackexchange.com | `qa` |
-| `forge` | GitHub, GitLab, Forgejo/Codeberg: READMEs, issues, PRs/MRs | their REST APIs | `readme`, `issue` |
+| `forge` | GitHub, GitLab, Forgejo/Codeberg: READMEs (the repository page only), issues, PRs/MRs | their REST APIs | `readme`, `issue` |
 | `arxiv` | arXiv `/abs/`, `/pdf/`, `/html/` | arXiv API | `paper` |
 | `man7` | man7.org man pages | the page | `manpage` |
 | `mdn` | developer.mozilla.org docs | `index.json` | `article` |
@@ -20,7 +20,7 @@ The reader turns a page of a known site into one structured record (`libresearch
 
 ## The record
 
-Every record: `schema, kind, adapter, site, url, title, lang, summary, author, published, updated, license, attribution, image, facts{}, sections[{heading, level, blocks[]}], truncated`. Blocks: `paragraph{text}`, `heading{level,text}`, `list{ordered,items}`, `code{lang,text}`, `quote{text}`, `table{header,rows}`, `image{src,alt}`. No markup ever.
+Every record: `schema, kind, adapter, site, url, title, lang, summary, author, published, updated, license, attribution, image, facts{}, sections[{heading, level, blocks[]}], truncated`. Blocks: `paragraph{text}`, `heading{level,text}`, `list{ordered,items}`, `code{lang,text}`, `quote{text}`, `table{header,rows}`, `image{src,alt}`. No markup ever. A block (or a section, for its heading) whose text holds links also has `links[{start,end,text,url}]`: character ranges of the text, plus `item` (list) or `row`,`cell` (table); absent without links.
 
 Per kind:
 - `qa`: `question{score,author,published,license,url,tags,blocks}`, `answers[{accepted,score,author,published,url,blocks}]` (accepted first, then votes).
@@ -53,7 +53,7 @@ libresearch read --json URL | yq -p json '.facts'
 libresearch read --fresh URL                 # skip cache
 curl -fsS "$S/api/v1/read?url=$(printf %s "$URL" | jq -sRr @uri)&format=org"   # json|org|text|html
 ```
-Web: the **Reader** link on results, `/read?url=...`; on `/query`, `page_content` folds under "Read it here".
+Web: the **Reader** link on results, `/read?url=...` (links to pages the reader can show stay in it; others are marked ↗ and lead out); `/wiki?q=&p=&lang=` searches the engines in `wiki.engines` (default `[wikipedia]`) and opens articles in the reader; on `/query`, `page_content` folds under "Read it here".
 
 Exit codes: 2 usage (no URL, a format other than text/org/json/yaml), 5 the page could not be read. API errors: 400 bad URL/format, 403 reader off or public without `reader.allow_public`, 404 no adapter, 502 site/API failed, 504 `reader.timeout_ms`.
 
@@ -66,4 +66,4 @@ Exit codes: 2 usage (no URL, a format other than text/org/json/yaml), 5 the page
 
 ## Configuration
 
-`reader.enabled`, `reader.adapters`, `reader.sites`, `reader.allow_public` (false), `reader.max_pages` (5), `reader.timeout_ms` (15000), `reader.cache_ttl` (86400), `reader.max_blocks` (800), `reader.user_agent`, `reader.mediawiki_hosts`, `reader.stackexchange_api`, `reader.stackexchange_key` (secret), `reader.stackexchange_answers` (5), `reader.github_api`, `reader.arxiv_api`, `reader.recipe_hosts`, `reader.reddit_comments` (50), `reader.reddit_depth` (3), `reader.issue_comments` (50).
+`wiki.engines` (`[wikipedia]`; add an engine id to search another wiki on `/wiki`, `[]` turns it off), `reader.enabled`, `reader.adapters`, `reader.sites`, `reader.allow_public` (false), `reader.max_pages` (5), `reader.timeout_ms` (15000), `reader.cache_ttl` (86400), `reader.max_blocks` (800), `reader.user_agent`, `reader.mediawiki_hosts`, `reader.stackexchange_api`, `reader.stackexchange_key` (secret), `reader.stackexchange_answers` (5), `reader.github_api`, `reader.arxiv_api`, `reader.recipe_hosts`, `reader.reddit_comments` (50), `reader.reddit_depth` (3), `reader.issue_comments` (50).

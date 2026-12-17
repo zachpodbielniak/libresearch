@@ -3,8 +3,8 @@
 #+authors: Zach Podbielniak
 #+categories: libresearch documentation
 #+created: 2026-12-08T00:00:00-05:00
-#+updated: 2026-12-08T00:00:00-05:00
-#+version: 0.10.0
+#+updated: 2026-12-17T00:00:00-05:00
+#+version: 0.11.0
 
 * Overview
 The reader turns a page of a well-known, standardised site into one structured record, the /page record/, and shows it in libresearch's own reader view. You never land on the site's layout, its ads, its cookie banner or its scripts: every page looks the same, in your theme.
@@ -12,13 +12,13 @@ The reader turns a page of a well-known, standardised site into one structured r
 The same record is available everywhere:
 | Surface                  | How                                                                 |
 |--------------------------+---------------------------------------------------------------------|
-| web                      | the *Reader* link on results, and =/read?url=...=                   |
+| web                      | the *Reader* link on results, =/read?url=...=, and =/wiki= to search Wikipedia and read it there |
 | LQL                      | the =page_content= column of =search= rows, and the =read "url"= command |
 | CLI                      | =libresearch read URL= (text, org, json, yaml)                      |
 | REST                     | =GET /api/v1/read?url=...&format=json\vert{}org\vert{}text\vert{}html= |
 | personal index (=INDEX=1=) | every page the reader reads is saved like a fetched page          |
 
-How it works, in one paragraph: a /site adapter/ recognises the URL (offline, no request), fetches what it needs, usually the site's own API rather than its HTML, through the SSRF guard, and builds the record. The record never holds markup: text is plain, and a page body is a list of /blocks/ (paragraph, heading, list, code, quote, table, image). Renderers turn the record into the reader view, org or text, escaping everything.
+How it works, in one paragraph: a /site adapter/ recognises the URL (offline, no request), fetches what it needs, usually the site's own API rather than its HTML, through the SSRF guard, and builds the record. The record never holds markup: text is plain, with its links listed beside it, and a page body is a list of /blocks/ (paragraph, heading, list, code, quote, table, image). Renderers turn the record into the reader view, org or text, escaping everything.
 
 * Supported sites
 | Adapter         | Reads                                                                 | Matched by                                              | Upstream                              | =kind=                      |
@@ -37,6 +37,8 @@ Known limits:
 - Stack Exchange allows 300 API requests a day per address without a key; a read takes two. Set =reader.stackexchange_key= for 10000.
 - GitHub allows 60 unauthenticated API requests an hour per address; a read takes two.
 - Reddit refuses many automated clients (403, 429). The reader identifies itself (=reader.user_agent=) and retries once on =old.reddit.com=; a second refusal is the read's error, which a search turns into a warning.
+- The forge adapter reads a repository's own page and single issues and pull requests. Its files, wiki, commits, releases and lists are other pages: in a search they are not read, and =/read= takes them with the generic adapter.
+- MediaWiki pages outside the articles (=Special:=, =File:=, =Talk:=, =User:=, =Category:=, ... and =?action=edit=) are not read as articles. A title with a colon of its own (/2001: A Space Odyssey/) is.
 - A recipe site that hides its recipe data (or a page that is a list of recipes) is read as an article.
 - Wikipedia pages read through the parse API: infobox rows become =facts=, navigation boxes, references, edit links and maintenance banners are left out.
 
@@ -72,6 +74,17 @@ Every record has the same members, in this order (=libresearch schema page= prin
 | =quote=     | =text=                        |                                                    |
 | =table=     | =header=, =rows= (Arrays of Strings) | at most 200 rows of 20 cells; a one-cell layout table is read as text |
 | =image=     | =src=, =alt=                  | =src= absolute and http(s) only; data: URIs and lazy-load placeholders are skipped (=data-src= is used) |
+
+Every block with text (all but =image=) has a =links= member when its text holds links: an array in reading order, left out when there are none. A section whose heading is a link has =links= too.
+| Member          | Notes                                                                            |
+|-----------------+----------------------------------------------------------------------------------|
+| =start=, =end=  | the range of the text the link covers, in characters (Unicode code points), =end= exclusive |
+| =text=          | that part of the text                                                            |
+| =url=           | where it leads, absolute and http(s)                                             |
+| =item=          | in a =list=: the index of the item whose text the range is in                    |
+| =row=, =cell=   | in a =table=: the indexes of the cell                                            |
+
+Left out: links to a place in the same page, to other schemes (=mailto:=, =javascript:=), around an image without text, and a wiki's red links to articles nobody wrote. The =facts= (an infobox) hold text only.
 
 ** Per kind
 - *=article=* (MediaWiki, MDN, generic): =facts= is the infobox (MediaWiki), empty otherwise.
@@ -131,11 +144,40 @@ The full records of every kind, as the tests check them, are in =tests/golden/re
 * The web reader view
 - Results from a site an adapter knows carry a *Reader* link next to their archive links (never on results of a confidential search). It opens =/read?url=...=.
 - =/read?url=URL= reads the page (any page: the generic adapter takes the ones no site adapter knows) and shows it in one centred reading column in your theme: the site, title and byline; the lead image; the facts as a grid; the body; per kind, the answers (the accepted one marked green, scores as badges), the comments indented by depth, the PDF link; and a footer with the licence, the attribution and a link to the original. =&fresh=1= skips the cached copy.
+- Links in the text stay in the reader when it can show where they lead, so you can go from article to article without leaving it: any page a site adapter knows (on the same site or another), and, for a page the =generic= or =recipe= adapter read, other pages of the same host. Every other link leads to the original page and is marked with an arrow (↗).
 - =/read= without =url= shows a form and the list of adapters.
 - Images load through =/proxy= when the visitor's image proxy is on (always on public instances), so image hosts never see visitors. Nothing from the site runs: no script, no style, no iframe; every string is escaped; links go only to http(s) URLs.
 - Styling is =data/web/main.css= (=.reader-*= classes), coloured by the theme ([[file:themes.org][themes.org]]).
 
 On the =/query= page a row's =page_content= is folded under /Read it here/ (in cards and in tables): opening it shows the same reader rendering inline.
+
+** /wiki: search Wikipedia and read it here
+=/wiki= (*Wiki* in the top bar) searches Wikipedia and nothing else. Each result opens the article in the reader, with an /Original/ link beside it, and the article's links open further articles there.
+- =/wiki?q=TEXT&p=N&lang=de=: =p= is the page of results, =lang= another language's Wikipedia (default: your language setting, then =search.language=).
+- Bangs, disabled engines, blocked sites and instant answers do not apply: the page always asks the engines in =wiki.engines=.
+- Where the reader may not run (a public instance without =reader.allow_public=, a confidential engine) the results lead to the original pages.
+- It counts against =rate_limit.search_per_minute=, each article against =rate_limit.query_per_minute=.
+
+More wikis are configuration: an engine that searches the wiki, named in =wiki.engines=, and its host in =reader.mediawiki_hosts= or =reader.sites= (ArchWiki already is). Wikipedia and ArchWiki together:
+#+begin_src yaml
+engines:
+  archwiki:
+    name: ArchWiki
+    enabled: false        # only on /wiki, or with -e archwiki; true adds it to every web search
+    categories: [web]     # /wiki searches the web category
+    format: json
+    url: "https://wiki.archlinux.org/api.php?action=query&list=search&srsearch={query}&format=json&srlimit=10&sroffset={offset}&utf8=1"
+    paging: { start: 0, step: 10 }
+    user_agent: "libresearch/{version} (metasearch)"
+    results: "query.search"
+    fields:
+      url: "https://wiki.archlinux.org/title/{title|underscore|urlencode}"
+      title: "title"
+      snippet: "snippet"
+wiki:
+  engines: [wikipedia, archwiki]
+#+end_src
+=wiki.engines: []= turns the page off.
 
 * LQL
 ** The page_content column
@@ -210,6 +252,15 @@ libresearch query 'search "attention transformer arxiv" | filter page_content.ad
 libresearch query 'search "suet" | filter is_not_null(page_content) and site("wikipedia.org") | fields title, page_content.summary'
 # how many result pages of each kind could be read (with a chart on /query)
 libresearch query 'search "tallow" | filter is_not_null(page_content) | summarize n = count(), by: {kind = page_content.kind} | chart bar, x: kind, y: n'
+#+end_src
+
+Where an article links to:
+#+begin_src sh
+libresearch query 'read "https://en.wikipedia.org/wiki/Tallow"
+  | fields section = page_content.sections | expand section
+  | fields block = section.blocks | expand block
+  | fields link = block.links | expand link
+  | fields text = link.text, url = link.url | filter is_not_null(url)'
 #+end_src
 
 * The CLI
@@ -471,7 +522,7 @@ Then:
 3. add a fixture under =tests/fixtures/reader/= and a case in =tests/test-reader.c= that serves it from the mock server and checks a golden record (=LRS_UPDATE_GOLDEN=1=);
 4. document it in the tables above, in the same commit.
 
-Helpers: =lrs_reader_blocks_from_html()= (the sanitizer, with classes to skip), =lrs_reader_blocks_from_markdown()=, =lrs_reader_parse_html()=, =lrs_reader_find_json_ld()= (schema.org data), =lrs_reader_json_ld_text()=, =lrs_reader_iso_duration_text()=, =lrs_reader_epoch_to_iso()=, =lrs_reader_origin()=. Use =lrs_reader_job_fetch()= for every request; never send from an adapter by other means.
+Helpers: =lrs_reader_blocks_from_html()= (the sanitizer, with classes to skip), =lrs_reader_blocks_from_markdown()= (with what relative images and links resolve against), =lrs_reader_parse_html()=, =lrs_reader_find_json_ld()= (schema.org data), =lrs_reader_json_ld_text()=, =lrs_reader_iso_duration_text()=, =lrs_reader_epoch_to_iso()=, =lrs_reader_origin()=. Use =lrs_reader_job_fetch()= for every request; never send from an adapter by other means.
 
 * Troubleshooting
 =page_content= is NULL:

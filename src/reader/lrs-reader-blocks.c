@@ -21,9 +21,20 @@
  *   {"type": "table", "header": true, "rows": [["a", "b"], ...]}
  *   {"type": "image", "src": "https://...", "alt": "..."}
  *
- * The HTML walker keeps only these shapes: every attribute other than an
- * image's src/alt and a code block's language is dropped, scripts and
- * page furniture are skipped, and URLs are resolved against the page and
+ * Text stays plain; the links in it are listed beside it, in reading
+ * order, as character ranges of the text ("item" names the list item,
+ * "row" and "cell" the table cell; there is no "links" without links):
+ *
+ *   "links": [{"start": 28, "end": 32, "text": "suet", "url": "https://..."}]
+ *
+ * While text is gathered a link is carried inside it as
+ * LINK_OPEN base64(URL) LINK_TEXT text LINK_CLOSE, so whitespace and
+ * Markdown clean-up can run over it; take_links() turns the marks into
+ * ranges when the block is made.
+ *
+ * The HTML walker keeps only these shapes: every attribute other than a
+ * link's href, an image's src/alt and a code block's language is dropped,
+ * scripts and page furniture are skipped, and URLs are resolved against the page and
  * kept only when they are http(s). Renderers escape every string, so a
  * hostile page cannot inject anything into the reader view.
  *
@@ -32,7 +43,18 @@
  *
  *   "sections": [{"heading": null, "level": 0, "blocks": [...]},
  *                {"heading": "History", "level": 2, "blocks": [...]}]
+ *
+ * A section whose heading holds links carries them as its own "links".
  */
+
+/* the marks of a link inside gathered text; page text never contains them
+ * (append_text() drops them) */
+#define LINK_OPEN  '\001'
+#define LINK_TEXT  '\002'
+#define LINK_CLOSE '\003'
+
+/* longer link targets are dropped: they are trackers, not pages */
+#define LINK_MAX_URL (2048)
 
 /* elements that never carry page text */
 static const gchar * const dropped_elements[] = {
@@ -174,25 +196,205 @@ lrs_reader_clean_text(
 	return clean;
 }
 
-/* Descendant text of @node, skipping what the walker skips. */
+/* ------------------------------------------------------------------------ */
+/* Links in gathered text                                                   */
+/* ------------------------------------------------------------------------ */
+
+/* Appends page text without any character that marks a link. */
+static void
+append_text(
+	GString      *out,
+	const gchar  *text
+){
+	const gchar *p;
+
+	for (p = text; p != NULL && *p != '\0'; p++) {
+		if (*p != LINK_OPEN && *p != LINK_TEXT && *p != LINK_CLOSE)
+			g_string_append_c(out, *p);
+	}
+}
+
+/* Opens a link to @url; the caller appends its text, then LINK_CLOSE. */
+static void
+open_link(
+	GString      *out,
+	const gchar  *url
+){
+	g_autofree gchar *encoded = g_base64_encode((const guchar *)url, strlen(url));
+
+	g_string_append_c(out, LINK_OPEN);
+	g_string_append(out, encoded);
+	g_string_append_c(out, LINK_TEXT);
+}
+
+/*
+ * Where a link leads: @reference resolved against @base. NULL for what is
+ * not a page to go to: another scheme, a place in the same page, and a
+ * wiki's link to an article nobody wrote yet (redlink=1, an edit form).
+ */
+static gchar *
+link_target(
+	const gchar  *base,
+	const gchar  *reference
+){
+	g_autofree gchar *trimmed = reference != NULL ? g_strstrip(g_strdup(reference)) : NULL;
+	g_autofree gchar *url = NULL;
+	gsize page;
+
+	if (trimmed == NULL || trimmed[0] == '\0' || trimmed[0] == '#' || strstr(trimmed, "redlink=1") != NULL)
+		return NULL;
+	url = lrs_url_resolve(base, trimmed);
+	if (url == NULL || !lrs_url_is_http(url) || strlen(url) > LINK_MAX_URL)
+		return NULL;
+	page = base != NULL ? strcspn(base, "#") : 0;
+	if (page > 0 && strncmp(url, base, page) == 0 && url[page] == '#')
+		return NULL;
+	return g_steal_pointer(&url);
+}
+
+/* Ends the link in @link (an object without its "end") at @out's end. */
+static void
+finish_link(
+	JsonArray   **links,
+	JsonObject   *link,
+	GString      *out,
+	gsize         from
+){
+	json_object_set_int_member(link, "end", g_utf8_strlen(out->str, (gssize)out->len));
+	json_object_set_string_member(link, "text", out->str + from);
+	if (*links == NULL)
+		*links = json_array_new();
+	json_array_add_object_element(*links, json_object_ref(link));
+}
+
+/*
+ * The clean text of @marked (whitespace collapsed as in
+ * lrs_reader_clean_text()), its link marks taken out and added to @links as
+ * ranges; @links is created with the first one. @where names up to two
+ * members that say which part of the block the text is ("item", or "row"
+ * and "cell"), with their values in @index. Unbalanced marks are dropped.
+ * Returns NULL for no text. With @verbatim (code) whitespace is kept.
+ */
+static gchar *
+take_links(
+	const gchar          *marked,
+	gboolean              verbatim,
+	JsonArray           **links,
+	const gchar * const  *where,
+	const guint          *index
+){
+	g_autofree gchar *clean = verbatim ? g_utf8_make_valid(marked, -1) : lrs_reader_clean_text(marked);
+	g_autoptr(GString) out = NULL;
+	g_autoptr(JsonObject) link = NULL;   /* open, its text begun */
+	g_autofree gchar *url = NULL;        /* open, no text yet */
+	gboolean pending_space = FALSE;
+	gsize from = 0;
+	const gchar *p;
+	guint i;
+
+	if (clean == NULL || strpbrk(clean, "\001\002\003") == NULL)
+		return g_steal_pointer(&clean);
+	out = g_string_sized_new(strlen(clean));
+	for (p = clean; *p != '\0'; p = g_utf8_next_char(p)) {
+		if (*p == LINK_OPEN || *p == LINK_CLOSE) {
+			if (link != NULL)
+				finish_link(links, link, out, from);
+			g_clear_pointer(&link, json_object_unref);
+			g_clear_pointer(&url, g_free);
+			if (*p == LINK_OPEN) {
+				const gchar *end = strchr(p, LINK_TEXT);
+				g_autofree gchar *encoded = end != NULL ? g_strndup(p + 1, (gsize)(end - p - 1)) : NULL;
+				g_autofree guchar *bytes = NULL;
+				gsize length = 0;
+
+				if (encoded == NULL)
+					continue;
+				bytes = g_base64_decode(encoded, &length);
+				url = g_strndup((const gchar *)bytes, length);
+				if (!g_utf8_validate(url, -1, NULL) || !lrs_url_is_http(url))
+					g_clear_pointer(&url, g_free);
+				p = end;
+			}
+			continue;
+		}
+		if (*p == LINK_TEXT)
+			continue;
+		if (*p == ' ' && !verbatim) {
+			pending_space = TRUE;
+			continue;
+		}
+		if (pending_space && out->len > 0)
+			g_string_append_c(out, ' ');
+		pending_space = FALSE;
+		if (url != NULL) {
+			/* the link starts at its first visible character */
+			link = json_object_new();
+			for (i = 0; where != NULL && where[i] != NULL; i++)
+				json_object_set_int_member(link, where[i], index[i]);
+			from = out->len;
+			json_object_set_int_member(link, "start", g_utf8_strlen(out->str, (gssize)out->len));
+			json_object_set_int_member(link, "end", 0);
+			json_object_set_null_member(link, "text");
+			json_object_set_string_member(link, "url", url);
+			g_clear_pointer(&url, g_free);
+		}
+		g_string_append_len(out, p, g_utf8_next_char(p) - p);
+	}
+	if (link != NULL)
+		finish_link(links, link, out, from);
+	return out->len > 0 ? g_string_free(g_steal_pointer(&out), FALSE) : NULL;
+}
+
+/* Gives @object its "links", when there are any. */
+static void
+set_links(
+	JsonObject  *object,
+	JsonArray   *links
+){
+	if (links != NULL)
+		json_object_set_array_member(object, "links", links);
+}
+
+typedef struct
+{
+	JsonArray            *blocks;
+	const gchar          *base_url;
+	const gchar * const  *skip_classes;
+	GString              *inline_text;   /* the paragraph being gathered */
+	gchar                *link;          /* the link around the current node, or NULL */
+} Walk;
+
+/* Descendant text of @node, skipping what the walker skips, its links
+ * marked. Without a walk: all of the text, and no links. */
 static void
 collect_text(
-	xmlNodePtr           node,
-	const gchar * const *skip_classes,
-	GString             *out
+	const Walk   *w,
+	xmlNodePtr    node,
+	GString      *out
 ){
+	const gchar * const *skip_classes = w != NULL ? w->skip_classes : NULL;
 	xmlNodePtr child;
 
 	for (child = node->children; child != NULL; child = child->next) {
 		if (child->type == XML_TEXT_NODE || child->type == XML_CDATA_SECTION_NODE) {
-			if (child->content != NULL)
-				g_string_append(out, (const gchar *)child->content);
+			append_text(out, (const gchar *)child->content);
 		} else if (child->type == XML_ELEMENT_NODE && !is_skipped(child, skip_classes)) {
 			gboolean block = !name_in_list(child, inline_elements);
+			g_autofree gchar *href = w != NULL && name_is(child, "a") ? get_attr(child, "href") : NULL;
+			g_autofree gchar *url = href != NULL ? link_target(w->base_url, href) : NULL;
+			gsize before = out->len;
+			gsize opened;
 
 			if (name_is(child, "br") || block)
 				g_string_append_c(out, ' ');
-			collect_text(child, skip_classes, out);
+			if (url != NULL)
+				open_link(out, url);
+			opened = out->len;
+			collect_text(w, child, out);
+			if (url != NULL && out->len == opened)
+				g_string_truncate(out, before);   /* around an image only */
+			else if (url != NULL)
+				g_string_append_c(out, LINK_CLOSE);
 			if (block)
 				g_string_append_c(out, ' ');
 		}
@@ -214,7 +416,7 @@ lrs_reader_node_text(
 
 	if (node == NULL)
 		return NULL;
-	collect_text(node, NULL, out);
+	collect_text(NULL, node, out);
 	return lrs_reader_clean_text(out->str);
 }
 
@@ -234,6 +436,24 @@ block_new(
 	return block;
 }
 
+/* A block that is one run of text: a paragraph or a quote. */
+static void
+add_text_block(
+	JsonArray    *blocks,
+	const gchar  *type,
+	const gchar  *text
+){
+	JsonArray *links = NULL;
+	g_autofree gchar *clean = take_links(text, FALSE, &links, NULL, NULL);
+	JsonObject *block;
+
+	if (clean == NULL)
+		return;
+	block = block_new(blocks, type);
+	json_object_set_string_member(block, "text", clean);
+	set_links(block, links);
+}
+
 /**
  * lrs_reader_blocks_add_paragraph:
  * @blocks: the blocks
@@ -244,10 +464,7 @@ lrs_reader_blocks_add_paragraph(
 	JsonArray    *blocks,
 	const gchar  *text
 ){
-	g_autofree gchar *clean = lrs_reader_clean_text(text);
-
-	if (clean != NULL)
-		json_object_set_string_member(block_new(blocks, "paragraph"), "text", clean);
+	add_text_block(blocks, "paragraph", text);
 }
 
 /**
@@ -262,7 +479,8 @@ lrs_reader_blocks_add_heading(
 	guint         level,
 	const gchar  *text
 ){
-	g_autofree gchar *clean = lrs_reader_clean_text(text);
+	JsonArray *links = NULL;
+	g_autofree gchar *clean = take_links(text, FALSE, &links, NULL, NULL);
 	JsonObject *block;
 
 	if (clean == NULL)
@@ -270,6 +488,7 @@ lrs_reader_blocks_add_heading(
 	block = block_new(blocks, "heading");
 	json_object_set_int_member(block, "level", CLAMP(level, 1, 6));
 	json_object_set_string_member(block, "text", clean);
+	set_links(block, links);
 }
 
 /**
@@ -285,6 +504,8 @@ lrs_reader_blocks_add_code(
 	const gchar  *text
 ){
 	g_autofree gchar *code = NULL;
+	g_autofree gchar *plain = NULL;
+	JsonArray *links = NULL;
 	JsonObject *block;
 	gsize length;
 
@@ -296,14 +517,16 @@ lrs_reader_blocks_add_code(
 		code[--length] = '\0';
 	while (code[0] == '\n')
 		memmove(code, code + 1, strlen(code));
-	if (code[0] == '\0')
+	plain = take_links(code, TRUE, &links, NULL, NULL);
+	if (plain == NULL || plain[0] == '\0')
 		return;
 	block = block_new(blocks, "code");
 	if (lang != NULL && lang[0] != '\0')
 		json_object_set_string_member(block, "lang", lang);
 	else
 		json_object_set_null_member(block, "lang");
-	json_object_set_string_member(block, "text", code);
+	json_object_set_string_member(block, "text", plain);
+	set_links(block, links);
 }
 
 /**
@@ -318,12 +541,15 @@ lrs_reader_blocks_add_list(
 	gboolean    ordered,
 	GPtrArray  *items
 ){
+	static const gchar * const where[] = { "item", NULL };
 	JsonArray *array = json_array_new();
+	JsonArray *links = NULL;
 	JsonObject *block;
 	guint i;
 
 	for (i = 0; i < items->len; i++) {
-		g_autofree gchar *clean = lrs_reader_clean_text(g_ptr_array_index(items, i));
+		guint index = json_array_get_length(array);
+		g_autofree gchar *clean = take_links(g_ptr_array_index(items, i), FALSE, &links, where, &index);
 
 		if (clean != NULL)
 			json_array_add_string_element(array, clean);
@@ -335,6 +561,7 @@ lrs_reader_blocks_add_list(
 	block = block_new(blocks, "list");
 	json_object_set_boolean_member(block, "ordered", ordered);
 	json_object_set_array_member(block, "items", array);
+	set_links(block, links);
 }
 
 /**
@@ -349,9 +576,11 @@ lrs_reader_blocks_add_image(
 	const gchar  *src,
 	const gchar  *alt
 ){
-	g_autofree gchar *clean = lrs_reader_clean_text(alt);
+	JsonArray *links = NULL;
+	g_autofree gchar *clean = take_links(alt, FALSE, &links, NULL, NULL);
 	JsonObject *block;
 
+	g_clear_pointer(&links, json_array_unref);   /* an image's description has none */
 	if (src == NULL || !lrs_url_is_http(src))
 		return;
 	block = block_new(blocks, "image");
@@ -367,23 +596,12 @@ add_quote(
 	JsonArray    *blocks,
 	const gchar  *text
 ){
-	g_autofree gchar *clean = lrs_reader_clean_text(text);
-
-	if (clean != NULL)
-		json_object_set_string_member(block_new(blocks, "quote"), "text", clean);
+	add_text_block(blocks, "quote", text);
 }
 
 /* ------------------------------------------------------------------------ */
 /* HTML                                                                     */
 /* ------------------------------------------------------------------------ */
-
-typedef struct
-{
-	JsonArray            *blocks;
-	const gchar          *base_url;
-	const gchar * const  *skip_classes;
-	GString              *inline_text;   /* the paragraph being gathered */
-} Walk;
 
 static void walk_children(Walk *w, xmlNodePtr node);
 
@@ -393,6 +611,9 @@ flush_paragraph(
 ){
 	lrs_reader_blocks_add_paragraph(w->blocks, w->inline_text->str);
 	g_string_truncate(w->inline_text, 0);
+	/* a link around blocks goes on in the next paragraph */
+	if (w->link != NULL)
+		open_link(w->inline_text, w->link);
 }
 
 static gchar *
@@ -468,9 +689,11 @@ code_language(
 	return NULL;
 }
 
-/* The raw text of a <pre>, whitespace kept. */
+/* The raw text of a <pre>, whitespace kept, its links marked (a manual
+ * page's SEE ALSO is one). */
 static void
 pre_text(
+	const Walk  *w,
 	xmlNodePtr   node,
 	GString     *out
 ){
@@ -478,13 +701,19 @@ pre_text(
 
 	for (child = node->children; child != NULL; child = child->next) {
 		if (child->type == XML_TEXT_NODE || child->type == XML_CDATA_SECTION_NODE) {
-			if (child->content != NULL)
-				g_string_append(out, (const gchar *)child->content);
+			append_text(out, (const gchar *)child->content);
 		} else if (child->type == XML_ELEMENT_NODE) {
+			g_autofree gchar *href = name_is(child, "a") ? get_attr(child, "href") : NULL;
+			g_autofree gchar *url = href != NULL ? link_target(w->base_url, href) : NULL;
+
+			if (url != NULL)
+				open_link(out, url);
 			if (name_is(child, "br"))
 				g_string_append_c(out, '\n');
 			else if (!name_in_list(child, dropped_elements))
-				pre_text(child, out);
+				pre_text(w, child, out);
+			if (url != NULL)
+				g_string_append_c(out, LINK_CLOSE);
 		}
 	}
 }
@@ -493,18 +722,18 @@ pre_text(
  * joined by "; " ("Saturated: Palmitic 25%; Stearic 19%"). */
 static void
 item_text(
-	xmlNodePtr           li,
-	const gchar * const *skip_classes,
-	GString             *out
+	const Walk   *w,
+	xmlNodePtr    li,
+	GString      *out
 ){
+	const gchar * const *skip_classes = w->skip_classes;
 	g_autoptr(GString) own = g_string_new(NULL);
 	g_autoptr(GString) nested = g_string_new(NULL);
 	xmlNodePtr child;
 
 	for (child = li->children; child != NULL; child = child->next) {
 		if (child->type == XML_TEXT_NODE || child->type == XML_CDATA_SECTION_NODE) {
-			if (child->content != NULL)
-				g_string_append(own, (const gchar *)child->content);
+			append_text(own, (const gchar *)child->content);
 		} else if (child->type == XML_ELEMENT_NODE && !is_skipped(child, skip_classes)) {
 			if (name_is(child, "ul") || name_is(child, "ol")) {
 				xmlNodePtr sub;
@@ -516,17 +745,23 @@ item_text(
 					if (sub->type != XML_ELEMENT_NODE || !name_is(sub, "li") || is_skipped(sub, skip_classes))
 						continue;
 					sub_text = g_string_new(NULL);
-					item_text(sub, skip_classes, sub_text);
+					item_text(w, sub, sub_text);
 					clean = lrs_reader_clean_text(sub_text->str);
 					if (clean != NULL)
 						g_string_append_printf(nested, "%s%s", nested->len > 0 ? "; " : "", clean);
 				}
 			} else {
 				gboolean block = !name_in_list(child, inline_elements);
+				g_autofree gchar *href = name_is(child, "a") ? get_attr(child, "href") : NULL;
+				g_autofree gchar *url = href != NULL ? link_target(w->base_url, href) : NULL;
 
 				if (block)
 					g_string_append_c(own, ' ');
-				collect_text(child, skip_classes, own);
+				if (url != NULL)
+					open_link(own, url);
+				collect_text(w, child, own);
+				if (url != NULL)
+					g_string_append_c(own, LINK_CLOSE);
 				if (block)
 					g_string_append_c(own, ' ');
 			}
@@ -560,7 +795,7 @@ add_list(
 		if (!name_is(child, "li"))
 			continue;
 		text = g_string_new(NULL);
-		item_text(child, w->skip_classes, text);
+		item_text(w, child, text);
 		g_ptr_array_add(items, g_string_free(g_steal_pointer(&text), FALSE));
 	}
 	lrs_reader_blocks_add_list(w->blocks, name_is(node, "ol"), items);
@@ -573,15 +808,17 @@ gather_rows(
 	Walk         *w,
 	xmlNodePtr    node,
 	JsonArray    *rows,
+	JsonArray   **links,
 	gboolean     *all_th_first
 ){
+	static const gchar * const where[] = { "row", "cell", NULL };
 	xmlNodePtr child;
 
 	for (child = node->children; child != NULL; child = child->next) {
 		if (child->type != XML_ELEMENT_NODE || is_skipped(child, w->skip_classes))
 			continue;
 		if (name_is(child, "thead") || name_is(child, "tbody") || name_is(child, "tfoot")) {
-			gather_rows(w, child, rows, all_th_first);
+			gather_rows(w, child, rows, links, all_th_first);
 		} else if (name_is(child, "tr") && json_array_get_length(rows) < 200) {
 			JsonArray *cells = json_array_new();
 			gboolean all_th = TRUE;
@@ -590,6 +827,7 @@ gather_rows(
 			for (cell = child->children; cell != NULL; cell = cell->next) {
 				g_autoptr(GString) text = NULL;
 				g_autofree gchar *clean = NULL;
+				guint index[2];
 
 				if (cell->type != XML_ELEMENT_NODE || !(name_is(cell, "td") || name_is(cell, "th")) ||
 				    is_skipped(cell, w->skip_classes) || json_array_get_length(cells) >= 20)
@@ -597,8 +835,10 @@ gather_rows(
 				if (!name_is(cell, "th"))
 					all_th = FALSE;
 				text = g_string_new(NULL);
-				collect_text(cell, w->skip_classes, text);
-				clean = lrs_reader_clean_text(text->str);
+				collect_text(w, cell, text);
+				index[0] = json_array_get_length(rows);
+				index[1] = json_array_get_length(cells);
+				clean = take_links(text->str, FALSE, links, where, index);
 				json_array_add_string_element(cells, clean != NULL ? clean : "");
 			}
 			if (json_array_get_length(rows) == 0)
@@ -617,10 +857,11 @@ add_table(
 	xmlNodePtr   node
 ){
 	g_autoptr(JsonArray) rows = json_array_new();
+	g_autoptr(JsonArray) links = NULL;
 	gboolean header = FALSE;
 	JsonObject *block;
 
-	gather_rows(w, node, rows, &header);
+	gather_rows(w, node, rows, &links, &header);
 	if (json_array_get_length(rows) == 0)
 		return;
 	if (json_array_get_length(rows) == 1 &&
@@ -633,6 +874,40 @@ add_table(
 	block = block_new(w->blocks, "table");
 	json_object_set_boolean_member(block, "header", header);
 	json_object_set_array_member(block, "rows", json_array_ref(rows));
+	set_links(block, g_steal_pointer(&links));
+}
+
+/* The text of @node as one block's, inside the link around it, if any. */
+static GString *
+block_text(
+	Walk        *w,
+	xmlNodePtr   node
+){
+	GString *text = g_string_new(NULL);
+
+	if (w->link != NULL)
+		open_link(text, w->link);
+	collect_text(w, node, text);
+	return text;
+}
+
+/* <a>: its content, in a link when it leads to a page. */
+static void
+walk_link(
+	Walk        *w,
+	xmlNodePtr   node
+){
+	g_autofree gchar *href = get_attr(node, "href");
+	gchar *outer = w->link;
+
+	w->link = href != NULL ? link_target(w->base_url, href) : NULL;
+	if (w->link != NULL)
+		open_link(w->inline_text, w->link);
+	walk_children(w, node);
+	if (w->link != NULL)
+		g_string_append_c(w->inline_text, LINK_CLOSE);
+	g_free(w->link);
+	w->link = outer;
 }
 
 static void
@@ -653,6 +928,10 @@ walk_element(
 		add_img(w, node);
 		return;
 	}
+	if (name_is(node, "a")) {
+		walk_link(w, node);
+		return;
+	}
 	if (name_in_list(node, inline_elements)) {
 		walk_children(w, node);
 		return;
@@ -662,8 +941,7 @@ walk_element(
 	flush_paragraph(w);
 	if (name != NULL && (name[0] == 'h' || name[0] == 'H') && name[1] >= '1' && name[1] <= '6' && name[2] == '\0') {
 		/* the heading's own text, without skipped parts ("[edit]" links) */
-		text = g_string_new(NULL);
-		collect_text(node, w->skip_classes, text);
+		text = block_text(w, node);
 		lrs_reader_blocks_add_heading(w->blocks, (guint)(name[1] - '0'), text->str);
 	} else if (name_is(node, "ul") || name_is(node, "ol")) {
 		add_list(w, node);
@@ -671,11 +949,10 @@ walk_element(
 		g_autofree gchar *lang = code_language(node);
 
 		text = g_string_new(NULL);
-		pre_text(node, text);
+		pre_text(w, node, text);
 		lrs_reader_blocks_add_code(w->blocks, lang, text->str);
 	} else if (name_is(node, "blockquote")) {
-		text = g_string_new(NULL);
-		collect_text(node, w->skip_classes, text);
+		text = block_text(w, node);
 		add_quote(w->blocks, text->str);
 	} else if (name_is(node, "table")) {
 		add_table(w, node);
@@ -697,8 +974,7 @@ walk_children(
 
 	for (child = node->children; child != NULL; child = child->next) {
 		if (child->type == XML_TEXT_NODE || child->type == XML_CDATA_SECTION_NODE) {
-			if (child->content != NULL)
-				g_string_append(w->inline_text, (const gchar *)child->content);
+			append_text(w->inline_text, (const gchar *)child->content);
 		} else if (child->type == XML_ELEMENT_NODE) {
 			walk_element(w, child);
 		}
@@ -730,6 +1006,7 @@ lrs_reader_blocks_from_node(
 	w.base_url = base_url;
 	w.skip_classes = skip_classes;
 	w.inline_text = g_string_new(NULL);
+	w.link = NULL;
 	walk_children(&w, node);
 	flush_paragraph(&w);
 	g_string_free(w.inline_text, TRUE);
@@ -810,11 +1087,120 @@ lrs_reader_blocks_from_html(
 /* Markdown                                                                 */
 /* ------------------------------------------------------------------------ */
 
-static gchar *markdown_strip_references(const gchar *text);
+/*
+ * The links of the document being read; set by
+ * lrs_reader_blocks_from_markdown() while it runs.
+ */
+typedef struct
+{
+	GHashTable   *labels;   /* "[label]: URL" definitions: lowercased label -> URL */
+	const gchar  *base;     /* what relative links resolve against */
+	const gchar  *root;     /* what links starting with "/" resolve against */
+} MarkdownLinks;
 
-/* Inline Markdown to plain text: links keep their text, images their alt,
- * emphasis and code marks go; "[label]" shortcut references to a defined
- * label lose their brackets (markdown_strip_references()). */
+static void
+markdown_links_free(
+	gpointer  data
+){
+	MarkdownLinks *links = data;
+
+	g_hash_table_unref(links->labels);
+	g_free(links);
+}
+
+static GPrivate markdown_links = G_PRIVATE_INIT(markdown_links_free);
+
+/* Appends @text, as a link when @reference leads to a page. */
+static void
+markdown_link(
+	GString      *out,
+	const gchar  *text,
+	const gchar  *reference
+){
+	MarkdownLinks *links = g_private_get(&markdown_links);
+	g_autofree gchar *target = NULL;
+	g_autofree gchar *url = NULL;
+	const gchar *base = links != NULL ? links->base : NULL;
+	const gchar *start = reference;
+
+	/* <URL>, or URL "title" */
+	while (*start == ' ' || *start == '<')
+		start++;
+	target = g_strndup(start, strcspn(start, " \t>"));
+	if (links != NULL && links->root != NULL && target[0] == '/' && target[1] != '/')
+		url = link_target(links->root, target + 1);
+	else
+		url = link_target(base, target);
+	if (url != NULL)
+		open_link(out, url);
+	g_string_append(out, text);
+	if (url != NULL)
+		g_string_append_c(out, LINK_CLOSE);
+}
+
+/* [text](URL "title") */
+static gboolean
+replace_inline_link(
+	const GMatchInfo  *match,
+	GString           *out,
+	gpointer           user_data
+){
+	g_autofree gchar *text = g_match_info_fetch(match, 1);
+	g_autofree gchar *url = g_match_info_fetch(match, 2);
+
+	(void)user_data;
+	markdown_link(out, text, url);
+	return FALSE;
+}
+
+/* [text][label], [label][] and, with user_data, the shortcut [label]: it
+ * keeps its brackets unless the document defines the label. */
+static gboolean
+replace_reference(
+	const GMatchInfo  *match,
+	GString           *out,
+	gpointer           user_data
+){
+	MarkdownLinks *links = g_private_get(&markdown_links);
+	gboolean shortcut = GPOINTER_TO_INT(user_data);
+	g_autofree gchar *whole = g_match_info_fetch(match, 0);
+	g_autofree gchar *text = g_match_info_fetch(match, 1);
+	g_autofree gchar *label = shortcut ? NULL : g_match_info_fetch(match, 2);
+	g_autofree gchar *key = g_utf8_strdown(label != NULL && label[0] != '\0' ? label : text, -1);
+	const gchar *url = links != NULL ? g_hash_table_lookup(links->labels, key) : NULL;
+
+	if (url != NULL)
+		markdown_link(out, text, url);
+	else
+		g_string_append(out, shortcut ? whole : text);
+	return FALSE;
+}
+
+/* <https://...> and bare https://... in the text */
+static gboolean
+replace_url(
+	const GMatchInfo  *match,
+	GString           *out,
+	gpointer           user_data
+){
+	g_autofree gchar *url = g_match_info_fetch(match, 1);
+	gsize length = strlen(url);
+	g_autofree gchar *rest = NULL;
+
+	/* a sentence's punctuation is not the URL's; nor is a ")" it never opened */
+	while (GPOINTER_TO_INT(user_data) && length > 0 &&
+	       (strchr(".,;:!?'*_~", url[length - 1]) != NULL ||
+	        (url[length - 1] == ')' && strchr(url, '(') == NULL)))
+		length--;
+	rest = g_strdup(url + length);
+	url[length] = '\0';
+	markdown_link(out, url, url);
+	g_string_append(out, rest);
+	return FALSE;
+}
+
+/* Inline Markdown to text with its links marked: images keep their alt,
+ * emphasis, code marks and raw HTML go. */
 static gchar *
 markdown_inline(
 	const gchar  *text
@@ -822,77 +1208,54 @@ markdown_inline(
 	static GRegex *image = NULL;
 	static GRegex *link = NULL;
 	static GRegex *reference = NULL;
+	static GRegex *autolink = NULL;
+	static GRegex *bare = NULL;
 	static GRegex *emphasis = NULL;
+	static GRegex *shortcut = NULL;
 	static GRegex *tags = NULL;
 	g_autofree gchar *a = NULL;
 	g_autofree gchar *b = NULL;
 	g_autofree gchar *c = NULL;
 	g_autofree gchar *d = NULL;
 	g_autofree gchar *e = NULL;
+	g_autofree gchar *f = NULL;
+	g_autofree gchar *g = NULL;
+	g_autofree gchar *h = NULL;
 
 	if (g_once_init_enter_pointer(&tags)) {
 		image = g_regex_new("!\\[([^\\]]*)\\]\\([^)]*\\)", G_REGEX_OPTIMIZE, 0, NULL);
-		link = g_regex_new("\\[([^\\]]*)\\]\\([^)]*\\)", G_REGEX_OPTIMIZE, 0, NULL);
-		reference = g_regex_new("\\[([^\\]]+)\\]\\[[^\\]]*\\]", G_REGEX_OPTIMIZE, 0, NULL);
+		/* one level of parentheses in the URL: .../wiki/Tallow_(fat) */
+		link = g_regex_new("\\[([^\\]]*)\\]\\(((?:[^()]|\\([^()]*\\))*)\\)", G_REGEX_OPTIMIZE, 0, NULL);
+		reference = g_regex_new("\\[([^\\]]+)\\]\\[([^\\]]*)\\]", G_REGEX_OPTIMIZE, 0, NULL);
+		autolink = g_regex_new("<(https?://[^>\\s]+)>", G_REGEX_OPTIMIZE, 0, NULL);
+		/* not inside a link's text, an attribute or code */
+		bare = g_regex_new("(?<![\\x02\"'=`\\w/])(https?://[^\\s<>\"`\\x01-\\x03]+)", G_REGEX_OPTIMIZE, 0, NULL);
 		emphasis = g_regex_new("(\\*\\*|__|~~|`)", G_REGEX_OPTIMIZE, 0, NULL);
+		shortcut = g_regex_new("\\[([^\\]]+)\\]", G_REGEX_OPTIMIZE, 0, NULL);
 		g_once_init_leave_pointer(&tags, g_regex_new("<[^>]+>", G_REGEX_OPTIMIZE, 0, NULL));
 	}
 	a = g_regex_replace(image, text, -1, 0, "\\1", 0, NULL);
-	b = g_regex_replace(link, a, -1, 0, "\\1", 0, NULL);
-	c = g_regex_replace(reference, b, -1, 0, "\\1", 0, NULL);
-	d = g_regex_replace_literal(emphasis, c, -1, 0, "", 0, NULL);
-	e = g_regex_replace_literal(tags, d, -1, 0, "", 0, NULL);
-	{
-		g_autofree gchar *f = markdown_strip_references(e);
-
-		return lrs_text_decode_entities(f);
-	}
+	b = g_regex_replace_eval(link, a, -1, 0, 0, replace_inline_link, NULL, NULL);
+	c = g_regex_replace_eval(reference, b, -1, 0, 0, replace_reference, NULL, NULL);
+	d = g_regex_replace_eval(autolink, c, -1, 0, 0, replace_url, GINT_TO_POINTER(FALSE), NULL);
+	e = g_regex_replace_eval(bare, d, -1, 0, 0, replace_url, GINT_TO_POINTER(TRUE), NULL);
+	f = g_regex_replace_literal(emphasis, e, -1, 0, "", 0, NULL);
+	g = g_regex_replace_literal(tags, f, -1, 0, "", 0, NULL);
+	h = g_regex_replace_eval(shortcut, g, -1, 0, 0, replace_reference, GINT_TO_POINTER(TRUE), NULL);
+	return lrs_text_decode_entities(h);
 }
 
-/* The reference labels of the document being read ("[label]: URL"),
- * lowercased; set by lrs_reader_blocks_from_markdown() while it runs. */
-static GPrivate reference_labels = G_PRIVATE_INIT((GDestroyNotify)g_hash_table_unref);
-
-static gboolean
-strip_reference(
-	const GMatchInfo  *match,
-	GString           *out,
-	gpointer           user_data
-){
-	GHashTable *labels = user_data;
-	g_autofree gchar *whole = g_match_info_fetch(match, 0);
-	g_autofree gchar *label = g_match_info_fetch(match, 1);
-	g_autofree gchar *key = g_utf8_strdown(label, -1);
-
-	g_string_append(out, g_hash_table_contains(labels, key) ? label : whole);
-	return FALSE;
-}
-
-static gchar *
-markdown_strip_references(
-	const gchar  *text
-){
-	static GRegex *shortcut = NULL;
-	GHashTable *labels = g_private_get(&reference_labels);
-
-	if (labels == NULL || g_hash_table_size(labels) == 0)
-		return g_strdup(text);
-	if (g_once_init_enter_pointer(&shortcut))
-		g_once_init_leave_pointer(&shortcut, g_regex_new("\\[([^\\]]+)\\]", G_REGEX_OPTIMIZE, 0, NULL));
-	return g_regex_replace_eval(shortcut, text, -1, 0, 0, strip_reference, labels, NULL);
-}
-
-/* "[label]: https://..." reference definitions: their labels, lowercased. */
+/* "[label]: https://..." reference definitions: lowercased label -> URL. */
 static GHashTable *
 reference_definitions(
 	GStrv  lines
 ){
 	static GRegex *definition = NULL;
-	GHashTable *labels = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
+	GHashTable *labels = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_free);
 	guint i;
 
 	if (g_once_init_enter_pointer(&definition))
-		g_once_init_leave_pointer(&definition, g_regex_new("^\\s{0,3}\\[([^\\]]+)\\]:\\s*\\S+",
+		g_once_init_leave_pointer(&definition, g_regex_new("^\\s{0,3}\\[([^\\]]+)\\]:\\s*(\\S+)",
 		                                                   G_REGEX_OPTIMIZE, 0, NULL));
 	for (i = 0; lines[i] != NULL; i++) {
 		g_autoptr(GMatchInfo) match = NULL;
@@ -900,7 +1263,7 @@ reference_definitions(
 		if (g_regex_match(definition, lines[i], 0, &match)) {
 			g_autofree gchar *label = g_match_info_fetch(match, 1);
 
-			g_hash_table_add(labels, g_utf8_strdown(label, -1));
+			g_hash_table_replace(labels, g_utf8_strdown(label, -1), g_match_info_fetch(match, 2));
 		}
 	}
 	return labels;
@@ -1016,10 +1379,14 @@ is_table_separator(
 	return TRUE;
 }
 
+/* A pipe table's row @row as cells; their links go to @links. */
 static JsonArray *
 table_cells(
-	const gchar  *line
+	const gchar  *line,
+	guint         row,
+	JsonArray   **links
 ){
+	static const gchar * const where[] = { "row", "cell", NULL };
 	g_autofree gchar *trimmed = g_strstrip(g_strdup(line));
 	g_auto(GStrv) parts = NULL;
 	JsonArray *cells = json_array_new();
@@ -1033,7 +1400,8 @@ table_cells(
 	parts = g_strsplit(start, "|", 20);
 	for (i = 0; parts[i] != NULL; i++) {
 		g_autofree gchar *text = markdown_inline(parts[i]);
-		g_autofree gchar *clean = lrs_reader_clean_text(text);
+		guint index[2] = { row, i };
+		g_autofree gchar *clean = take_links(text, FALSE, links, where, index);
 
 		json_array_add_string_element(cells, clean != NULL ? clean : "");
 	}
@@ -1044,18 +1412,26 @@ table_cells(
  * lrs_reader_blocks_from_markdown:
  * @blocks: where the blocks go
  * @markdown: Markdown text (a README, an issue, a post)
- * @base_url: (nullable): what relative image links resolve against
+ * @base_url: (nullable): what relative images resolve against
+ * @link_base: (nullable): what relative links resolve against
+ * @link_root: (nullable): what links starting with "/" resolve against
+ *   (the top of a repository); %NULL for the host of @link_base
  *
  * A small, forgiving reader for the Markdown found in READMEs and posts:
  * ATX headings, fenced code, lists, quotes, pipe tables, images and
- * paragraphs. Inline marks become plain text; raw HTML is stripped.
+ * paragraphs. Links (inline, reference, <URL> and bare URLs) are kept;
+ * other inline marks become plain text, and raw HTML is stripped.
  */
 void
 lrs_reader_blocks_from_markdown(
 	JsonArray    *blocks,
 	const gchar  *markdown,
-	const gchar  *base_url
+	const gchar  *base_url,
+	const gchar  *link_base,
+	const gchar  *link_root
 ){
+	MarkdownLinks *document_links;
+	g_autoptr(GString) source = NULL;
 	g_auto(GStrv) lines = NULL;
 	g_autoptr(GString) paragraph = g_string_new(NULL);
 	g_autoptr(GPtrArray) items = g_ptr_array_new_with_free_func(g_free);
@@ -1064,8 +1440,14 @@ lrs_reader_blocks_from_markdown(
 
 	if (markdown == NULL)
 		return;
-	lines = g_strsplit(markdown, "\n", -1);
-	g_private_replace(&reference_labels, reference_definitions(lines));
+	source = g_string_sized_new(strlen(markdown));
+	append_text(source, markdown);
+	lines = g_strsplit(source->str, "\n", -1);
+	document_links = g_new0(MarkdownLinks, 1);
+	document_links->labels = reference_definitions(lines);
+	document_links->base = link_base;
+	document_links->root = link_root;
+	g_private_replace(&markdown_links, document_links);
 	for (i = 0; lines[i] != NULL; i++) {
 		gchar *line = lines[i];
 		const gchar *trimmed;
@@ -1186,17 +1568,19 @@ lrs_reader_blocks_from_markdown(
 		}
 		if (trimmed[0] == '|' && lines[i + 1] != NULL && is_table_separator(lines[i + 1])) {
 			JsonArray *rows = json_array_new();
+			JsonArray *links = NULL;
 			JsonObject *block;
 
 			lrs_reader_blocks_add_paragraph(blocks, paragraph->str);
 			g_string_truncate(paragraph, 0);
-			json_array_add_array_element(rows, table_cells(line));
+			json_array_add_array_element(rows, table_cells(line, 0, &links));
 			for (i += 2; lines[i] != NULL && strchr(lines[i], '|') != NULL &&
 			             json_array_get_length(rows) < 200; i++)
-				json_array_add_array_element(rows, table_cells(lines[i]));
+				json_array_add_array_element(rows, table_cells(lines[i], json_array_get_length(rows), &links));
 			block = block_new(blocks, "table");
 			json_object_set_boolean_member(block, "header", TRUE);
 			json_object_set_array_member(block, "rows", rows);
+			set_links(block, links);
 			if (lines[i] == NULL)
 				break;
 			i--;
@@ -1221,7 +1605,7 @@ lrs_reader_blocks_from_markdown(
 	if (items->len > 0)
 		lrs_reader_blocks_add_list(blocks, items_ordered, items);
 	lrs_reader_blocks_add_paragraph(blocks, paragraph->str);
-	g_private_replace(&reference_labels, NULL);
+	g_private_replace(&markdown_links, NULL);
 }
 
 /* ------------------------------------------------------------------------ */
@@ -1364,6 +1748,9 @@ lrs_reader_page_set_body(
 			json_object_set_string_member(section, "heading",
 			                              json_object_get_string_member(block, "text"));
 			json_object_set_int_member(section, "level", level);
+			if (json_object_has_member(block, "links"))
+				json_object_set_array_member(section, "links",
+				                             json_array_ref(json_object_get_array_member(block, "links")));
 			current = json_array_new();
 			json_object_set_array_member(section, "blocks", current);
 			json_array_add_object_element(sections, section);

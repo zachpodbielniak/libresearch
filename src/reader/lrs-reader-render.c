@@ -14,7 +14,8 @@
  *   lrs_reader_render_html()  the reader view: one <article class="reader">
  *                             fragment, every string escaped, images only
  *                             through the caller's URL function (the web
- *                             UI's /proxy), links only to http(s) URLs;
+ *                             UI's /proxy), links only to http(s) URLs,
+ *                             which the caller may rewrite (to /read);
  *                             styled by data/web/main.css (.reader-*).
  *   lrs_reader_render_org()   an org document for notes: #+title and
  *                             friends, headings, lists, src blocks, tables.
@@ -123,8 +124,99 @@ typedef struct
 {
 	GString           *out;
 	LrsReaderUrlFunc   image_url;
+	LrsReaderUrlFunc   link_url;
 	gpointer           user_data;
 } Html;
+
+/* The links of a block or section, taken in order as its text is written. */
+typedef struct
+{
+	JsonArray  *links;   /* nullable */
+	guint       next;
+} Links;
+
+static gint64
+int_of(
+	JsonObject   *o,
+	const gchar  *name
+){
+	JsonNode *node = json_object_get_member(o, name);
+
+	return node != NULL && JSON_NODE_HOLDS_VALUE(node) ? json_node_get_int(node) : -1;
+}
+
+/* Opens <a> to @url: where the caller's function sends it, else the
+ * original page, marked as leaving the reader. */
+static void
+html_open_link(
+	Html         *h,
+	const gchar  *url
+){
+	g_autofree gchar *inside = h->link_url != NULL ? h->link_url(url, h->user_data) : NULL;
+
+	if (inside != NULL)
+		g_string_append(h->out, "<a href=\"");
+	else
+		g_string_append_printf(h->out, "<a%s rel=\"noopener noreferrer nofollow\" href=\"",
+		                       h->link_url != NULL ? " class=\"reader-out\"" : "");
+	append_escaped(h->out, inside != NULL ? inside : url);
+	g_string_append(h->out, "\">");
+}
+
+/*
+ * Writes @text with the links that belong to it: those from @links->next on
+ * whose @a (and @b) members are @ai (and @bi). A range that is out of
+ * order or outside the text, as in a record a query made up, is left out.
+ */
+static void
+html_text(
+	Html         *h,
+	const gchar  *text,
+	Links        *links,
+	const gchar  *a,
+	guint         ai,
+	const gchar  *b,
+	guint         bi
+){
+	const gchar *at = text;
+	gint64 position = 0;
+	gint64 length;
+
+	if (text == NULL)
+		return;
+	length = links->links != NULL ? g_utf8_strlen(text, -1) : 0;
+	for (; links->links != NULL && links->next < json_array_get_length(links->links); links->next++) {
+		JsonNode *node = json_array_get_element(links->links, links->next);
+		JsonObject *link = JSON_NODE_HOLDS_OBJECT(node) ? json_node_get_object(node) : NULL;
+		g_autofree gchar *before = NULL;
+		g_autofree gchar *inside = NULL;
+		const gchar *from;
+		const gchar *to;
+		gint64 start;
+		gint64 end;
+
+		if (link == NULL)
+			continue;
+		if ((a != NULL && int_of(link, a) != (gint64)ai) || (b != NULL && int_of(link, b) != (gint64)bi))
+			break;   /* the next item's */
+		start = int_of(link, "start");
+		end = int_of(link, "end");
+		if (start < position || end <= start || end > length || str(link, "url") == NULL ||
+		    !lrs_url_is_http(str(link, "url")))
+			continue;
+		from = g_utf8_offset_to_pointer(at, (glong)(start - position));
+		to = g_utf8_offset_to_pointer(from, (glong)(end - start));
+		before = g_strndup(at, (gsize)(from - at));
+		inside = g_strndup(from, (gsize)(to - from));
+		append_escaped(h->out, before);
+		html_open_link(h, str(link, "url"));
+		append_escaped(h->out, inside);
+		g_string_append(h->out, "</a>");
+		at = to;
+		position = end;
+	}
+	append_escaped(h->out, at);
+}
 
 static void
 html_blocks(
@@ -137,18 +229,20 @@ html_blocks(
 	for (i = 0; blocks != NULL && i < json_array_get_length(blocks); i++) {
 		JsonObject *b = json_array_get_object_element(blocks, i);
 		const gchar *type = str(b, "type");
+		Links links = { NULL, 0 };
 
 		if (type == NULL)
 			continue;
+		links.links = arr(b, "links");
 		if (strcmp(type, "paragraph") == 0) {
 			g_string_append(h->out, "<p>");
-			append_escaped(h->out, str(b, "text"));
+			html_text(h, str(b, "text"), &links, NULL, 0, NULL, 0);
 			g_string_append(h->out, "</p>\n");
 		} else if (strcmp(type, "heading") == 0) {
 			gint64 level = CLAMP(json_object_get_int_member_with_default(b, "level", 4), 3, 6);
 
 			g_string_append_printf(h->out, "<h%d>", (gint)level);
-			append_escaped(h->out, str(b, "text"));
+			html_text(h, str(b, "text"), &links, NULL, 0, NULL, 0);
 			g_string_append_printf(h->out, "</h%d>\n", (gint)level);
 		} else if (strcmp(type, "list") == 0) {
 			gboolean ordered = json_object_get_boolean_member_with_default(b, "ordered", FALSE);
@@ -157,7 +251,7 @@ html_blocks(
 			g_string_append(h->out, ordered ? "<ol>" : "<ul>");
 			for (j = 0; items != NULL && j < json_array_get_length(items); j++) {
 				g_string_append(h->out, "<li>");
-				append_escaped(h->out, json_array_get_string_element(items, j));
+				html_text(h, json_array_get_string_element(items, j), &links, "item", j, NULL, 0);
 				g_string_append(h->out, "</li>");
 			}
 			g_string_append(h->out, ordered ? "</ol>\n" : "</ul>\n");
@@ -169,11 +263,11 @@ html_blocks(
 				g_string_append(h->out, "</figcaption>");
 			}
 			g_string_append(h->out, "<pre><code>");
-			append_escaped(h->out, str(b, "text"));
+			html_text(h, str(b, "text"), &links, NULL, 0, NULL, 0);
 			g_string_append(h->out, "</code></pre></figure>\n");
 		} else if (strcmp(type, "quote") == 0) {
 			g_string_append(h->out, "<blockquote><p>");
-			append_escaped(h->out, str(b, "text"));
+			html_text(h, str(b, "text"), &links, NULL, 0, NULL, 0);
 			g_string_append(h->out, "</p></blockquote>\n");
 		} else if (strcmp(type, "table") == 0) {
 			JsonArray *rows = arr(b, "rows");
@@ -188,7 +282,7 @@ html_blocks(
 				g_string_append(h->out, "<tr>");
 				for (k = 0; cells != NULL && k < json_array_get_length(cells); k++) {
 					g_string_append_printf(h->out, "<%s>", tag);
-					append_escaped(h->out, json_array_get_string_element(cells, k));
+					html_text(h, json_array_get_string_element(cells, k), &links, "row", j, "cell", k);
 					g_string_append_printf(h->out, "</%s>", tag);
 				}
 				g_string_append(h->out, "</tr>");
@@ -279,9 +373,11 @@ html_sections(
 		g_string_append(h->out, "<section class=\"reader-section\">\n");
 		if (heading != NULL) {
 			gint tag = level >= 3 ? 3 : 2;
+			Links links = { NULL, 0 };
 
+			links.links = arr(s, "links");
 			g_string_append_printf(h->out, "<h%d>", tag);
-			append_escaped(h->out, heading);
+			html_text(h, heading, &links, NULL, 0, NULL, 0);
 			g_string_append_printf(h->out, "</h%d>\n", tag);
 		}
 		html_blocks(h, arr(s, "blocks"));
@@ -296,12 +392,38 @@ html_sections(
  *   images out
  * @user_data: data for @image_url
  *
+ * lrs_reader_render_html_full() with every link leading to the original
+ * page.
+ *
  * Returns: (transfer full): an <article class="reader"> HTML fragment
  */
 gchar *
 lrs_reader_render_html(
 	JsonNode          *page,
 	LrsReaderUrlFunc   image_url,
+	gpointer           user_data
+){
+	return lrs_reader_render_html_full(page, image_url, NULL, user_data);
+}
+
+/**
+ * lrs_reader_render_html_full:
+ * @page: a page_content record
+ * @image_url: (nullable) (scope call) (closure user_data): rewrites image
+ *   URLs; %NULL leaves images out
+ * @link_url: (nullable) (scope call) (closure user_data): rewrites the
+ *   links in the text, for example to the reader view of the page they
+ *   lead to; a link it returns %NULL for leads to the original page and
+ *   has the class "reader-out"
+ * @user_data: data for both functions
+ *
+ * Returns: (transfer full): an <article class="reader"> HTML fragment
+ */
+gchar *
+lrs_reader_render_html_full(
+	JsonNode          *page,
+	LrsReaderUrlFunc   image_url,
+	LrsReaderUrlFunc   link_url,
 	gpointer           user_data
 ){
 	Html h;
@@ -315,6 +437,7 @@ lrs_reader_render_html(
 	kind = str(p, "kind") != NULL ? str(p, "kind") : "article";
 	h.out = g_string_new(NULL);
 	h.image_url = image_url;
+	h.link_url = link_url;
 	h.user_data = user_data;
 
 	/* header: site, title, byline */

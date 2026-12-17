@@ -217,6 +217,10 @@ reader:
   # Most comments kept per forge issue or pull request
   issue_comments: 50
 
+wiki:
+  # Engines the /wiki page searches, articles opening in the reader (web-category engine ids; empty turns the page off)
+  engines: [wikipedia]
+
 privacy:
   # Log query text (off by default; only engine outcomes are logged)
   log_queries: false

@@ -408,23 +408,6 @@ cell_html(
 /* page_content and charts                                                  */
 /* ------------------------------------------------------------------------ */
 
-/* Reader images through /proxy when the visitor wants that. */
-static gchar *
-query_image_url(
-	const gchar  *url,
-	gpointer      user_data
-){
-	WebPrefs *prefs = user_data;
-	g_autofree gchar *encoded = NULL;
-
-	if (!lrs_url_is_http(url))
-		return NULL;
-	if (!prefs->image_proxy)
-		return g_strdup(url);
-	encoded = g_uri_escape_string(url, NULL, FALSE);
-	return g_strconcat("/proxy?url=", encoded, NULL);
-}
-
 /* Whether @value is a page_content record (its "schema" says so). */
 static gboolean
 is_page_record(
@@ -445,11 +428,12 @@ is_page_record(
 static void
 render_page_record(
 	GString    *out,
+	WebApp     *app,
 	LqlValue   *value,
 	WebPrefs   *prefs
 ){
 	g_autoptr(JsonNode) node = lrs_lql_value_to_json(value);
-	g_autofree gchar *html = lrs_reader_render_html(node, query_image_url, prefs);
+	g_autofree gchar *html = web_reader_html(app, prefs, node);
 	JsonObject *o = json_node_get_object(node);
 	g_autofree gchar *kind = web_escape(json_object_get_string_member_with_default(o, "kind", ""));
 	g_autofree gchar *site = web_escape(json_object_get_string_member_with_default(o, "site", ""));
@@ -508,6 +492,7 @@ render_warnings(
 static void
 render_cards(
 	GString     *out,
+	WebApp      *app,
 	LqlTable    *table,
 	WebPrefs    *prefs
 ){
@@ -535,7 +520,7 @@ render_cards(
 			g_string_append_printf(out, "<p>%s</p>", snippet);
 		}
 		if (is_page_record(lql_record_get(row, LRS_LQL_PAGE_CONTENT)))
-			render_page_record(out, lql_record_get(row, LRS_LQL_PAGE_CONTENT), prefs);
+			render_page_record(out, app, lql_record_get(row, LRS_LQL_PAGE_CONTENT), prefs);
 		g_string_append(out, "<div class=\"facts lql-chips\">");
 		for (j = 0; j < lql_table_get_n_columns(table); j++) {
 			const gchar *name = lql_column_get_name(lql_table_get_column(table, j));
@@ -562,6 +547,7 @@ render_cards(
 static void
 render_table(
 	GString   *out,
+	WebApp    *app,
 	LqlTable  *table,
 	guint      preview,
 	WebPrefs  *prefs
@@ -592,7 +578,7 @@ render_table(
 
 			if (is_page_record(value)) {
 				g_string_append(out, "<td class=\"reader-cell\">");
-				render_page_record(out, value, prefs);
+				render_page_record(out, app, value, prefs);
 				g_string_append(out, "</td>");
 			} else if (strcmp(name, "url") == 0 && lrs_url_is_http(raw)) {
 				g_autofree gchar *href = web_safe_url(raw);
@@ -680,9 +666,9 @@ render_query_page(
 		else if (web_research_render_answer(out, table))
 			; /* a research answer: the text with its sources */
 		else if (lql_table_has_column(table, "url") && lql_table_has_column(table, "title"))
-			render_cards(out, table, job->prefs);
+			render_cards(out, job->app, table, job->prefs);
 		else
-			render_table(out, table, job->preview, job->prefs);
+			render_table(out, job->app, table, job->preview, job->prefs);
 	}
 	g_string_append(out, "</section><aside>");
 	if (result != NULL)

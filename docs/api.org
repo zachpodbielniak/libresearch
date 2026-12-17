@@ -272,6 +272,7 @@ Another libresearch (or SearXNG) instance can also be used as an engine; see the
 | =/query=          | the LQL page: an editor, then the plan (=explain=1=) or the rows: result cards while the rows still have =url= and =title=, otherwise a table with the column types in its header; =403= when =lql.enabled= is false; rate limited by =rate_limit.query_per_minute= |
 | =/autocomplete=   | suggestion list fragment (htmx)                               |
 | =/help=           | how to use and configure the instance: bangs, engines per category, instant answers, themes, API/CLI examples, all rendered live from this instance; linked from the top bar and footer |
+| =/wiki=           | searches the engines in =wiki.engines= (Wikipedia) and opens the articles in the reader: =q=, =p=, =lang=; rate limited like =/search= ([[file:reader.org][reader.org]]) |
 | =/settings=       | preferences (GET form, POST save with CSRF token)              |
 | =/saved=          | saved LQL queries with their RSS feed links; POST saves one, =/saved/NAME/delete= removes one (CSRF token); off on =server.public= without =saved.allow_public= ([[file:saved-queries.org][saved-queries.org]]) |
 | =/feeds/NAME?key=KEY= | a saved query's RSS feed: runs it, records rows not seen before; =404= for an unknown name or a wrong key; rate limited by =rate_limit.query_per_minute= |

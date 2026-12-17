@@ -8,8 +8,9 @@
 /*
  * GET /read?url=URL[&fresh=1]
  *     The page as libresearch's reader renders it (lrs_reader_render_html):
- *     the same layout and theme for every site, images through /proxy, no
- *     script or style from the site. Without url, a form asks for one.
+ *     the same layout and theme for every site, images through /proxy, links
+ *     to pages the reader can show leading back to /read, no script or
+ *     style from the site. Without url, a form asks for one.
  *
  * GET /api/v1/read?url=URL[&format=json|org|text|html][&fresh=1]
  *     The page_content record (json, the default), or it rendered as org,
@@ -48,6 +49,14 @@ read_job_free(
 	g_free(job);
 }
 
+/* What the URL functions of one rendering need. */
+typedef struct
+{
+	WebApp          *app;
+	const WebPrefs  *prefs;
+	gchar           *site;   /* the host whose pages all open in the reader, or NULL */
+} ReaderView;
+
 /* Images in the reader go through /proxy when the visitor wants that
  * (ui.image_proxy); the renderer escapes what this returns. */
 static gchar *
@@ -55,15 +64,85 @@ reader_image_url(
 	const gchar  *url,
 	gpointer      user_data
 ){
-	WebPrefs *prefs = user_data;
+	ReaderView *view = user_data;
 	g_autofree gchar *encoded = NULL;
 
 	if (!lrs_url_is_http(url))
 		return NULL;
-	if (prefs == NULL || !prefs->image_proxy)
+	if (!view->prefs->image_proxy)
 		return g_strdup(url);
 	encoded = g_uri_escape_string(url, NULL, FALSE);
 	return g_strconcat("/proxy?url=", encoded, NULL);
+}
+
+/*
+ * Links in the reader stay in the reader when it can show where they lead:
+ * any page a site adapter knows, and, on a site without one, the site's
+ * other pages. The rest (a wiki's talk pages, a repository's files, other
+ * sites) lead to the original.
+ */
+static gchar *
+reader_link_url(
+	const gchar  *url,
+	gpointer      user_data
+){
+	ReaderView *view = user_data;
+	g_autofree gchar *host = NULL;
+
+	if (!lrs_reader_can_read(web_app_config(view->app), url)) {
+		host = view->site != NULL ? lrs_url_get_host(url) : NULL;
+		if (host == NULL || g_ascii_strcasecmp(host, view->site) != 0)
+			return NULL;
+	}
+	return web_reader_href(url);
+}
+
+/**
+ * web_reader_href:
+ * @url: a page
+ *
+ * Returns: (transfer full): the reader view's address for @url; its
+ *   fragment is dropped, as the view has no such anchors. Escape it like
+ *   any attribute
+ */
+gchar *
+web_reader_href(
+	const gchar  *url
+){
+	g_autofree gchar *page = g_strndup(url, strcspn(url, "#"));
+	g_autofree gchar *encoded = g_uri_escape_string(page, NULL, FALSE);
+
+	return g_strconcat("/read?url=", encoded, NULL);
+}
+
+/**
+ * web_reader_html:
+ * @app: the application
+ * @prefs: the visitor's preferences
+ * @page: a page_content record
+ *
+ * Returns: (transfer full): @page as the reader view shows it: images
+ *   through /proxy, links to pages the reader can show leading to /read
+ */
+gchar *
+web_reader_html(
+	WebApp          *app,
+	const WebPrefs  *prefs,
+	JsonNode        *page
+){
+	JsonObject *o = json_node_get_object(page);
+	const gchar *adapter = json_object_get_string_member_with_default(o, "adapter", "");
+	const gchar *url = json_object_get_string_member_with_default(o, "url", "");
+	ReaderView view = { NULL, NULL, NULL };
+	gchar *html;
+
+	view.app = app;
+	view.prefs = prefs;
+	if (strcmp(adapter, "generic") == 0 || strcmp(adapter, "recipe") == 0)
+		view.site = lrs_url_get_host(url);
+	html = lrs_reader_render_html_full(page, reader_image_url, reader_link_url, &view);
+	g_free(view.site);
+	return html;
 }
 
 /* The URL form, prefilled with @url. */
@@ -128,7 +207,7 @@ on_page_read(
 			type = "text/plain; charset=utf-8";
 			break;
 		case READ_FORMAT_HTML:
-			body = lrs_reader_render_html(page, reader_image_url, job->prefs);
+			body = web_reader_html(job->app, job->prefs, page);
 			type = "text/html; charset=utf-8";
 			break;
 		case READ_FORMAT_JSON:
@@ -151,7 +230,7 @@ on_page_read(
 	web_page_topbar(out, job->prefs, NULL, job->prefs->category);
 	g_string_append(out, "<main class=\"page reader-page\">\n");
 	if (page != NULL) {
-		g_autofree gchar *html = lrs_reader_render_html(page, reader_image_url, job->prefs);
+		g_autofree gchar *html = web_reader_html(job->app, job->prefs, page);
 
 		g_string_append(out, html);
 	} else {

@@ -254,6 +254,11 @@ static const LrsConfigKey schema[] = {
 	{ "reader.issue_comments", LRS_CONFIG_TYPE_INT, "50", 0, 500, NULL,
 	  "Most comments kept per forge issue or pull request", LRS_CONFIG_KEY_NONE },
 
+	/* wiki */
+	{ "wiki.engines", LRS_CONFIG_TYPE_STRV, "wikipedia", 0, 0, NULL,
+	  "Engines the /wiki page searches, articles opening in the reader (web-category engine ids; empty turns "
+	  "the page off)", LRS_CONFIG_KEY_NONE },
+
 	/* privacy */
 	{ "privacy.log_queries", LRS_CONFIG_TYPE_BOOL, "false", 0, 0, NULL,
 	  "Log query text (off by default; only engine outcomes are logged)", LRS_CONFIG_KEY_NONE },

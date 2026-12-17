@@ -64,8 +64,8 @@ Rate limits are token buckets per client address and scope (=rate_limit.*=), alw
 
 * The reader view
 =/read= and =/query='s /Read it here/ show pages from the reader's records, never the site's HTML:
-- a record holds no markup: page text is reduced to blocks by a whitelist sanitizer (paragraphs, headings, lists, code, quotes, tables, images); scripts, styles, forms, iframes, event handlers and hidden elements are dropped, and only http(s) image URLs are kept;
-- every string is escaped when rendered; links go only to http(s) URLs, with =rel="noopener noreferrer nofollow"=;
+- a record holds no markup: page text is reduced to blocks by a whitelist sanitizer (paragraphs, headings, lists, code, quotes, tables, images); scripts, styles, forms, iframes, event handlers and hidden elements are dropped, and only http(s) image and link URLs are kept;
+- every string is escaped when rendered; links go only to http(s) URLs: to =/read= for pages the reader can show (read on a click, through the SSRF guard, never ahead of it), else to the original with =rel="noopener noreferrer nofollow"=;
 - images load through =/proxy= when the visitor's image proxy is on (always on public instances), so image hosts never see visitors;
 - the page uses the instance's style sheets only: LQL's chart SVG is inlined without its =<style>= (the Content-Security-Policy would refuse it) and coloured by =main.css=;
 - the reader identifies itself to the sites it reads (=reader.user_agent=), as Wikimedia and Reddit ask, instead of the rotated browser User-Agent engines get;

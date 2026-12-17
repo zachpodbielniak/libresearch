@@ -88,7 +88,7 @@ Partial failure is normal and visible: every response carries one status per sel
 1. *Match.* Each adapter (=lrs-reader-mediawiki.c=, =-stackexchange.c=, =-forge.c=, =-arxiv.c=, =-man7.c=, =-mdn.c=, =-reddit.c=, =-recipe.c= with the generic adapter) declares =match()= and =start()= (contract in =lrs-reader-private.h=). =reader.adapters= lists the enabled ones, =reader.sites= adds hosts.
 2. *Job.* A =LrsReaderJob= owns its own =GCancellable= (chained to the caller's) and the deadline source; adapters chain fetches through =lrs_reader_job_fetch()= and finish with =lrs_reader_job_return()= or =_fail()=.
 3. *Record.* A =JsonObject= (=libresearch.page/1=); =lrs_lql_value_from_json()= turns it into the LQL Record of =page_content=.
-4. *Rendering.* =lrs-reader-render.c=: HTML for the reader view (images through the caller's URL function, =/proxy= in the web UI), org, text.
+4. *Rendering.* =lrs-reader-render.c=: HTML for the reader view (images and links through the caller's URL functions: =/proxy=, and =/read= for pages the reader can show, in the web UI), org, text.
 
 In LQL, the =search= source checks =lql_fetch_request_references_column(request, "page_content")= (LQL's column demand). When the query names the column, =lrs_lql_read_pages_async()= reads the first =reader.max_pages= readable rows in parallel after the search and fills them in place; failures go to =lrs_lql_executor_add_warning()= and so to =LrsLqlResult.warnings=. =get_extra_time_ms= adds one =reader.timeout_ms=. =fetch personal_index= does the same. =read "url"= is =LrsLqlReadSource= (=src/lql/lrs-lql-read.c=).
 

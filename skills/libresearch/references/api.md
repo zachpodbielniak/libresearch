@@ -30,6 +30,7 @@ Base: `http://127.0.0.1:8087` by default. OpenAPI 3.1: `GET /api/v1/openapi.yaml
 | `GET /search?q=&format=json` | SearXNG-compatible JSON (also `csv`, `rss`; `categories`, `pageno`, `language` accepted) |
 | `GET /healthz` | `{"status":"ok","version":"..."}` |
 | `GET /read?url=` | the reader view (HTML); without `url`, a form and the adapter list |
+| `GET /wiki?q=&p=&lang=` | searches `wiki.engines` (Wikipedia); articles open in the reader (HTML; for JSON use `/api/v1/search?engines=wikipedia`) |
 | `GET /research?q=` | the research page (HTML); the form posts to `/x/research/start`, polled at `/x/research/poll?r=ID`, exported at `/x/research/export?r=ID&format=org` |
 
 ### /api/v1/search parameters

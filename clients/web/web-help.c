@@ -333,6 +333,9 @@ section_tips(
 		"<div class=\"card\"><h3>Reading a result</h3><p>Your words are <mark>marked</mark> in each snippet. "
 		"The chips list the engines that found it; when they light up in the accent colour, several "
 		"engines agree, which is usually a good sign.</p></div>"
+		"<div class=\"card\"><h3>Read Wikipedia here</h3><p><a href=\"/wiki\">Wiki</a> searches Wikipedia alone and "
+		"opens articles in the reader view. Links between articles stay in the reader; an arrow marks those that "
+		"lead out.</p></div>"
 		"<div class=\"card\"><h3>Hide sites you dislike</h3><p>Add domains under <em>Blocked sites</em> in "
 		"<a href=\"/settings\">settings</a>; subdomains are included.</p></div>"
 		"</div>");

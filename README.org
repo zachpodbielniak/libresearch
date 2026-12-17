@@ -12,6 +12,7 @@ libresearch asks many search engines at once, merges and ranks what they say, ad
 - 26 engines across web, images, videos, news and code; new engines are a YAML file, no C needed.
 - Weighted reciprocal-rank fusion with URL normalization and dedup; results many engines agree on rank first.
 - Engine health with automatic suspension and backoff when an engine starts refusing.
+- A reader: Wikipedia, Stack Overflow, forges, man pages and more in one clean view whose links stay in it; =/wiki= searches Wikipedia and reads it there.
 - Instant answers: calculator, units, currency, colours, UNIX time, dictionary, Wikipedia.
 - Bangs (=!w=, =!gh=, =!img=, your own) and lenses (block, boost, rewrite domains).
 - =libresearch fetch=: readable text of any page, behind an SSRF guard, so an agent can read what it found; =--archive= reads the Wayback Machine copy of dead links.
