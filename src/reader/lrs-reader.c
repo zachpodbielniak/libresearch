@@ -39,6 +39,10 @@ G_DEFINE_FLAGS_TYPE(LrsReaderFlags, lrs_reader_flags,
 	G_DEFINE_ENUM_VALUE(LRS_READER_FLAG_ANY_PAGE, "any-page"),
 	G_DEFINE_ENUM_VALUE(LRS_READER_FLAG_NO_CACHE, "no-cache"))
 
+/* part of every cache key: raised when records gain something, so older
+ * cached ones are read again (2: links in blocks) */
+#define READER_CACHE_REVISION "2"
+
 #define READER_USER_AGENT "libresearch/" LRS_VERSION_STRING \
 	" (reader; +https://git.podbielniak.com/zachpodbielniak/libresearch)"
 
@@ -147,13 +151,17 @@ lrs_reader_site_match(
  * lrs_reader_origin:
  * @uri: a page
  *
- * Returns: (transfer full): "scheme://host[:port]" of @uri
+ * Returns: (transfer full): "scheme://host[:port]" of @uri, without the
+ *   scheme's own port
  */
 gchar *
 lrs_reader_origin(
 	GUri  *uri
 ){
-	if (g_uri_get_port(uri) > 0)
+	gint port = g_uri_get_port(uri);
+
+	/* parsing fills in the default port */
+	if (port > 0 && port != (g_strcmp0(g_uri_get_scheme(uri), "https") == 0 ? 443 : 80))
 		return g_strdup_printf("%s://%s:%d", g_uri_get_scheme(uri), g_uri_get_host(uri), g_uri_get_port(uri));
 	return g_strdup_printf("%s://%s", g_uri_get_scheme(uri), g_uri_get_host(uri));
 }
@@ -488,7 +496,7 @@ lrs_reader_job_return(
 
 	json_node_take_object(node, page);
 	if (cache != NULL && lrs_config_get_int(job->config, "reader.cache_ttl") > 0) {
-		g_autofree gchar *key = g_strconcat(job->adapter->id, " ", job->url, NULL);
+		g_autofree gchar *key = g_strconcat(READER_CACHE_REVISION " ", job->adapter->id, " ", job->url, NULL);
 		gchar *text = json_to_string(node, FALSE);
 		gsize length = strlen(text);
 		g_autoptr(GBytes) bytes = g_bytes_new_take(text, length);
@@ -571,7 +579,7 @@ from_cache(
 
 	if (cache == NULL || ttl <= 0)
 		return NULL;
-	key = g_strconcat(adapter->id, " ", url, NULL);
+	key = g_strconcat(READER_CACHE_REVISION " ", adapter->id, " ", url, NULL);
 	bytes = lrs_cache_lookup(cache, "reader", key, ttl, NULL);
 	if (bytes == NULL)
 		return NULL;

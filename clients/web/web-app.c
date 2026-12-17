@@ -380,7 +380,8 @@ rate_middleware(
 		limiter = app->limit_query; /* a query (or a feed, a save, a read) may run searches, model calls, page reads */
 	else if (is_api_request(request))
 		limiter = app->limit_api;
-	else if (g_strcmp0(path, "/search") == 0 || g_strcmp0(path, "/autocomplete") == 0)
+	else if (g_strcmp0(path, "/search") == 0 || g_strcmp0(path, "/autocomplete") == 0 ||
+	         g_strcmp0(path, "/wiki") == 0)
 		limiter = app->limit_search;
 	else if (g_str_has_prefix(path, "/x/") && htmx_request_get_method(request) == HTMX_METHOD_POST)
 		limiter = app->limit_search; /* module actions; their polls (GET) are not limited here */
@@ -486,6 +487,7 @@ web_app_new(
 	web_query_register(app, router);   /* before the API's catch-all */
 	web_research_register(app, router); /* so is /api/v1/research */
 	web_read_register(app, router);     /* and /api/v1/read */
+	web_wiki_register(app, router);
 	web_saved_register(app, router);   /* so is /api/v1/saved */
 	web_api_register(app, router);
 	web_proxy_register(app, router);

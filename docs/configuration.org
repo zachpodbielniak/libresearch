@@ -58,6 +58,7 @@ The authoritative list with types, ranges and defaults is [[file:config-referenc
 | =privacy=     | whether query text is logged (off)                                               |
 | =lql=         | LQL on or off (=enabled=) and its limits: =max_query_chars=, =max_stages=, =max_rows=, =max_model_rows=, =timeout_ms=, =max_bytes= ([[file:lql.org][lql.org]]) |
 | =reader=      | the reader: on/off, adapters, extra sites, page cap, deadline, cache, API bases and keys, recipe sites, comment limits, public use ([[file:reader.org][reader.org]]) |
+| =wiki=        | the engines =/wiki= searches ([[file:reader.org][reader.org]]) |
 | =saved=       | saved LQL queries and their RSS feeds: on/off, the file, =max_queries=, =max_seen=, =allow_public= ([[file:saved-queries.org][saved-queries.org]]) |
 | =plugins=     | modules on/off, extra module and engine directories, the =config.c= script       |
 | =engines=     | per-engine overrides and inline engine definitions ([[file:engines.org][engines.org]]) |

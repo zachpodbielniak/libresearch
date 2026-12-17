@@ -30,7 +30,21 @@
       "blocks" : [
         {
           "type" : "paragraph",
-          "text" : "A small library for tallow."
+          "text" : "A small library for tallow.",
+          "links" : [
+            {
+              "start" : 8,
+              "end" : 15,
+              "text" : "library",
+              "url" : "https://example.org"
+            },
+            {
+              "start" : 20,
+              "end" : 26,
+              "text" : "tallow",
+              "url" : "https://en.wikipedia.org/wiki/Tallow"
+            }
+          ]
         }
       ]
     },

@@ -84,10 +84,11 @@ lrs_reader_read_finish(
  * @user_data: the data given with the function
  *
  * Rewrites a URL a rendered page will load or link to, for example an
- * image through the instance's /proxy.
+ * image through the instance's /proxy, or a link to a page the reader
+ * knows into the instance's /read.
  *
- * Returns: (transfer full) (nullable): the URL to use; %NULL leaves the
- *   image out
+ * Returns: (transfer full) (nullable): the URL to use; %NULL leaves an
+ *   image out, and a link leading to the original page
  */
 typedef gchar *(*LrsReaderUrlFunc)(const gchar *url, gpointer user_data);
 
@@ -95,6 +96,14 @@ gchar *
 lrs_reader_render_html(
 	JsonNode          *page,
 	LrsReaderUrlFunc   image_url,
+	gpointer           user_data
+);
+
+gchar *
+lrs_reader_render_html_full(
+	JsonNode          *page,
+	LrsReaderUrlFunc   image_url,
+	LrsReaderUrlFunc   link_url,
 	gpointer           user_data
 );
 

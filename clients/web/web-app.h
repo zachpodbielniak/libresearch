@@ -435,13 +435,33 @@ web_query_redirect(
 	const gchar  *q
 );
 
-/* web-research.c */
+/* web-read.c */
+gchar *
+web_reader_href(
+	const gchar  *url
+);
+
+gchar *
+web_reader_html(
+	WebApp          *app,
+	const WebPrefs  *prefs,
+	JsonNode        *page
+);
 
 void
 web_read_register(
 	WebApp      *app,
 	HtmxRouter  *router
 );
+
+/* web-wiki.c */
+void
+web_wiki_register(
+	WebApp      *app,
+	HtmxRouter  *router
+);
+
+/* web-research.c */
 
 void
 web_research_register(

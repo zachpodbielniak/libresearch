@@ -1776,6 +1776,112 @@ test_reader_links(
 	g_assert_null(strstr(body, "reader-link"));
 }
 
+/* Links in the reader lead back into it: to pages a site adapter knows and
+ * to other pages of a site without one; the rest lead out. */
+static void
+test_reader_rewrites_links(
+	Fixture        *f,
+	gconstpointer   data
+){
+	g_autofree gchar *page_url = NULL;
+	g_autofree gchar *encoded = NULL;
+	g_autofree gchar *path = NULL;
+	g_autofree gchar *body = NULL;
+	g_autofree gchar *same = NULL;
+
+	(void)data;
+	lrs_test_server_add(f->engines, "/page.html", 200, "text/html; charset=utf-8",
+	                    "<html><body><main><p><a href=\"/next.html#part\">next</a> "
+	                    "<a href=\"https://en.wikipedia.org/wiki/Tallow#Uses\">tallow</a> "
+	                    "<a href=\"https://en.wikipedia.org/wiki/Special:Random\">random</a> "
+	                    "<a href=\"https://other.example/\">other</a></p></main></body></html>");
+	page_url = lrs_test_server_url(f->engines, "/page.html");
+	encoded = g_uri_escape_string(page_url, NULL, FALSE);
+	path = g_strdup_printf("/read?url=%s", encoded);
+	g_assert_cmpuint(get(f, path, NULL, &body, NULL), ==, 200);
+	same = g_strdup_printf("<a href=\"/read?url=%.*snext.html\">next</a>",
+	                       (gint)(strlen(encoded) - strlen("page.html")), encoded);
+	g_assert_nonnull(strstr(body, same));
+	g_assert_nonnull(strstr(body, "<a href=\"/read?url=https%3A%2F%2Fen.wikipedia.org%2Fwiki%2FTallow\">tallow</a>"));
+	g_assert_nonnull(strstr(body, "href=\"https://en.wikipedia.org/wiki/Special:Random\">random</a>"));
+	g_assert_nonnull(strstr(body, "<a class=\"reader-out\" rel=\"noopener noreferrer nofollow\" "
+	                              "href=\"https://other.example/\">other</a>"));
+}
+
+/* two engines for /wiki, under the fixture's engines: */
+#define WIKI_ENGINES \
+	"  known:\n    categories: [web]\n    format: json\n    url: \"@BASE@/known?q={query}\"\n" \
+	"    paging: { start: 1, step: 1 }\n    results: results\n    fields: { url: url, title: title }\n" \
+	"  secret:\n    categories: [web]\n    format: json\n    url: \"@BASE@/secret?q={query}\"\n" \
+	"    confidential: true\n    results: results\n    fields: { url: url, title: title }\n"
+
+/* /wiki searches the engines in wiki.engines only, and opens articles in
+ * the reader */
+static void
+test_wiki(
+	Fixture        *f,
+	gconstpointer   data
+){
+	g_autofree gchar *body = NULL;
+
+	(void)data;
+	lrs_test_server_add(f->engines, "/known", 200, "application/json",
+	                    "{\"results\":[{\"url\":\"https://en.wikipedia.org/wiki/Tallow\",\"title\":\"Tallow & suet\"},"
+	                    "{\"url\":\"https://unknown.example/x\",\"title\":\"Other\"}]}");
+	lrs_test_server_add(f->engines, "/secret", 200, "application/json",
+	                    "{\"results\":[{\"url\":\"https://en.wikipedia.org/wiki/Suet\",\"title\":\"Suet\"}]}");
+
+	/* the form, also for a search that is only a bang */
+	g_assert_cmpuint(get(f, "/wiki", NULL, &body, NULL), ==, 200);
+	g_assert_nonnull(strstr(body, "action=\"/wiki\""));
+	g_clear_pointer(&body, g_free);
+	g_assert_cmpuint(get(f, "/wiki?q=%21gh", NULL, &body, NULL), ==, 200);
+	g_assert_null(strstr(body, "class=\"result\""));
+	g_clear_pointer(&body, g_free);
+
+	/* articles: readable ones open here, with the original beside them;
+	 * neither engines= nor a bang changes what is searched */
+	g_assert_cmpuint(get(f, "/wiki?q=%21gh+tallow&engines=secret&lang=de", NULL, &body, NULL), ==, 200);
+	g_assert_nonnull(strstr(body, "<h3><a href=\"/read?url=https%3A%2F%2Fen.wikipedia.org%2Fwiki%2FTallow\">"
+	                              "Tallow &amp; suet</a></h3>"));
+	g_assert_nonnull(strstr(body, "href=\"https://en.wikipedia.org/wiki/Tallow\" rel=\"noreferrer\">Original</a>"));
+	g_assert_nonnull(strstr(body, "<h3><a href=\"https://unknown.example/x\" rel=\"noreferrer\">Other</a></h3>"));
+	g_assert_null(strstr(body, "Suet"));
+	g_assert_nonnull(strstr(body, "/wiki?q=tallow&amp;p=2&amp;lang=de"));
+	g_assert_nonnull(strstr(body, "value=\"tallow\""));
+	g_clear_pointer(&body, g_free);
+
+	g_assert_cmpuint(get(f, "/wiki?q=tallow&p=x", NULL, &body, NULL), ==, 400);
+}
+
+/* A confidential engine's articles are never fetched: they link out. */
+static void
+test_wiki_confidential(
+	Fixture        *f,
+	gconstpointer   data
+){
+	g_autofree gchar *body = NULL;
+
+	(void)data;
+	lrs_test_server_add(f->engines, "/secret", 200, "application/json",
+	                    "{\"results\":[{\"url\":\"https://en.wikipedia.org/wiki/Suet\",\"title\":\"Suet\"}]}");
+	g_assert_cmpuint(get(f, "/wiki?q=suet", NULL, &body, NULL), ==, 200);
+	g_assert_nonnull(strstr(body, "<h3><a href=\"https://en.wikipedia.org/wiki/Suet\" rel=\"noreferrer\">Suet</a></h3>"));
+	g_assert_null(strstr(body, "/read?url="));
+}
+
+static void
+test_wiki_off(
+	Fixture        *f,
+	gconstpointer   data
+){
+	g_autofree gchar *body = NULL;
+
+	(void)data;
+	g_assert_cmpuint(get(f, "/wiki?q=tallow", NULL, &body, NULL), ==, 404);
+	g_assert_nonnull(strstr(body, "wiki.engines"));
+}
+
 /* the chart command draws inline SVG on /query, without a <style> the CSP
  * would refuse */
 static void
@@ -1811,6 +1917,14 @@ main(
 	           "  secret:\n    categories: [web]\n    format: json\n    url: \"@BASE@/known?q={query}\"\n"
 	           "    confidential: true\n    results: results\n    fields: { url: url, title: title }\n",
 	           fixture_setup, test_reader_links, fixture_teardown);
+	g_test_add("/web/reader-rewrites-links", Fixture,
+	           "safe_fetch:\n  allow_private: true\nreader:\n  cache_ttl: 0\n",
+	           fixture_setup, test_reader_rewrites_links, fixture_teardown);
+	g_test_add("/web/wiki", Fixture, WIKI_ENGINES "wiki:\n  engines: [known]\n",
+	           fixture_setup, test_wiki, fixture_teardown);
+	g_test_add("/web/wiki-confidential", Fixture, WIKI_ENGINES "wiki:\n  engines: [secret]\n",
+	           fixture_setup, test_wiki_confidential, fixture_teardown);
+	g_test_add("/web/wiki-off", Fixture, "wiki:\n  engines: []\n", fixture_setup, test_wiki_off, fixture_teardown);
 	g_test_add("/web/query-chart", Fixture, NULL, fixture_setup, test_query_chart, fixture_teardown);
 	g_test_add("/web/help", Fixture,
 	           "bangs:\n  - { trigger: zz, name: \"Zed <b>& co\", url: \"https://zz.example/?q={query}\" }\n"

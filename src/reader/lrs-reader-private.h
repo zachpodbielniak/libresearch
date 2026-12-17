@@ -21,7 +21,8 @@ G_BEGIN_DECLS
  *                       finish with lrs_reader_job_return() or _fail().
  *
  * Adapters never keep HTML: page text becomes "blocks" (paragraph,
- * heading, list, code, quote, table, image), which renderers escape.
+ * heading, list, code, quote, table, image), which renderers escape;
+ * the links in it are listed beside the text.
  */
 
 typedef struct _LrsReaderJob LrsReaderJob;
@@ -248,7 +249,9 @@ void
 lrs_reader_blocks_from_markdown(
 	JsonArray    *blocks,
 	const gchar  *markdown,
-	const gchar  *base_url
+	const gchar  *base_url,
+	const gchar  *link_base,
+	const gchar  *link_root
 );
 
 gchar *

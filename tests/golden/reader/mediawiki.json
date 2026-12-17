@@ -24,7 +24,15 @@
       "blocks" : [
         {
           "type" : "paragraph",
-          "text" : "Tallow is a rendered form of beef or mutton suet."
+          "text" : "Tallow is a rendered form of beef or mutton suet.",
+          "links" : [
+            {
+              "start" : 44,
+              "end" : 48,
+              "text" : "suet",
+              "url" : "http://mock/wiki/Suet"
+            }
+          ]
         }
       ]
     },

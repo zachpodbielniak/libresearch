@@ -121,8 +121,9 @@ flavour_of(
 	return -1;
 }
 
-/* Fills @d from @uri; FALSE when the page is neither a repository nor an
- * issue the adapter reads. */
+/* Fills @d from @uri; FALSE when the page is neither a repository's own
+ * page nor an issue the adapter reads. Its files, wiki, commits and lists
+ * are other pages: the README must not stand in for them. */
 static gboolean
 parse_target(
 	LrsConfig  *config,
@@ -150,19 +151,21 @@ parse_target(
 			const gchar *what = i + 1 < n ? segs[i + 1] : NULL;
 			const gchar *number = i + 2 < n ? segs[i + 2] : NULL;
 
-			if (what != NULL && (strcmp(what, "issues") == 0 || strcmp(what, "merge_requests") == 0)) {
-				d->number = parse_number(number);
-				d->merge = strcmp(what, "merge_requests") == 0;
-				if (d->number == 0)
-					return FALSE;
-			}
+			if (what == NULL || (strcmp(what, "issues") != 0 && strcmp(what, "merge_requests") != 0))
+				return FALSE;
+			d->number = parse_number(number);
+			d->merge = strcmp(what, "merge_requests") == 0;
+			if (d->number == 0)
+				return FALSE;
 		}
 		if (strchr(d->project, '/') == NULL)
 			return FALSE;
 	} else {
 		d->project = g_strdup_printf("%s/%s", segs[0], segs[1]);
-		if (n >= 4 && (strcmp(segs[2], "issues") == 0 || strcmp(segs[2], "pull") == 0 ||
-		               strcmp(segs[2], "pulls") == 0)) {
+		if (n > 2) {
+			if (n < 4 || (strcmp(segs[2], "issues") != 0 && strcmp(segs[2], "pull") != 0 &&
+			              strcmp(segs[2], "pulls") != 0))
+				return FALSE;
 			d->number = parse_number(segs[3]);
 			if (d->number == 0)
 				return FALSE;
@@ -324,7 +327,8 @@ on_comments(
 			lrs_reader_set_string(comment, "published", lrs_reader_json_string(item, "created_at"));
 			json_object_set_int_member(comment, "depth", 0);
 			json_object_set_null_member(comment, "score");
-			lrs_reader_blocks_from_markdown(blocks, lrs_reader_json_string(item, "body"), job->url);
+			lrs_reader_blocks_from_markdown(blocks, lrs_reader_json_string(item, "body"), job->url,
+			                                job->url, NULL);
 			json_object_set_array_member(comment, "blocks", blocks);
 			json_array_add_object_element(comments, comment);
 		}
@@ -356,7 +360,7 @@ on_comments(
 	json_object_set_int_member(facts, "comments", json_array_get_length(comments));
 
 	/* the opening post: the page body and the thread's first entry */
-	lrs_reader_blocks_from_markdown(post_blocks, text, job->url);
+	lrs_reader_blocks_from_markdown(post_blocks, text, job->url, job->url, NULL);
 	post = json_object_new();
 	lrs_reader_set_string(post, "author", lrs_reader_json_string(page, "author"));
 	lrs_reader_set_string(post, "published", lrs_reader_json_string(page, "published"));
@@ -424,6 +428,8 @@ return_readme(
 	g_autoptr(JsonArray) blocks = json_array_new();
 	g_autofree gchar *origin = lrs_reader_origin(job->uri);
 	g_autofree gchar *raw_base = NULL;
+	g_autofree gchar *link_root = NULL;
+	g_autofree gchar *link_base = NULL;
 	JsonObject *page = lrs_reader_page_new("readme", job->adapter->id, site_name(d), job->url);
 	JsonObject *facts = json_object_get_object_member(page, "facts");
 	JsonObject *license = member_object(d->repo, "license");
@@ -434,22 +440,28 @@ return_readme(
 	gint64 forks;
 	guint i;
 
-	/* where relative README links point: the raw files of the branch */
+	/* a README's relative images are the raw files of the branch, its
+	 * relative links the forge's pages about them */
 	switch (d->flavour) {
 	case FORGE_GITHUB:
 		raw_base = g_strdup_printf("https://raw.githubusercontent.com/%s/%s/%s", d->project,
 		                           d->branch != NULL ? d->branch : "HEAD", readme_dir != NULL ? readme_dir : "");
+		link_root = g_strdup_printf("%s/%s/blob/%s/", origin, d->project, d->branch != NULL ? d->branch : "HEAD");
 		break;
 	case FORGE_GITLAB:
 		raw_base = g_strdup_printf("%s/%s/-/raw/%s/%s", origin, d->project, d->branch != NULL ? d->branch : "HEAD",
 		                           readme_dir != NULL ? readme_dir : "");
+		link_root = g_strdup_printf("%s/%s/-/blob/%s/", origin, d->project, d->branch != NULL ? d->branch : "HEAD");
 		break;
 	case FORGE_FORGEJO:
 	default:
 		raw_base = g_strdup_printf("%s/%s/raw/branch/%s/%s", origin, d->project,
 		                           d->branch != NULL ? d->branch : "main", readme_dir != NULL ? readme_dir : "");
+		link_root = g_strdup_printf("%s/%s/src/branch/%s/", origin, d->project,
+		                            d->branch != NULL ? d->branch : "main");
 		break;
 	}
+	link_base = g_strconcat(link_root, readme_dir, NULL);
 	lrs_reader_set_string(page, "title", d->project);
 	lrs_reader_set_string(page, "summary", description);
 	lrs_reader_set_string(page, "author", d->flavour == FORGE_GITHUB || d->flavour == FORGE_FORGEJO
@@ -498,7 +510,7 @@ return_readme(
 	    json_object_get_boolean_member_with_default(d->repo, "archived", FALSE))
 		json_object_set_boolean_member(facts, "archived", TRUE);
 
-	lrs_reader_blocks_from_markdown(blocks, readme, raw_base);
+	lrs_reader_blocks_from_markdown(blocks, readme, raw_base, link_base, link_root);
 	lrs_reader_page_set_body(page, blocks, (guint)lrs_config_get_int(job->config, "reader.max_blocks"));
 	lrs_reader_job_return(job, page);
 }

@@ -121,7 +121,7 @@ add_comments(
 		                       lrs_reader_epoch_to_iso((gint64)json_object_get_double_member_with_default(data, "created_utc", 0)));
 		json_object_set_int_member(comment, "score", json_object_get_int_member_with_default(data, "score", 0));
 		json_object_set_int_member(comment, "depth", depth);
-		lrs_reader_blocks_from_markdown(blocks, lrs_reader_json_string(data, "body"), job->url);
+		lrs_reader_blocks_from_markdown(blocks, lrs_reader_json_string(data, "body"), job->url, job->url, NULL);
 		json_object_set_array_member(comment, "blocks", blocks);
 		json_array_add_object_element(out, comment);
 		if (depth + 1 < max_depth && json_object_has_member(data, "replies") &&
@@ -193,7 +193,7 @@ on_thread(
 		json_object_set_boolean_member(facts, "nsfw", TRUE);
 
 	/* the post: its text, or what it links to */
-	lrs_reader_blocks_from_markdown(post_blocks, lrs_reader_json_string(post_data, "selftext"), job->url);
+	lrs_reader_blocks_from_markdown(post_blocks, lrs_reader_json_string(post_data, "selftext"), job->url, job->url, NULL);
 	link = lrs_reader_json_string(post_data, "url_overridden_by_dest");
 	hint = lrs_reader_json_string(post_data, "post_hint");
 	if (link != NULL && g_strcmp0(hint, "image") == 0) {

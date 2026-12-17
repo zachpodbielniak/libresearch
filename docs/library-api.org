@@ -87,6 +87,7 @@ main(void)
 | =lrs_reader_read_async= / =_finish=           | a page through the reader: a =libresearch.page/1= =JsonNode= (=LrsReaderFlags=: =ANY_PAGE=, =NO_CACHE=) |
 | =lrs_reader_match= / =lrs_reader_can_read=    | which adapter would read a URL (offline), and whether the reader may run here |
 | =lrs_reader_render_html= / =_org= / =_text=   | a record as the reader view fragment (with an image URL function), org or text |
+| =lrs_reader_render_html_full=                 | the same fragment with a function for the links too, for example to keep them in your reader |
 | =lrs_lql_read_pages_async= / =_finish=        | fill =page_content= of a source's rows when the query names it (sources of result rows) |
 | =lrs_lql_executor_add_warning=                | add a line to a run's =LrsLqlResult.warnings= |
 | =lrs_context_emit_page_read=                  | announce a page read some other way (the index module saves it) |

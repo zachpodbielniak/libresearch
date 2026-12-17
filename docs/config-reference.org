@@ -98,6 +98,7 @@
 | =reader.reddit_comments= | int 0..500 | =50= | no | Most Reddit comments kept per thread |
 | =reader.reddit_depth= | int 1..10 | =3= | no | Deepest Reddit reply level kept |
 | =reader.issue_comments= | int 0..500 | =50= | no | Most comments kept per forge issue or pull request |
+| =wiki.engines= | list | =wikipedia= | no | Engines the /wiki page searches, articles opening in the reader (web-category engine ids; empty turns the page off) |
 | =privacy.log_queries= | bool | =false= | no | Log query text (off by default; only engine outcomes are logged) |
 | =plugins.enabled= | bool | =true= | yes | Load GModule modules and crispy script plugins |
 | =plugins.dirs= | list | =""= | yes | Extra directories searched for .so modules and .c script plugins |

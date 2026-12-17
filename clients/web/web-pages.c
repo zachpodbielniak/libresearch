@@ -84,7 +84,7 @@ web_page_open(
  * web_page_close:
  * @out: the page being built
  *
- * Appends the footer (with the help, settings and API links) and closes
+ * Appends the footer (with the wiki, help, settings and API links) and closes
  * the document.
  */
 void
@@ -93,6 +93,7 @@ web_page_close(
 ){
 	g_string_append(out,
 		"<footer>libresearch " LRS_VERSION " \xc2\xb7 "
+		"<a href=\"/wiki\">wiki</a> \xc2\xb7 "
 		"<a href=\"/help\">help</a> \xc2\xb7 "
 		"<a href=\"/settings\">settings</a> \xc2\xb7 "
 		"<a href=\"/api/v1/openapi.yaml\">API</a> \xc2\xb7 "
@@ -145,7 +146,7 @@ search_form(
  * @value: (nullable): text for the search box
  * @category: the category the form submits
  *
- * Appends the top bar: brand, search form and the help/settings links.
+ * Appends the top bar: brand, search form and the wiki, saved, help and settings links.
  */
 void
 web_page_topbar(
@@ -157,7 +158,7 @@ web_page_topbar(
 	g_string_append_printf(out, "<header class=\"topbar\"><a class=\"brand\" href=\"/\">%s"
 	                       "<span>libre<span class=\"dot\">search</span></span></a>", logo_svg);
 	search_form(out, prefs, value, category, FALSE);
-	g_string_append(out, "<nav class=\"toplinks\"><a href=\"/saved\">Saved</a><a href=\"/help\">Help</a><a href=\"/settings\">Settings</a></nav></header>\n");
+	g_string_append(out, "<nav class=\"toplinks\"><a href=\"/wiki\">Wiki</a><a href=\"/saved\">Saved</a><a href=\"/help\">Help</a><a href=\"/settings\">Settings</a></nav></header>\n");
 }
 
 static void
@@ -478,8 +479,7 @@ render_result(
 	/* the reader view, for sites a reader adapter knows; never for
 	 * confidential results, whose pages must not be fetched by us */
 	if (!confidential && lrs_reader_can_read(web_app_config(app), result->url)) {
-		g_autofree gchar *encoded = g_uri_escape_string(result->url, NULL, FALSE);
-		g_autofree gchar *href = g_strconcat("/read?url=", encoded, NULL);
+		g_autofree gchar *href = web_reader_href(result->url);
 		g_autofree gchar *escaped = web_escape(href);
 
 		g_string_append_printf(out, "<a class=\"reader-link\" href=\"%s\" title=\"Read it here, in libresearch's "

@@ -125,6 +125,13 @@ test_match(void)
 		{ "https://de.m.wikipedia.org/wiki/Talg", "mediawiki" },
 		{ "https://wiki.archlinux.org/title/Systemd", "mediawiki" },
 		{ "https://en.wikipedia.org/wiki/Special:Random", NULL },
+		{ "https://en.wikipedia.org/wiki/File%3ATallow.jpg", NULL },
+		{ "https://en.wikipedia.org/wiki/User_talk:Someone", NULL },
+		{ "https://en.wikipedia.org/wiki/2001:_A_Space_Odyssey", "mediawiki" },
+		{ "https://en.wikipedia.org/wiki/2001%3A_A_Space_Odyssey", "mediawiki" },
+		{ "https://en.wikipedia.org/wiki/Re:Zero", "mediawiki" },
+		{ "https://en.wikipedia.org/w/index.php?title=Tallow", "mediawiki" },
+		{ "https://en.wikipedia.org/w/index.php?title=Tallow&action=edit", NULL },
 		{ "https://stackoverflow.com/questions/1642028/what-is-the-operator", "stackexchange" },
 		{ "https://unix.stackexchange.com/q/12345", "stackexchange" },
 		{ "https://superuser.com/a/99", "stackexchange" },
@@ -132,6 +139,11 @@ test_match(void)
 		{ "https://github.com/neovim/neovim", "forge" },
 		{ "https://github.com/neovim/neovim/issues/1", "forge" },
 		{ "https://github.com/settings/profile", NULL },
+		{ "https://github.com/neovim/neovim/blob/master/CONTRIBUTING.md", NULL },
+		{ "https://github.com/neovim/neovim/wiki", NULL },
+		{ "https://github.com/neovim/neovim/issues", NULL },
+		{ "https://gitlab.com/gitlab-org/gitlab-runner", "forge" },
+		{ "https://gitlab.com/gitlab-org/gitlab-runner/-/blob/main/README.md", NULL },
 		{ "https://gitlab.com/gitlab-org/gitlab-runner/-/issues/5", "forge" },
 		{ "https://codeberg.org/forgejo/forgejo", "forge" },
 		{ "https://arxiv.org/abs/1706.03762", "arxiv" },
@@ -601,6 +613,205 @@ test_markdown(
 	g_assert_null(strstr(org, "[tallow]:"));
 }
 
+/* ------------------------------------------------------------------------ */
+/* Links                                                                    */
+/* ------------------------------------------------------------------------ */
+
+/* Checks every link of @blocks: its range of the text it names is its
+ * "text". Appends "text -> url" lines to @out. */
+static void
+collect_links(
+	JsonArray  *blocks,
+	GString    *out
+){
+	guint i;
+	guint j;
+
+	for (i = 0; i < json_array_get_length(blocks); i++) {
+		JsonObject *b = json_array_get_object_element(blocks, i);
+		JsonArray *links = json_object_has_member(b, "links") ? json_object_get_array_member(b, "links") : NULL;
+
+		for (j = 0; links != NULL && j < json_array_get_length(links); j++) {
+			JsonObject *l = json_array_get_object_element(links, j);
+			g_autofree gchar *range = NULL;
+			const gchar *text;
+
+			if (json_object_has_member(l, "item"))
+				text = json_array_get_string_element(json_object_get_array_member(b, "items"),
+				                                     (guint)json_object_get_int_member(l, "item"));
+			else if (json_object_has_member(l, "row"))
+				text = json_array_get_string_element(
+					json_array_get_array_element(json_object_get_array_member(b, "rows"),
+					                             (guint)json_object_get_int_member(l, "row")),
+					(guint)json_object_get_int_member(l, "cell"));
+			else
+				text = json_object_get_string_member(b, "text");
+			range = g_utf8_substring(text, json_object_get_int_member(l, "start"),
+			                         json_object_get_int_member(l, "end"));
+			g_assert_cmpstr(range, ==, json_object_get_string_member(l, "text"));
+			g_string_append_printf(out, "%s -> %s\n", range, json_object_get_string_member(l, "url"));
+		}
+	}
+}
+
+static gchar *
+page_links(
+	JsonNode  *page
+){
+	JsonArray *sections = json_object_get_array_member(json_node_get_object(page), "sections");
+	GString *out = g_string_new(NULL);
+	guint i;
+
+	for (i = 0; i < json_array_get_length(sections); i++)
+		collect_links(json_object_get_array_member(json_array_get_object_element(sections, i), "blocks"), out);
+	return g_string_free(out, FALSE);
+}
+
+/* Links in HTML: every kind of block, text of more than one byte a
+ * character, a link around blocks, and the ones that are left out. */
+static void
+test_links_html(
+	Fixture        *f,
+	gconstpointer   data
+){
+	static const gchar *html =
+		"<html><head><title>T</title></head><body><main>"
+		"<p>Caf\xc3\xa9 \xe2\x80\x94 <a href=\"/wiki/Suet\">  beef <b>suet</b> </a>, then <a href=\"other#part\">more</a>.</p>"
+		"<p><a href=\"#here\">here</a> <a href=\"/links.html#x\">self</a> <a href=\"javascript:x()\">js</a> "
+		"<a href=\"mailto:a@b.example\">mail</a> <a href=\"/w?title=New&amp;redlink=1\">unwritten</a> "
+		"<a href=\"/img\"><img src=\"data:x\"></a>&#1;aHR0cHM6Ly9ldmlsLmV4YW1wbGUv&#2;forged&#3;</p>"
+		"<ul><li>none</li><li>an <a href=\"//cdn.example/i\">item</a><ul><li><a href=\"/sub\">sub</a></li></ul></li></ul>"
+		"<table><tr><th>a</th><th>b</th></tr><tr><td>1</td><td><a href=\"https://x.example/?a=1&amp;b=2\">cell</a></td></tr></table>"
+		"<pre>see  <a href=\"/man/open.2.html\">open(2)</a>\n  end</pre>"
+		"<blockquote>so <a href=\"/q\">said</a></blockquote>"
+		"<a href=\"/card\"><h4>Card</h4><div>About it</div></a><p>after</p>"
+		"<h2><a href=\"/h\">Head</a> line</h2><p>end</p>"
+		"</main></body></html>";
+	g_autoptr(GError) error = NULL;
+	g_autoptr(JsonNode) page = NULL;
+	g_autofree gchar *url = g_strconcat(f->base, "/links.html", NULL);
+	g_autofree gchar *links = NULL;
+	g_autofree gchar *plain = NULL;
+	g_autofree gchar *rendered = NULL;
+	g_auto(GStrv) parts = NULL;
+	JsonArray *sections;
+	JsonObject *last;
+
+	(void)data;
+	lrs_test_server_add(f->server, "/links.html", 200, "text/html; charset=utf-8", html);
+	page = read_page(f, url, LRS_READER_FLAG_ANY_PAGE, &error);
+	g_assert_no_error(error);
+	links = page_links(page);
+	parts = g_strsplit(links, f->base, -1);
+	plain = g_strjoinv("http://mock", parts);
+	g_assert_cmpstr(plain, ==,
+		"beef suet -> http://mock/wiki/Suet\n"
+		"more -> http://mock/other#part\n"
+		"item -> https://cdn.example/i\n"
+		"sub -> http://mock/sub\n"
+		"cell -> https://x.example/?a=1&b=2\n"
+		"open(2) -> http://mock/man/open.2.html\n"
+		"said -> http://mock/q\n"
+		"Card -> http://mock/card\n"
+		"About it -> http://mock/card\n");
+
+	/* a section heading keeps its own links */
+	sections = json_object_get_array_member(json_node_get_object(page), "sections");
+	last = json_array_get_object_element(sections, json_array_get_length(sections) - 1);
+	g_assert_cmpstr(json_object_get_string_member(last, "heading"), ==, "Head line");
+	g_assert_cmpint(json_array_get_length(json_object_get_array_member(last, "links")), ==, 1);
+
+	/* code keeps its whitespace around a link */
+	rendered = lrs_reader_render_html(page, NULL, NULL);
+	g_assert_nonnull(strstr(rendered, ">open(2)</a>\n  end</code>"));
+	g_assert_nonnull(strstr(rendered, "see  <a "));
+	g_assert_null(strstr(rendered, "evil.example/\""));
+}
+
+/* Links in Markdown: inline, reference, shortcut, <URL> and bare ones,
+ * relative ones to the forge's pages of the repository. */
+static void
+test_links_markdown(
+	Fixture        *f,
+	gconstpointer   data
+){
+	static const gchar *markdown =
+		"See [the *docs*](docs/a__b.md \"Title\"), [root](/LICENSE), [top](#usage) and "
+		"[fat](https://en.wikipedia.org/wiki/Tallow_(fat)).\n\n"
+		"- <https://auto.example/x>\n- at https://bare.example/y_(z), or (https://bare.example/w).\n\n"
+		"[Named][ref], [short] and [undefined].\n\n"
+		"`https://code.example/`\n\n"
+		"| a | b |\n|---|---|\n| 1 | [c](https://cell.example/) |\n\n"
+		"[ref]: <https://ref.example/>\n[short]: https://short.example/\n";
+	g_autofree gchar *encoded = g_base64_encode((const guchar *)markdown, strlen(markdown));
+	g_autofree gchar *readme = g_strdup_printf("{\"path\":\"README.md\",\"name\":\"README.md\",\"encoding\":\"base64\","
+	                                           "\"content\":\"%s\"}", encoded);
+	g_autoptr(GError) error = NULL;
+	g_autoptr(JsonNode) page = NULL;
+	g_autofree gchar *links = NULL;
+
+	(void)data;
+	lrs_test_server_add_fixture(f->server, "/gh/repos/o/r", 200, "application/json", "reader/github-repo.json");
+	lrs_test_server_add(f->server, "/gh/repos/o/r/readme", 200, "application/json", readme);
+	page = read_page(f, "https://github.com/o/r", LRS_READER_FLAG_NONE, &error);
+	g_assert_no_error(error);
+	links = page_links(page);
+	g_assert_cmpstr(links, ==,
+		"the *docs* -> https://github.com/o/r/blob/main/docs/a__b.md\n"
+		"root -> https://github.com/o/r/blob/main/LICENSE\n"
+		"fat -> https://en.wikipedia.org/wiki/Tallow_(fat)\n"
+		"https://auto.example/x -> https://auto.example/x\n"
+		"https://bare.example/y_(z) -> https://bare.example/y_(z)\n"
+		"https://bare.example/w -> https://bare.example/w\n"
+		"Named -> https://ref.example/\n"
+		"short -> https://short.example/\n"
+		"c -> https://cell.example/\n");
+}
+
+static gchar *
+rewrite_link(
+	const gchar  *url,
+	gpointer      user_data
+){
+	(void)user_data;
+	return strstr(url, "inside.example") != NULL ? g_strconcat("/read?url=", url, NULL) : NULL;
+}
+
+/* Rendering links: rewritten or marked as leaving, escaped, and ranges a
+ * made-up record got wrong ignored. */
+static void
+test_links_render(void)
+{
+	g_autoptr(GError) error = NULL;
+	g_autoptr(JsonNode) page = json_from_string(
+		"{\"url\": \"https://a.example/\", \"title\": \"T\", \"sections\": [{\"heading\": null, \"level\": 0, \"blocks\": ["
+		"{\"type\": \"paragraph\", \"text\": \"\xc3\xa9 <in> out bad\", \"links\": ["
+		"{\"start\": 2, \"end\": 6, \"url\": \"https://inside.example/?a=\\\"><script>\"}, "
+		"{\"start\": 3, \"end\": 5, \"url\": \"https://overlap.example/\"}, "
+		"{\"start\": 7, \"end\": 10, \"url\": \"https://outside.example/\"}, "
+		"{\"start\": 11, \"end\": 14, \"url\": \"javascript:alert(1)\"}, "
+		"{\"start\": 11, \"end\": 99, \"url\": \"https://long.example/\"}, \"nonsense\", {}]}, "
+		"{\"type\": \"list\", \"ordered\": false, \"items\": [\"a\", \"b\"], \"links\": ["
+		"{\"item\": 1, \"start\": 0, \"end\": 1, \"url\": \"https://inside.example/b\"}]}]}]}", &error);
+	g_autofree gchar *html = NULL;
+	g_autofree gchar *plain = NULL;
+
+	g_assert_no_error(error);
+	html = lrs_reader_render_html_full(page, NULL, rewrite_link, NULL);
+	g_assert_nonnull(strstr(html, "<p>\xc3\xa9 <a href=\"/read?url=https://inside.example/?a=&quot;&gt;&lt;script&gt;\">"
+	                              "&lt;in&gt;</a> <a class=\"reader-out\" rel=\"noopener noreferrer nofollow\" "
+	                              "href=\"https://outside.example/\">out</a> bad</p>"));
+	g_assert_nonnull(strstr(html, "<li>a</li><li><a href=\"/read?url=https://inside.example/b\">b</a></li>"));
+	g_assert_null(strstr(html, "overlap.example"));
+	g_assert_null(strstr(html, "long.example"));
+	g_assert_null(strstr(html, "javascript:"));
+
+	/* without a function links lead to the original */
+	plain = lrs_reader_render_html(page, NULL, NULL);
+	g_assert_nonnull(strstr(plain, "href=\"https://inside.example/b\">b</a>"));
+	g_assert_null(strstr(plain, "reader-out"));
+}
+
 int
 main(
 	int     argc,
@@ -620,5 +831,8 @@ main(
 	g_test_add_func("/reader/cache", test_cache);
 	g_test_add_func("/reader/render", test_render);
 	g_test_add("/reader/markdown", Fixture, NULL, fixture_set_up, test_markdown, fixture_tear_down);
+	g_test_add("/reader/links-html", Fixture, NULL, fixture_set_up, test_links_html, fixture_tear_down);
+	g_test_add("/reader/links-markdown", Fixture, NULL, fixture_set_up, test_links_markdown, fixture_tear_down);
+	g_test_add_func("/reader/links-render", test_links_render);
 	return g_test_run();
 }

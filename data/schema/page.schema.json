@@ -30,6 +30,7 @@
         "properties": {
           "heading": { "type": ["string", "null"] },
           "level": { "type": "integer", "minimum": 0, "maximum": 3 },
+          "links": { "$ref": "#/$defs/links", "description": "links in the heading, when it has any" },
           "blocks": { "$ref": "#/$defs/blocks" }
         }
       }
@@ -92,11 +93,29 @@
         "blocks": { "$ref": "#/$defs/blocks" }
       }
     },
+    "links": {
+      "type": "array",
+      "description": "the links in a text, in reading order; the member is left out when there are none",
+      "items": {
+        "type": "object",
+        "required": ["start", "end", "text", "url"],
+        "properties": {
+          "start": { "type": "integer", "minimum": 0, "description": "first character of the text, in Unicode code points" },
+          "end": { "type": "integer", "minimum": 1, "description": "one past the last character" },
+          "text": { "type": "string", "description": "the text between them" },
+          "url": { "type": "string", "description": "absolute http(s)" },
+          "item": { "type": "integer", "minimum": 0, "description": "list: the index of the item the range is in" },
+          "row": { "type": "integer", "minimum": 0, "description": "table: the index of the row" },
+          "cell": { "type": "integer", "minimum": 0, "description": "table: the index of the cell in the row" }
+        }
+      }
+    },
     "blocks": {
       "type": "array",
       "items": {
         "type": "object",
         "required": ["type"],
+        "properties": { "links": { "$ref": "#/$defs/links" } },
         "oneOf": [
           { "properties": { "type": { "const": "paragraph" }, "text": { "type": "string" } } },
           { "properties": { "type": { "const": "heading" }, "level": { "type": "integer", "minimum": 1, "maximum": 6 }, "text": { "type": "string" } } },
