@@ -231,7 +231,14 @@ on_page_read(
 	g_string_append(out, "<main class=\"page reader-page\">\n");
 	if (page != NULL) {
 		g_autofree gchar *html = web_reader_html(job->app, job->prefs, page);
+		g_autofree gchar *original = web_safe_url(job->url);
 
+		/* copies the original's address, to share the page itself rather
+		 * than this instance's view; app.js shows the button, as it does
+		 * nothing without it (the footer links the original) */
+		g_string_append_printf(out, "<div class=\"reader-tools\"><button type=\"button\" class=\"button\" data-copy=\"%s\" "
+		                       "title=\"Copy the address of the original page\" aria-live=\"polite\" hidden>"
+		                       "Copy link</button></div>\n", original);
 		g_string_append(out, html);
 	} else {
 		g_autofree gchar *message = web_escape(error->message);

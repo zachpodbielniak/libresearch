@@ -53,7 +53,7 @@ libresearch read --json URL | yq -p json '.facts'
 libresearch read --fresh URL                 # skip cache
 curl -fsS "$S/api/v1/read?url=$(printf %s "$URL" | jq -sRr @uri)&format=org"   # json|org|text|html
 ```
-Web: the **Reader** link on results, `/read?url=...` (links to pages the reader can show stay in it; others are marked ↗ and lead out); `/wiki?q=&p=&lang=` searches the engines in `wiki.engines` (default `[wikipedia]`) and opens articles in the reader; on `/query`, `page_content` folds under "Read it here".
+Web: the **Reader** link on results, `/read?url=...` (**Copy link** at the top copies the original's address; links to pages the reader can show stay in it; others are marked ↗ and lead out); `/wiki?q=&p=&lang=` searches the engines in `wiki.engines` (default `[wikipedia]`) and opens articles in the reader; on `/query`, `page_content` folds under "Read it here".
 
 Exit codes: 2 usage (no URL, a format other than text/org/json/yaml), 5 the page could not be read. API errors: 400 bad URL/format, 403 reader off or public without `reader.allow_public`, 404 no adapter, 502 site/API failed, 504 `reader.timeout_ms`.
 
