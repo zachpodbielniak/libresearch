@@ -540,6 +540,63 @@
 			document.documentElement.setAttribute("data-accent", t.value);
 	});
 
+	// "Copy link" on reader pages: puts the button's data-copy on the
+	// clipboard and says so on the button for a moment. The clipboard API
+	// exists only on https and localhost; an instance reached over plain
+	// http on the local network copies through a selection instead.
+	function copySelected(text) {
+		var area = document.createElement("textarea");
+		var focused = document.activeElement;
+		var copied = false;
+
+		area.value = text;
+		area.readOnly = true;
+		area.className = "copy-source";
+		document.body.appendChild(area);
+		area.select();
+		try {
+			copied = document.execCommand("copy");
+		} catch (e) {
+			copied = false;
+		}
+		document.body.removeChild(area);
+		if (focused && focused.focus)
+			focused.focus();
+		return copied;
+	}
+
+	function showCopied(button, copied) {
+		var label = button.getAttribute("data-label") || button.textContent;
+
+		button.setAttribute("data-label", label);
+		button.textContent = copied ? "Copied" : "Could not copy";
+		clearTimeout(button.copyTimer);
+		button.copyTimer = setTimeout(function () { button.textContent = label; }, 2000);
+	}
+
+	document.addEventListener("DOMContentLoaded", function () {
+		document.querySelectorAll("button[data-copy]").forEach(function (button) {
+			button.hidden = false;
+		});
+	});
+
+	document.addEventListener("click", function (event) {
+		var button = event.target.closest ? event.target.closest("button[data-copy]") : null;
+		var text;
+
+		if (!button)
+			return;
+		text = button.getAttribute("data-copy");
+		if (navigator.clipboard && window.isSecureContext)
+			navigator.clipboard.writeText(text).then(function () {
+				showCopied(button, true);
+			}, function () {
+				showCopied(button, copySelected(text));
+			});
+		else
+			showCopied(button, copySelected(text));
+	});
+
 	// close the suggestion list when clicking elsewhere
 	document.addEventListener("click", function (event) {
 		var list = document.getElementById("suggestions");

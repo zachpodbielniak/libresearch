@@ -1708,6 +1708,12 @@ test_reader(
 	g_assert_cmpuint(get(f, path, NULL, &body, NULL), ==, 200);
 	g_assert_nonnull(strstr(body, "<article class=\"reader reader-kind-recipe\">"));
 	g_assert_nonnull(strstr(body, "Butter-Basted Ribeye"));
+	/* the button that copies the original's address, not this view's */
+	{
+		g_autofree gchar *copy = g_strdup_printf("data-copy=\"%s\"", page_url);
+
+		g_assert_nonnull(strstr(body, copy));
+	}
 	g_assert_nonnull(strstr(body, "src=\"/proxy?url=http"));
 	g_assert_nonnull(strstr(body, "<li>Sear in a hot pan.</li>"));
 	g_assert_null(strstr(body, "grandmother"));
@@ -1720,6 +1726,7 @@ test_reader(
 	g_clear_pointer(&body, g_free);
 	g_assert_cmpuint(get(f, "/read?url=javascript%3Aalert(1)", NULL, &body, NULL), ==, 400);
 	g_assert_nonnull(strstr(body, "could not be read"));
+	g_assert_null(strstr(body, "data-copy"));
 	g_assert_null(strstr(body, "href=\"javascript:"));
 	g_clear_pointer(&body, g_free);
 

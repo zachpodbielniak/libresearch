@@ -794,6 +794,11 @@ code.lql-code { background: var(--mantle); padding: 0.1rem 0.4rem; border-radius
 .notice ul { margin: 0.3rem 0 0; padding-left: 1.2rem; }
 
 .reader { font-size: 1.04rem; line-height: 1.7; color: var(--text); overflow-wrap: anywhere; }
+/* beside the site's name, above the title */
+.reader-tools { float: right; margin: -0.2rem 0 0.4rem 1rem; }
+.reader-tools .button { padding: 0.25rem 0.9rem; font-size: 0.84rem; }
+.reader-tools .button[hidden] { display: none; }
+.copy-source { position: fixed; top: 0; left: -100vw; }
 .reader-head { margin-bottom: 1.2rem; padding-bottom: 0.9rem; border-bottom: 1px solid var(--surface0); }
 .reader-site { margin: 0; color: var(--accent); font-size: 0.8rem; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; }
 .reader-title { margin: 0.2rem 0 0.4rem; font-size: 2rem; line-height: 1.2; }
