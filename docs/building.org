@@ -3,7 +3,7 @@
 #+authors: Zach Podbielniak
 #+categories: libresearch documentation
 #+created: 2026-10-28T00:00:00-04:00
-#+updated: 2026-12-08T00:00:00-05:00
+#+updated: 2026-12-29T17:20:00-05:00
 #+version: 0.10.0
 
 * Dependencies
@@ -30,7 +30,7 @@ With =INDEX=1= (the personal index, [[file:personal-index.org][personal-index.or
 | Path             | Library    | Built with      | Linked into                         |
 |------------------+------------+-----------------+-------------------------------------|
 | =deps/yaml-glib= | yaml-glib  | =make lib=      | library, CLI, daemon (whole-archive) |
-| =deps/htmx-glib= | htmx-glib  | =make static=   | libresearchd and tests               |
+| =deps/htmx-glib= | htmx-glib (pinned to =v1.2.0=) | =make static=   | libresearchd and tests               |
 | =deps/crispy=    | crispy     | =make lib=      | library (script plugins, config.c)   |
 | =deps/libre-query-language= | liblql (LQL) | =make lib= only | library, CLI, daemon (whole-archive into =libresearch-1.0.so=) |
 | =deps/ai-glib=   | ai-glib (+ its mcp-glib) | =make static=, then one private =libresearch-ai-glib.so= | =modules/ai/ai.so=, =modules/decide/decide.so=, =modules/research/research.so=, =test-ai= and =test-research=, only with =AI=1= |
